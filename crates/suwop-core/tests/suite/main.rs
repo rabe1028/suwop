@@ -54,6 +54,7 @@ mod library;
 mod photo_conditions;
 #[cfg(feature = "test-support")]
 mod photo_details;
+#[cfg(feature = "test-support")]
 mod photo_facts;
 #[cfg(feature = "test-support")]
 mod queries;

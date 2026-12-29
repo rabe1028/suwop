@@ -2875,6 +2875,176 @@ public struct InferenceStatus: Codable, Sendable {
     }
 }
 
+public enum InsightKind: String, Codable, CaseIterable, Sendable {
+    case `text`
+    case `place`
+    case `scene`
+    case `people`
+}
+
+public struct InsightOutcomeTextData: Codable, Sendable {
+    public var text: String
+    public init(text: String) {
+        self.text = text
+    }
+    private enum CodingKeys: String, CodingKey { case text }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["text"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        text = try values.decode(String.self, forKey: .text)
+    }
+}
+
+public struct InsightOutcomePlaceData: Codable, Sendable {
+    public var place: PlaceName
+    public init(place: PlaceName) {
+        self.place = place
+    }
+    private enum CodingKeys: String, CodingKey { case place }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["place"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        place = try values.decode(PlaceName.self, forKey: .place)
+    }
+}
+
+public struct InsightOutcomeSceneData: Codable, Sendable {
+    public var labels: [SceneLabel]
+    public var words: [String]
+    public init(labels: [SceneLabel] = [], words: [String] = []) {
+        self.labels = labels
+        self.words = words
+    }
+    private enum CodingKeys: String, CodingKey { case labels, words }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["labels", "words"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        labels = try values.decode([SceneLabel].self, forKey: .labels)
+        words = try values.decode([String].self, forKey: .words)
+    }
+}
+
+public struct InsightOutcomePeopleData: Codable, Sendable {
+    public var people: [AssetPerson]
+    public init(people: [AssetPerson] = []) {
+        self.people = people
+    }
+    private enum CodingKeys: String, CodingKey { case people }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["people"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        people = try values.decode([AssetPerson].self, forKey: .people)
+    }
+}
+
+public struct InsightOutcomeFailedData: Codable, Sendable {
+    public var kind: InsightKind
+    public var reason: String
+    public init(kind: InsightKind, reason: String) {
+        self.kind = kind
+        self.reason = reason
+    }
+    private enum CodingKeys: String, CodingKey { case kind, reason }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["kind", "reason"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try values.decode(InsightKind.self, forKey: .kind)
+        reason = try values.decode(String.self, forKey: .reason)
+    }
+}
+
+public enum InsightOutcome: Codable, Sendable {
+    case `text`(InsightOutcomeTextData)
+    case `place`(InsightOutcomePlaceData)
+    case `scene`(InsightOutcomeSceneData)
+    case `people`(InsightOutcomePeopleData)
+    case `failed`(InsightOutcomeFailedData)
+    private enum CodingKeys: String, CodingKey { case type, data }
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        switch try values.decode(String.self, forKey: .type) {
+        case "text":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .text(try values.decode(InsightOutcomeTextData.self, forKey: .data))
+        case "place":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .place(try values.decode(InsightOutcomePlaceData.self, forKey: .data))
+        case "scene":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .scene(try values.decode(InsightOutcomeSceneData.self, forKey: .data))
+        case "people":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .people(try values.decode(InsightOutcomePeopleData.self, forKey: .data))
+        case "failed":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .failed(try values.decode(InsightOutcomeFailedData.self, forKey: .data))
+        default:
+            throw DecodingError.dataCorruptedError(forKey: .type, in: values,
+                debugDescription: "Unknown enum tag")
+        }
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case let .text(data):
+            try values.encode("text", forKey: .type)
+            try values.encode(data, forKey: .data)
+        case let .place(data):
+            try values.encode("place", forKey: .type)
+            try values.encode(data, forKey: .data)
+        case let .scene(data):
+            try values.encode("scene", forKey: .type)
+            try values.encode(data, forKey: .data)
+        case let .people(data):
+            try values.encode("people", forKey: .type)
+            try values.encode(data, forKey: .data)
+        case let .failed(data):
+            try values.encode("failed", forKey: .type)
+            try values.encode(data, forKey: .data)
+        }
+    }
+}
+
+public struct InsightPage: Codable, Sendable {
+    public var assets: [StoredAsset]
+    public var next: Int64?
+    public init(assets: [StoredAsset] = [], next: Int64? = nil) {
+        self.assets = assets
+        self.next = next
+    }
+}
+
+public struct InsightProgress: Codable, Sendable {
+    public var done: Int64
+    public var failed: Int64
+    public var pending: Int64
+    public init(done: Int64, failed: Int64, pending: Int64) {
+        self.done = done
+        self.failed = failed
+        self.pending = pending
+    }
+}
+
+public struct InsightReceipt: Codable, Sendable {
+    public var saved: Int64
+    public var stale: Int64
+    public init(saved: Int64, stale: Int64) {
+        self.saved = saved
+        self.stale = stale
+    }
+}
+
+public struct InsightResult: Codable, Sendable {
+    public var key: AssetKey
+    public var outcome: InsightOutcome
+    public var revision: String
+    public init(key: AssetKey, outcome: InsightOutcome, revision: String) {
+        self.key = key
+        self.outcome = outcome
+        self.revision = revision
+    }
+}
+
 public struct Intent: Codable, Sendable {
     public var aliases: [Alias]
     public var dependencies: [Dependency]
@@ -4507,6 +4677,16 @@ public struct PlaceName: Codable, Sendable {
         self.district = district
         self.name = name
         self.state = state
+    }
+    private enum CodingKeys: String, CodingKey { case city, country, district, name, state }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["city", "country", "district", "name", "state"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        city = try values.decodeIfPresent(String.self, forKey: .city)
+        country = try values.decodeIfPresent(String.self, forKey: .country)
+        district = try values.decodeIfPresent(String.self, forKey: .district)
+        name = try values.decodeIfPresent(String.self, forKey: .name)
+        state = try values.decodeIfPresent(String.self, forKey: .state)
     }
 }
 

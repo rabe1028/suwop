@@ -1,5 +1,10 @@
 //! Findings of the device or the app about one revision of a photo.
-use crate::metadata::AssetPerson;
+mod intake;
+
+use crate::{
+    metadata::{AssetPerson, cut, distinct_words, known_people, named},
+    model::{AssetKey, StoredAsset},
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,4 +96,99 @@ pub enum InsightOutcome {
         kind: InsightKind,
         reason: String,
     },
+}
+
+const TEXT_BYTES: usize = 16 * 1024;
+const NAME_BYTES: usize = 256;
+const REASON_BYTES: usize = 512;
+
+impl InsightOutcome {
+    #[must_use]
+    pub fn kind(&self) -> InsightKind {
+        match self {
+            Self::Text { .. } => InsightKind::Text,
+            Self::Place { .. } => InsightKind::Place,
+            Self::Scene { .. } => InsightKind::Scene,
+            Self::People { .. } => InsightKind::People,
+            Self::Failed { kind, .. } => *kind,
+        }
+    }
+
+    /// Cuts the finding to what the catalog keeps.
+    #[must_use]
+    pub fn normalized(self) -> Self {
+        match self {
+            Self::Text { text } => Self::Text {
+                text: cut(text.trim(), TEXT_BYTES).into(),
+            },
+            Self::Place { place } => Self::Place {
+                place: place.normalized(),
+            },
+            Self::Scene { mut labels, words } => {
+                labels.sort_unstable();
+                labels.dedup();
+                Self::Scene {
+                    labels,
+                    words: distinct_words(&words),
+                }
+            }
+            Self::People { people } => Self::People {
+                people: known_people(people),
+            },
+            Self::Failed { kind, reason } => Self::Failed {
+                kind,
+                reason: cut(reason.trim(), REASON_BYTES).into(),
+            },
+        }
+    }
+}
+
+impl PlaceName {
+    fn normalized(self) -> Self {
+        let line = |name: Option<String>| named(&name?, NAME_BYTES);
+        Self {
+            country: line(self.country),
+            state: line(self.state),
+            city: line(self.city),
+            district: line(self.district),
+            name: line(self.name),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct InsightResult {
+    pub key: AssetKey,
+    /// The revision that was analyzed. A result for another revision is dropped.
+    pub revision: String,
+    pub outcome: InsightOutcome,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct InsightPage {
+    pub assets: Vec<StoredAsset>,
+    /// Continues after this page. Absent once every photo has been offered.
+    pub next: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct InsightReceipt {
+    pub saved: u32,
+    /// Results for photos that changed or are no longer shown.
+    pub stale: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct InsightProgress {
+    pub pending: u32,
+    pub done: u32,
+    pub failed: u32,
 }

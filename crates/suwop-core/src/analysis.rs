@@ -1,5 +1,6 @@
 //! Rebuildable model-specific analysis policy. Never authorizes original deletion.
 use serde::{Deserialize, Serialize};
+pub use suwop_catalog::insight::*;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]

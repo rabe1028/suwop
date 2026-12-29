@@ -145,6 +145,15 @@ const KEPT: Limits = Limits {
     word: WORD_BYTES,
     words: MOST_WORDS,
 };
+
+pub(crate) fn distinct_words(words: &[String]) -> Vec<String> {
+    distinct(words, &KEPT)
+}
+
+pub(crate) fn known_people(people: Vec<AssetPerson>) -> Vec<AssetPerson> {
+    known(people, &KEPT)
+}
+
 impl AssetMetadata {
     /// Drops impossible values and cuts texts to what the catalog keeps.
     #[must_use]
@@ -303,6 +312,11 @@ mod tests {
         let kept = kept(crowd).collect::<Vec<_>>();
         assert_eq!(kept.len(), MOST_PAGED_WORDS);
         assert_eq!(kept[0], ("100".into(), "花子".into()));
+        let without_id = AssetPerson {
+            id: String::new(),
+            name: "花子".into(),
+        };
+        assert_eq!(known_people(vec![without_id]).len(), 0);
     }
 
     #[test]
