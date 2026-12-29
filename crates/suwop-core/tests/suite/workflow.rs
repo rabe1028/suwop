@@ -1015,6 +1015,7 @@ fn failed_intent_save_never_issues_post_or_leaks_into_an_unrelated_save() -> Res
         Event::Refresh {
             permission: false,
             now: 30.0,
+            time_zone: None,
         },
     )?;
     assert!(
@@ -1122,6 +1123,7 @@ fn failed_pre_put_save_keeps_pending_phase_through_refresh_and_explicit_retry() 
             Event::Refresh {
                 permission: true,
                 now: 25.0,
+                time_zone: None,
             },
         )?;
         assert!(first.view().error.is_none(), "{:?}", first.view().error);
@@ -1221,6 +1223,7 @@ fn favorite_updates_the_native_library_and_persists_without_deleting() -> Result
         Event::Refresh {
             permission: false,
             now: 10.0,
+            time_zone: None,
         },
     )?;
     let keys = shell.source.assets.iter().map(|a| a.key.clone()).collect();
@@ -1255,6 +1258,7 @@ fn pending_apple_authorization_keeps_saved_records_and_refreshes_remote() -> Res
         Event::Refresh {
             permission: false,
             now: 10.0,
+            time_zone: None,
         },
     )?;
     let view = core.view();
@@ -1294,6 +1298,7 @@ fn pending_apple_authorization_keeps_saved_records_and_refreshes_remote() -> Res
         Event::Refresh {
             permission: false,
             now: 11.0,
+            time_zone: None,
         },
     )?;
     assert_eq!(core.view().error.as_deref(), Some("permission denied"));
@@ -1304,6 +1309,7 @@ fn pending_apple_authorization_keeps_saved_records_and_refreshes_remote() -> Res
         Event::Refresh {
             permission: false,
             now: 12.0,
+            time_zone: None,
         },
     )?;
     assert_eq!(core.view().error, None);
@@ -1383,6 +1389,7 @@ fn apple_history_signal_keeps_verified_rows_until_fallback_or_revocation() -> Re
     let refresh = || Event::Refresh {
         permission: false,
         now: 10.0,
+        time_zone: None,
     };
     let key = shell.source.assets[0].key.clone();
     let signal = || {
@@ -1484,6 +1491,7 @@ fn apple_history_fast_path_only_commits_after_close() -> Result<(), String> {
     let refresh = || Event::Refresh {
         permission: false,
         now: 10.0,
+        time_zone: None,
     };
     let key = shell.source.assets[0].key.clone();
     let token = || {
@@ -1577,6 +1585,7 @@ fn apple_stream_rejects_oversize_and_non_progressing_batches() -> Result<(), Str
         let mut open = core.process_event(Event::Refresh {
             permission: false,
             now: 10.0,
+            time_zone: None,
         });
         let [Effect::Io(request)] = open.as_slice() else {
             return Err("missing open".into());
@@ -1616,6 +1625,7 @@ fn apple_stream_shows_seen_assets_and_closes_before_granting_access() -> Result<
         let mut effects = core.process_event(Event::Refresh {
             permission: false,
             now: 10.0,
+            time_zone: None,
         });
         let [Effect::Io(scan)] = effects.as_mut_slice() else {
             return Err("missing Apple preview scan".into());
@@ -1713,6 +1723,7 @@ fn single_page_scan_or_open_failure_do_not_retry() -> Result<(), String> {
         let mut effects = core.process_event(Event::Refresh {
             permission: true,
             now: 10.0,
+            time_zone: None,
         });
         let [Effect::Io(preview)] = effects.as_mut_slice() else {
             return Err("missing Apple preview scan".into());
@@ -1761,6 +1772,7 @@ fn favorite_checks_all_scopes_before_any_mutation() -> Result<(), String> {
         Event::Refresh {
             permission: false,
             now: 10.0,
+            time_zone: None,
         },
     )?;
     let mut missing = shell.source.assets[0].key.clone();
@@ -2443,6 +2455,7 @@ fn failed_reconciliation_promotion_rolls_back_before_metadata_or_unrelated_save(
         Event::Refresh {
             permission: false,
             now: 40.0,
+            time_zone: None,
         },
     )?;
     let state = shell.journal.as_ref().ok_or("no journal")?;
@@ -2630,6 +2643,7 @@ fn immich_to_apple_copied(shell: &mut Shell) -> Result<TestCore, String> {
         Event::Refresh {
             permission: false,
             now: 10.0,
+            time_zone: None,
         },
     )?;
     let key = core
@@ -3102,6 +3116,43 @@ mod catalog_refresh {
     }
 
     #[test]
+    fn refresh_groups_photos_by_the_days_of_the_device() -> Test {
+        use suwop_core::query::{DateSections, Grouping};
+        let mut library = TestLibrary::new()?;
+        let mut shell = Shell::new();
+        // 08:30 on 1 June in Tokyo.
+        shell.source.assets[0].captured_at = Some(1_780_270_200.);
+        for (zone, day) in [
+            (None, 20_260_531),
+            (Some("Asia/Tokyo"), 20_260_601),
+            (Some("Unknown/Zone"), 20_260_601),
+            (None, 20_260_601),
+        ] {
+            library.run(
+                Event::Refresh {
+                    permission: false,
+                    now: 10.,
+                    time_zone: zone.map(Into::into),
+                },
+                |op, _| shell.handle(op).map_err(Into::into),
+            )?;
+            assert_eq!(library.model.error, None);
+            let session = SessionSnapshot::from_model(&library.model);
+            let days = DateSections {
+                spec: suwop_core::browser::BrowserOptions::default(),
+                grouping: Grouping::Days,
+                after: None,
+                limit: 8,
+            };
+            let page = library
+                .catalog
+                .snapshot(|tx, seq| days.read(tx, &session, seq.0))?;
+            assert_eq!(page.sections[0].key, Some(day), "{zone:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn interrupted_scan_does_not_leave_apple_previews_visible() -> Test {
         let mut library = TestLibrary::new()?;
         let mut shell = Shell::new();
@@ -3143,6 +3194,7 @@ fn refresh_probe() -> Result<(), Box<dyn std::error::Error>> {
     let mut pending = std::collections::VecDeque::from(core.process_event(Event::Refresh {
         permission: false,
         now: 1_800_000_000.0,
+        time_zone: None,
     }));
     let mut files = 0;
     while let Some(Effect::Io(mut req)) = pending.pop_front() {
@@ -3201,6 +3253,7 @@ fn refresh_remote(shell: &mut Shell, core: &TestCore) -> Result<(), String> {
         Event::Refresh {
             permission: false,
             now: 10.0,
+            time_zone: None,
         },
     )
 }

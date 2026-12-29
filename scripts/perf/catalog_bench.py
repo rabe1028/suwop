@@ -127,6 +127,7 @@ def main():
             "receipts_p95_ms",
             "stage_p95_ms",
             "recover_open_ms",
+            "zone_change_ms",
             "generation_s",
             "ingest_s",
             "reingest_s",

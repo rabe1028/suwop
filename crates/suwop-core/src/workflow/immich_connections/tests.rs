@@ -666,6 +666,7 @@ fn scoped_refresh_failure_does_not_revoke_another_account() -> Result<(), String
         Event::Refresh {
             permission: false,
             now: 2.0,
+            time_zone: None,
         },
         &mut fake,
     )?;
@@ -713,6 +714,7 @@ fn refresh_of_a_failed_identity_invalidates_only_that_account_without_listing_it
         Event::Refresh {
             permission: false,
             now: 2.0,
+            time_zone: None,
         },
         &mut fake,
     )?;
@@ -988,6 +990,7 @@ fn refresh_forgets_unregistered_catalogs_once_an_account_is_registered() -> Resu
         Event::Refresh {
             permission: false,
             now: 2.0,
+            time_zone: None,
         },
         &mut fake,
     )?;
@@ -1135,6 +1138,7 @@ fn a_failed_scope_refresh_invalidates_every_unfinished_account() -> Result<(), S
         Event::Refresh {
             permission: false,
             now: 2.0,
+            time_zone: None,
         },
         &mut fake,
     )?;

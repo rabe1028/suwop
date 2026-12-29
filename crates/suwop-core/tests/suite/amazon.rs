@@ -110,6 +110,7 @@ fn refresh_event() -> Event {
     Event::Refresh {
         permission: false,
         now: 2.0,
+        time_zone: None,
     }
 }
 fn resolve_event() -> Event {

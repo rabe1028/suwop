@@ -136,6 +136,7 @@ fn scan_with_motion(
     let mut effects = core.process_event(Event::Refresh {
         permission: false,
         now: 10.0,
+        time_zone: None,
     });
     let mut peak = 0;
     let mut saw_partial = false;

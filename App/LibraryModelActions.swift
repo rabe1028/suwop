@@ -217,6 +217,12 @@ extension LibraryModel {
         deferredRefreshes.library = true
     }
 
+    /// Every photo is dated again, also when other work is running at that moment.
+    func refreshAfterTimeZoneChange() {
+        deferredRefreshes.library = true
+        resumeDeferredWork()
+    }
+
     /// PhotoKit notifications may be delayed during suspension.
     func sceneBecameActive(returningFromBackground: Bool = false) {
         let current = PHPhotoLibrary.authorizationStatus(for: .readWrite)
@@ -237,6 +243,7 @@ extension LibraryModel {
             "type": .string("refresh"),
             "permission": .bool(requestPermission),
             "now": .number(Date().timeIntervalSince1970),
+            "timeZone": .string(TimeZone.current.identifier),
         ]
     }
 

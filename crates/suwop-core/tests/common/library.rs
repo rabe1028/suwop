@@ -57,6 +57,7 @@ impl TestLibrary {
             Event::Refresh {
                 permission: false,
                 now: 10.,
+                time_zone: None,
             },
             shell,
         )

@@ -58,12 +58,18 @@ pub struct Tile {
 }
 
 impl crate::Catalog {
+    /// Days begin at midnight in this zone. One commit dates every photo, so readers
+    /// keep the previous days until all of the new ones are there.
+    /// A zone the device knows but this build does not leaves the days as they are.
     pub fn set_timeline_zone(&self, zone: &str) -> std::result::Result<(), crate::CommitError> {
-        let mut after = 0;
-        if self.write(|tx| tx.timeline_zone(zone))?.value {
-            while let Some(pk) = self.write(|tx| tx.refresh_dates(after))?.value {
-                after = pk;
-            }
+        let current = self.read(|tx| tx.kv::<String>(crate::materialize::ZONE))?;
+        let zone = match zone.parse::<chrono_tz::Tz>() {
+            Ok(zone) => zone,
+            Err(_) if current.is_some() => return Ok(()),
+            Err(_) => chrono_tz::UTC,
+        };
+        if current.is_none_or(|current| current.value != zone.name()) {
+            self.write(|tx| tx.date_photos(zone))?;
         }
         Ok(())
     }
@@ -77,29 +83,6 @@ impl WriteTx<'_> {
             params![text, pk],
         )?;
         Ok(())
-    }
-    fn timeline_zone(&mut self, zone: &str) -> Result<bool> {
-        let tz: chrono_tz::Tz = zone.parse().map_err(|_| StoreError::Invalid)?;
-        if crate::materialize::zone(self.db)? != tz {
-            self.db.execute(
-                "INSERT OR REPLACE INTO kv(key,body) VALUES('timeline.zone',?)",
-                [serde_json::to_string(zone)?],
-            )?;
-            self.changes.layout = true;
-            return Ok(true);
-        }
-        Ok(false)
-    }
-    fn refresh_dates(&mut self, after: i64) -> Result<Option<i64>> {
-        let ids = self
-            .db
-            .prepare_cached("SELECT pk FROM asset WHERE pk>? ORDER BY pk LIMIT 256")?
-            .query_map([after], |r| r.get::<_, i64>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        for &pk in &ids {
-            self.touch_old(pk)?;
-        }
-        Ok(ids.last().copied())
     }
 }
 
