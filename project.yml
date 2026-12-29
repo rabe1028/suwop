@@ -241,6 +241,7 @@ targets:
       - path: VRT/Tests/SemanticSearchLifecycleTests.swift
       - path: VRT/Tests/SemanticSearchSchedulingTests.swift
       - path: VRT/Tests/StagedRasterAuthorityTests.swift
+      - path: VRT/Tests/TimelineMonthsTests.swift
       - path: VRT/Tests/TransferSubmissionTests.swift
       - path: VRT/Tests/ViewerPhotosTests.swift
     dependencies:

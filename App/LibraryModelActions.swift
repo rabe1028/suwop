@@ -45,12 +45,22 @@ extension LibraryModel {
     }
 
     func select(_ tile: PhotoTile, selected: Bool) {
-        queueGallerySelection([
-            "type": .string("changeSelection"),
-            "change": .object([
-                "type": .string("select"), "ids": .array([.number(Double(tile.id))]), "selected": .bool(selected),
-            ]),
-        ])
+        select([tile], selected: selected)
+    }
+
+    func select(_ tiles: [PhotoTile], selected: Bool) {
+        let ids = tiles.map { JSONValue.number(Double($0.id)) }
+        let limit = 512
+        for start in stride(from: 0, to: ids.count, by: limit) {
+            queueGallerySelection([
+                "type": .string("changeSelection"),
+                "change": .object([
+                    "type": .string("select"),
+                    "ids": .array(Array(ids[start...].prefix(limit))),
+                    "selected": .bool(selected),
+                ]),
+            ])
+        }
     }
 
     func selectAll() {
@@ -63,10 +73,6 @@ extension LibraryModel {
                 ]),
             ])
         } catch { errorMessage = error.userFacingMessage }
-    }
-
-    func clearGallerySelection() {
-        queueGallerySelection(["type": .string("clearGallerySelection")])
     }
 
     var editClipboard: EditClipboard? {

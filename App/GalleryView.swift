@@ -205,7 +205,6 @@ struct InteractiveGallery: View {
                             WindowedPhotoGrid(
                                 model: model,
                                 window: window,
-                                density: density,
                                 selecting: selecting,
                                 beginSelection: { selecting = true },
                                 navigation: navigation,

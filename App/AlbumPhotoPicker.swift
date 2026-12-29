@@ -38,18 +38,27 @@ struct AlbumGrid: View {
     var navigation: GalleryNavigation?
     let open: (PhotoTile) -> Void
     @State private var window: PhotoWindow?
+    @State private var opened: ObjectIdentifier?
     @State private var selectionRead: Task<Void, Never>?
 
-    private func toggle(_ tile: PhotoTile) {
-        guard let member = tile.candidate else { return }
-        if candidates || tile.memberCount == 1 {
-            if selected.contains(member) {
-                selected.remove(member)
-            } else {
-                selected.insert(member)
-            }
-            return
+    private func isSelected(_ tile: PhotoTile) -> Bool {
+        selected.contains(tile.candidate ?? tile.preview.key)
+    }
+
+    private func choose(_ tiles: [PhotoTile], _ isSelected: Bool) {
+        let single = tiles.filter { candidates || $0.memberCount == 1 }.compactMap(\.candidate)
+        if isSelected {
+            selected.formUnion(single)
+        } else {
+            selected.subtract(single)
         }
+        for tile in tiles where !candidates && tile.memberCount != 1 && tile.candidate != nil {
+            chooseMembers(of: tile, isSelected)
+        }
+    }
+
+    /// Copies of one photo can be in the album more than once. They are chosen together.
+    private func chooseMembers(of tile: PhotoTile, _ isSelected: Bool) {
         guard let query = model.query else { return }
         let previous = selectionRead
         let seq = model.catalogSeq
@@ -66,7 +75,7 @@ struct AlbumGrid: View {
                     guard page.count == 512 else { break }
                     after = page.last?.ordinal
                 }
-                if selected.isDisjoint(with: keys) {
+                if isSelected {
                     selected.formUnion(keys)
                 } else {
                     selected.subtract(keys)
@@ -86,24 +95,23 @@ struct AlbumGrid: View {
                     model: model,
                     window: window,
                     selecting: selecting,
-                    selected: { tile in
-                        selected.contains(tile.candidate ?? tile.preview.key)
-                    },
+                    selected: isSelected,
+                    select: choose,
                     navigation: navigation,
                     tap: { tile in
-                        if !selecting {
-                            open(tile)
+                        if selecting {
+                            choose([tile], !isSelected(tile))
                         } else {
-                            toggle(tile)
+                            open(tile)
                         }
                     }
                 )
             } else {
-                ProgressView()
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .task(id: model.query.map(ObjectIdentifier.init)) {
-            guard let query = model.query else { return }
+            guard let query = model.query, opened != ObjectIdentifier(query) else { return }
             let spec = BrowserOptions(
                 filter: .all,
                 query: "",
@@ -111,11 +119,13 @@ struct AlbumGrid: View {
                 source: candidates ? .albumCandidates(key) : .album(key)
             )
             let grid = model.makeWindow(.init(grouping: .all, spec: spec), reader: query)
-            window = grid
-            await grid.reload()
+            await grid.open()
+            if !Task.isCancelled {
+                window = grid
+                opened = ObjectIdentifier(query)
+            }
         }
-        .onDisappear { selectionRead?.cancel()
-            window?.close()
-        }
+        .onChange(of: selecting) { _, _ in selectionRead?.cancel() }
+        .onDisappear { selectionRead?.cancel() }
     }
 }
