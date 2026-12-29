@@ -3,6 +3,7 @@ pub mod shared_index;
 pub use anchors::*;
 mod changes;
 mod conditions;
+mod copies;
 mod gallery;
 mod sections;
 use crate::{
@@ -11,6 +12,7 @@ use crate::{
     media::PlaybackKind,
 };
 pub use conditions::*;
+pub use copies::*;
 pub use sections::SectionHint;
 use serde::{Deserialize, Serialize};
 pub use suwop_catalog::{Catalog, ReadTx, StoreError};

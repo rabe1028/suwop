@@ -53,6 +53,7 @@ mod library;
 #[cfg(feature = "test-support")]
 mod photo_conditions;
 #[cfg(feature = "test-support")]
+mod photo_details;
 mod photo_facts;
 #[cfg(feature = "test-support")]
 mod queries;

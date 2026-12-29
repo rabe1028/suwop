@@ -1362,6 +1362,12 @@ public struct Dependency: Codable, Sendable {
     }
 }
 
+public enum DescriptionIssue: String, Codable, CaseIterable, Sendable {
+    case `unread`
+    case `varies`
+    case `truncated`
+}
+
 public enum Direction: String, Codable, CaseIterable, Sendable {
     case `lock`
     case `restore`
@@ -4298,6 +4304,38 @@ public struct PhotoConditions: Codable, Sendable {
     }
 }
 
+public struct PhotoCopy: Codable, Sendable {
+    public var hasRecognizedText: Bool?
+    public var key: AssetKey
+    public var labels: [SceneLabel]?
+    public var metadata: AssetMetadata?
+    public var people: [AssetPerson]?
+    public var place: PlaceName?
+    public init(hasRecognizedText: Bool? = nil, key: AssetKey, labels: [SceneLabel]? = nil, metadata: AssetMetadata? = nil, people: [AssetPerson]? = nil, place: PlaceName? = nil) {
+        self.hasRecognizedText = hasRecognizedText
+        self.key = key
+        self.labels = labels
+        self.metadata = metadata
+        self.people = people
+        self.place = place
+    }
+}
+
+public struct PhotoDescription: Codable, Sendable {
+    public var appDescription: String?
+    public var caption: String?
+    public var draft: String?
+    public var issue: DescriptionIssue?
+    public var target: String
+    public init(appDescription: String? = nil, caption: String? = nil, draft: String? = nil, issue: DescriptionIssue? = nil, target: String) {
+        self.appDescription = appDescription
+        self.caption = caption
+        self.draft = draft
+        self.issue = issue
+        self.target = target
+    }
+}
+
 public struct PhotoDetail: Codable, Sendable {
     public var id: Int64
     public init(id: Int64) {
@@ -4317,8 +4355,11 @@ public enum PhotoFilter: String, Codable, CaseIterable, Sendable {
 public struct PhotoInfo: Codable, Sendable {
     public var albums: [AlbumKey]
     public var appleHideKeys: [AssetKey]
+    public var copies: [PhotoCopy]
     public var description: String
+    public var descriptions: [PhotoDescription]
     public var editingTargets: [EditingTarget]
+    public var height: Int64?
     public var id: Int64
     public var media: PlaybackKind?
     public var members: [StoredAsset]
@@ -4328,11 +4369,15 @@ public struct PhotoInfo: Codable, Sendable {
     public var presence: Presence
     public var previewChoices: [PreviewChoice]
     public var rawGaps: [RawGap]
-    public init(albums: [AlbumKey] = [], appleHideKeys: [AssetKey] = [], description: String, editingTargets: [EditingTarget] = [], id: Int64, media: PlaybackKind? = nil, members: [StoredAsset] = [], metadataTargets: [MetadataTarget] = [], moveSources: [GalleryDestinationKey] = [], operationKeys: [AssetKey] = [], presence: Presence, previewChoices: [PreviewChoice] = [], rawGaps: [RawGap] = []) {
+    public var width: Int64?
+    public init(albums: [AlbumKey] = [], appleHideKeys: [AssetKey] = [], copies: [PhotoCopy] = [], description: String, descriptions: [PhotoDescription] = [], editingTargets: [EditingTarget] = [], height: Int64? = nil, id: Int64, media: PlaybackKind? = nil, members: [StoredAsset] = [], metadataTargets: [MetadataTarget] = [], moveSources: [GalleryDestinationKey] = [], operationKeys: [AssetKey] = [], presence: Presence, previewChoices: [PreviewChoice] = [], rawGaps: [RawGap] = [], width: Int64? = nil) {
         self.albums = albums
         self.appleHideKeys = appleHideKeys
+        self.copies = copies
         self.description = description
+        self.descriptions = descriptions
         self.editingTargets = editingTargets
+        self.height = height
         self.id = id
         self.media = media
         self.members = members
@@ -4342,6 +4387,7 @@ public struct PhotoInfo: Codable, Sendable {
         self.presence = presence
         self.previewChoices = previewChoices
         self.rawGaps = rawGaps
+        self.width = width
     }
 }
 
@@ -4446,6 +4492,21 @@ public struct PixelSize: Codable, Sendable {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         height = try values.decode(Int64.self, forKey: .height)
         width = try values.decode(Int64.self, forKey: .width)
+    }
+}
+
+public struct PlaceName: Codable, Sendable {
+    public var city: String?
+    public var country: String?
+    public var district: String?
+    public var name: String?
+    public var state: String?
+    public init(city: String? = nil, country: String? = nil, district: String? = nil, name: String? = nil, state: String? = nil) {
+        self.city = city
+        self.country = country
+        self.district = district
+        self.name = name
+        self.state = state
     }
 }
 
