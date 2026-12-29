@@ -27,6 +27,7 @@ extension LibraryModel {
 
     func resetWindows() {
         refreshReads?.cancel()
+        opening?.cancel()
         gallery?.close()
         gallery = nil
         galleryRequest = nil
@@ -139,6 +140,7 @@ extension LibraryModel {
         }
     }
 
+    /// The photos on screen stay until the ones that replace them can be drawn.
     func openGallery(_ grouping: Grouping) {
         self.grouping = grouping
         guard let query, let spec = view?.browser else { return }
@@ -147,11 +149,22 @@ extension LibraryModel {
         if let previous, previous == (try? Wire.encoder().encode(request)) {
             return
         }
-        gallery?.close()
         galleryRequest = request
         let window = makeWindow(request, reader: query)
-        gallery = window
-        Task { await window.reload() }
+        opening?.cancel()
+        guard let shown = gallery, shown.layout != nil else {
+            gallery?.close()
+            gallery = window
+            opening = Task { await window.reload() }
+            return
+        }
+        window.resize(shown.width)
+        opening = Task {
+            await window.open()
+            guard !Task.isCancelled else { return window.close() }
+            gallery = window
+            shown.close()
+        }
     }
 
     func readHistory(_ family: HistoryFamily, after: Int64? = nil) async {

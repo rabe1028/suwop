@@ -2,37 +2,6 @@ import Photos
 import SuwopShell
 import SwiftUI
 
-/// A shell snapshot (e.g. the start of a single native write) is not a
-/// reason to rebuild the navigation stacks, menus and sheets. Keep the
-/// common unselected library stable. The window, status and busy actions
-/// subscribe directly to the data they display.
-struct GalleryTabs<Content: View>: View, Equatable {
-    struct State: Equatable {
-        let sceneID: String
-        let model: ObjectIdentifier
-        let window: ObjectIdentifier?
-        let destinations: [GalleryStorageChoice]
-        let loadingEmpty: Bool
-        let tab: Int
-        let empty: Bool
-        let noMatches: Bool
-        let showOrganization: Bool
-        let selecting: Bool
-        let browse: LibraryBrowse
-    }
-
-    let state: State
-    @ViewBuilder let content: () -> Content
-
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.state == rhs.state
-    }
-
-    var body: some View {
-        content()
-    }
-}
-
 struct DisabledWhileBusy: ViewModifier {
     @ObservedObject var model: LibraryModel
 
@@ -66,37 +35,6 @@ private struct LibraryFollowing<Value: Equatable>: ViewModifier {
     }
 }
 
-struct GalleryFooter<Content: View>: View {
-    @ObservedObject var model: LibraryModel
-    @ViewBuilder let content: () -> Content
-    @State private var showingProgress = false
-
-    var body: some View {
-        VStack(spacing: 4) {
-            content()
-            if showingProgress, model.isBusy {
-                HStack { ProgressView().controlSize(.small)
-                    LibraryProgressText(progress: model.progress, fallback: model.view?.status ?? "")
-                        .font(.caption).lineLimit(2)
-                    Button("停止") { model.stop() }
-                }
-            }
-        }.padding(10)
-            // Keep the grid height stable for fast writes. Busy actions
-            // are disabled immediately; only the visual feedback waits.
-            .task(id: model.isBusy) {
-                showingProgress = false
-                guard model.isBusy else { return }
-                do {
-                    try await Task.sleep(for: .milliseconds(150))
-                } catch { return }
-                if !Task.isCancelled, model.isBusy {
-                    showingProgress = true
-                }
-            }
-    }
-}
-
 #if os(macOS)
     struct GalleryRasterReady: PreferenceKey {
         static let defaultValue = false
@@ -110,6 +48,8 @@ struct GalleryFooter<Content: View>: View {
     /// AppKit builds the tabs and menus. Never hold an image or page snapshot
     /// across an access change. Keep the grid mounted after the handoff.
     struct OpeningGallery: View {
+        /// The toolbar appears after the first photos, which must not move then.
+        private static let toolbarHeight: CGFloat = 52
         @ObservedObject var model: LibraryModel
         let sceneID: String
         @AppStorage("galleryDensity") private var density = 3
@@ -150,8 +90,9 @@ struct GalleryFooter<Content: View>: View {
                     if let window = model.gallery, window.grouping == .all {
                         firstRows(window)
                             .id(ObjectIdentifier(window))
-                            .clipped().padding(.top, 38).padding(.bottom, 36)
+                            .clipped().padding(.top, Self.toolbarHeight)
                             .background(.background)
+                            .ignoresSafeArea()
                             .accessibilityHidden(true)
                             .onPreferenceChange(GalleryRasterReady.self) { rendered in
                                 if rendered {

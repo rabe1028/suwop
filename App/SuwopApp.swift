@@ -23,10 +23,12 @@ import SwiftUI
             WindowGroup(id: "library") {
                 LibrarySceneRoot(model: model)
             }
+            .commands { LibraryCommands() }
         #else
             WindowGroup {
                 LibrarySceneRoot(model: model)
             }
+            .commands { LibraryCommands() }
         #endif
     }
 }

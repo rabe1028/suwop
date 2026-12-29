@@ -91,6 +91,7 @@ final class VisualRegressionTests: XCTestCase {
         let selected = try await model.fixtureTile()
         let selectionModel = try SnapshotFixtures.model(selectedPhotoIDs: [selected.id])
         selectionModel.openGallery(.days)
+        await selectionModel.opening?.value
         let window = try XCTUnwrap(selectionModel.gallery)
         let selection = NavigationStack {
             WindowedPhotoGrid(model: selectionModel, window: window, selecting: true, tap: { _ in })

@@ -19,6 +19,7 @@ import SwiftUI
     var registry = WindowRegistry()
     var refreshReads: Task<Void, Never>?
     var galleryRequest: GalleryLayout?
+    var galleryScene: UUID?
     var grouping: Grouping = .all
     private var effectViewVersion: String?
     @Published var errorMessage: String?
@@ -58,6 +59,7 @@ import SwiftUI
     @Published private(set) var gallerySelectionPending = false
     private var gallerySelectionSequence: UInt64 = 0
     var previewWork: Task<Void, Never>?
+    var opening: Task<Void, Never>?
     private var browseGeneration: UInt64 = 0
     var preservingDiagnostic = false
     private var publishedRevision: UInt64 = 0
