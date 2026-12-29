@@ -49,6 +49,8 @@ struct Protocol {
     organization_records: suwop_core::query::OrganizationRecords,
     record_group_summary: suwop_core::query::RecordGroupSummary,
     record_entry: suwop_core::query::RecordEntry,
+    asset_metadata_entry: suwop_core::metadata::AssetMetadataEntry,
+    apple_description: suwop_core::domain::AppleDescription,
     index_export: suwop_core::query::shared_index::IndexExport,
     index_page: suwop_core::query::shared_index::IndexPage,
     raw_gap_search: suwop_core::query::RawGapSearch,

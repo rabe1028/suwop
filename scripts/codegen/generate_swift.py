@@ -6,7 +6,9 @@ import re
 import sys
 from pathlib import Path
 
-DATES = {"createdAt", "capturedAt", "modifiedAt", "scannedAt"}
+DATES = {"addedAt", "createdAt", "capturedAt", "modifiedAt", "scannedAt"}
+# An omitted list of these must not claim that it is known to be empty.
+UNKNOWN_LISTS = {"AssetMetadata"}
 ORDER = {
     "AssetKey": ["provider", "scope", "assetID"],
     "AlbumKey": ["provider", "scope", "albumID"],
@@ -197,7 +199,8 @@ def emit_struct(name, node, strict=False):
             default = " = false"
         if field == "inventoryComplete":
             default = " = true"
-        if kind.startswith("[") and not (field in explicit and kind.endswith("?")):
+        unknown = field in explicit or name in UNKNOWN_LISTS
+        if kind.startswith("[") and not (unknown and kind.endswith("?")):
             default = " = [:]" if ":" in kind else " = []"
         args.append(f"{field}: {kind}{default}")
     output += [f"    public init({', '.join(args)}) {{"]

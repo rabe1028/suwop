@@ -8,7 +8,7 @@ use suwop_core::{
     synthetic,
 };
 type Test = Result<(), Box<dyn std::error::Error>>;
-fn session() -> SessionSnapshot {
+pub(super) fn session() -> SessionSnapshot {
     SessionSnapshot {
         albums: vec![(Provider::Apple, "apple".into(), ScanAccess::Full)].into(),
         current: 7,

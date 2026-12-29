@@ -16,6 +16,7 @@ use suwop_core::{
         TransferPhase,
     },
     immich::{HttpResponse, Session, Version},
+    metadata::{AssetMetadata, AssetMetadataEntry, AssetPerson},
     protection::PersistentProtectedEntry,
     workflow::HashResult,
 };
@@ -74,6 +75,7 @@ struct Shell {
     reconciliation: Option<Value>,
     /// Native facts returned by the fake Immich inventory.
     remote_listing: Vec<Value>,
+    remote_details: Option<Value>,
     pages: std::collections::VecDeque<Value>,
 }
 impl Shell {
@@ -128,6 +130,7 @@ impl Shell {
             observe_write: None,
             reconciliation: None,
             remote_listing: Vec::new(),
+            remote_details: None,
             pages: std::collections::VecDeque::new(),
         }
     }
@@ -292,6 +295,8 @@ impl Shell {
             } else {
                 json!([])
             }
+        } else if request.url.ends_with("/sync/full-sync") {
+            self.pages.pop_front().unwrap_or_else(|| json!([]))
         } else if request.url.ends_with("/search/metadata") {
             self.pages.pop_front().unwrap_or_else(
                 || json!({"assets":{"items":self.remote_listing,"nextCursor":null}}),
@@ -315,7 +320,9 @@ impl Shell {
             if matches!(self.upload_fault, UploadFault::Read) {
                 return Err("read failed".into());
             }
-            self.remote_asset()
+            self.remote_details
+                .clone()
+                .unwrap_or_else(|| self.remote_asset())
         };
         serde_json::to_value(HttpResponse {
             status: 200,
@@ -466,7 +473,9 @@ fn core_from_state(state: CatalogFixture) -> TestCore {
     core_connected_to(state, "immich")
 }
 fn core_connected_to(state: CatalogFixture, scope: &str) -> TestCore {
-    let session = test_session(scope);
+    core_with_session(state, test_session(scope))
+}
+fn core_with_session(state: CatalogFixture, session: Session) -> TestCore {
     TestCore::new_with(
         TestApp,
         suwop_core::app::TestLibrary {
@@ -3299,6 +3308,178 @@ fn interrupted_listing_keeps_committed_pages_unavailable_until_next_complete_sca
                 && s.access == ScanAccess::Full
                 && s.assets.len() == 1)
     );
+    Ok(())
+}
+
+fn photos_found(core: &TestCore, word: &str) -> Result<u32, Box<dyn std::error::Error>> {
+    Ok(core
+        .catalog
+        .read(|tx| {
+            suwop_core::query::GalleryLayout {
+                spec: suwop_core::browser::BrowserOptions {
+                    query: word.into(),
+                    ..Default::default()
+                },
+                grouping: suwop_core::query::Grouping::All,
+            }
+            .read(tx, &super::queries::session(), 0)
+        })?
+        .total)
+}
+
+#[test]
+fn a_refresh_makes_tags_searchable_without_another_request()
+-> Result<(), Box<dyn std::error::Error>> {
+    let core = core();
+    let mut shell = Shell::new();
+    let listed = shell.remote_asset();
+    shell.remote_listing = vec![listed.clone()];
+    refresh_remote(&mut shell, &core)?;
+    let untagged = shell.http_requests;
+    let family = json!({"id":"b","name":"家族","value":"家族"});
+    for (tags, counts) in [
+        (
+            json!([{"id":"a","name":"海","value":"旅行/海"}, family]),
+            (1, 1),
+        ),
+        (json!([family]), (0, 1)),
+        (json!([]), (0, 0)),
+    ] {
+        let mut details = listed.clone();
+        details["tags"] = tags;
+        shell.remote_details = Some(details);
+        shell.http_requests = 0;
+        refresh_remote(&mut shell, &core)?;
+        assert!(core.view().error.is_none());
+        let found = (photos_found(&core, "旅行")?, photos_found(&core, "家族")?);
+        assert_eq!(found, counts);
+        assert_eq!(shell.http_requests, untagged);
+    }
+    Ok(())
+}
+
+/// Immich 2.7 lists stacks but no tags, and Suwop reads no details of a photo whose stack is known.
+/// It also answers with no people at all, whoever is on the photo.
+#[test]
+fn tags_and_people_that_an_older_server_does_not_list_are_unread_rather_than_absent()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut session = test_session("immich");
+    session.version = Version {
+        major: 2,
+        minor: 7,
+        patch: 5,
+    };
+    let state = CatalogFixture {
+        schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
+        apple_scope: "apple".into(),
+        ..CatalogFixture::default()
+    };
+    let core = core_with_session(state, session);
+    let mut shell = Shell::new();
+    let mut listed = shell.remote_asset();
+    listed["createdAt"] = json!("1970-01-01T00:00:01Z");
+    listed["visibility"] = json!("timeline");
+    listed["stack"] = Value::Null;
+    listed["people"] = json!([]);
+    let mut details = listed.clone();
+    details["tags"] = json!([{"id":"a","name":"海","value":"旅行/海"}]);
+    shell.remote_details = Some(details);
+    shell.pages = [json!([listed])].into();
+    refresh_remote(&mut shell, &core)?;
+    assert_eq!(core.view().error, None);
+    assert_eq!(shell.http_requests, 2);
+    let known = core.catalog.read(crate::fixtures::listed_facts)?;
+    let facts = known.get(ID).ok_or("the photo is not listed")?;
+    assert_eq!((&facts.keywords, &facts.people), (&None, &None));
+    assert_eq!(facts.caption.as_deref(), Some(""));
+
+    let learned = AssetMetadata {
+        keywords: Some(vec!["家族".into()]),
+        people: Some(vec![AssetPerson {
+            id: "p".into(),
+            name: "花子".into(),
+        }]),
+        caption: Some("以前の説明".into()),
+        ..AssetMetadata::default()
+    };
+    core.catalog.write(|tx| {
+        tx.put_metadata(&[AssetMetadataEntry {
+            key: AssetKey {
+                provider: Provider::Immich,
+                scope: "immich".into(),
+                asset_id: ID.into(),
+            },
+            metadata: learned.clone(),
+        }])
+    })?;
+    shell.pages = [json!([listed])].into();
+    refresh_remote(&mut shell, &core)?;
+    let known = core.catalog.read(crate::fixtures::listed_facts)?;
+    let facts = known.get(ID).ok_or("the photo is not listed")?;
+    assert_eq!(facts.keywords, learned.keywords);
+    assert_eq!(facts.people, learned.people);
+    assert_eq!(facts.caption.as_deref(), Some(""));
+    Ok(())
+}
+
+#[test]
+fn details_that_cannot_be_used_leave_the_known_tags_alone() -> Result<(), Box<dyn std::error::Error>>
+{
+    for (field, value, found) in [
+        ("isFavorite", json!(false), (0, 1)),
+        ("updatedAt", json!("1970-01-01T00:00:11Z"), (1, 0)),
+        ("visibility", json!("locked"), (1, 0)),
+        ("isTrashed", json!(true), (1, 0)),
+        (
+            "ownerId",
+            json!("33333333-3333-4333-8333-333333333333"),
+            (1, 0),
+        ),
+        ("id", Value::Null, (1, 0)),
+        ("tags", Value::Null, (1, 0)),
+    ] {
+        let core = core();
+        let mut shell = Shell::new();
+        let mut details = shell.remote_asset();
+        let mut listed = details.clone();
+        listed["people"] = json!([{"id":"p","name":"花子","isHidden":false}]);
+        shell.remote_listing = vec![listed];
+        details["tags"] = json!([{"id":"a","name":"以前","value":"以前"}]);
+        shell.remote_details = Some(details.clone());
+        refresh_remote(&mut shell, &core)?;
+        details["tags"] = json!([{"id":"b","name":"以後","value":"以後"}]);
+        details[field] = value;
+        shell.remote_details = Some(details);
+        refresh_remote(&mut shell, &core)?;
+        let tags = (photos_found(&core, "以前")?, photos_found(&core, "以後")?);
+        assert_eq!(tags, found, "{field}");
+        assert_eq!(photos_found(&core, "花子")?, 1, "{field}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_listing_makes_captions_and_shown_people_searchable() -> Result<(), Box<dyn std::error::Error>>
+{
+    let core = core();
+    let mut shell = Shell::new();
+    let mut described = shell.remote_asset();
+    described["exifInfo"]["description"] = json!("夏祭り");
+    described["exifInfo"]["iso"] = json!("unreadable");
+    described["people"] = json!([
+        {"id":"p","name":"花子","isHidden":false},
+        {"id":"h","name":"太郎","isHidden":true}
+    ]);
+    shell.remote_listing = vec![described.clone()];
+    refresh_remote(&mut shell, &core)?;
+    assert!(core.view().error.is_none());
+    let found = |word: &str| photos_found(&core, word);
+    assert_eq!((found("夏祭り")?, found("花子")?), (1, 1));
+    assert_eq!(found("太郎")?, 0);
+    described["exifInfo"]["description"] = json!("冬");
+    shell.remote_listing = vec![described];
+    refresh_remote(&mut shell, &core)?;
+    assert_eq!((found("夏祭り")?, found("冬")?), (0, 1));
     Ok(())
 }
 

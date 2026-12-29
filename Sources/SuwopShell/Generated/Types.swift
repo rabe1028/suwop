@@ -529,6 +529,15 @@ public struct AppleAlbumMemberObservation: Codable, Sendable {
     }
 }
 
+public struct AppleDescription: Codable, Sendable {
+    public var asset: StoredAsset
+    public var metadata: AssetMetadata?
+    public init(asset: StoredAsset, metadata: AssetMetadata? = nil) {
+        self.asset = asset
+        self.metadata = metadata
+    }
+}
+
 public struct AppleEditInput: Codable, Sendable {
     public var adjustment: AppleAdjustment?
     public var asset: StoredAsset
@@ -569,13 +578,15 @@ public struct AppleFacts: Codable, Sendable {
     public var canDelete: Bool
     public var fullAccess: Bool
     public var live: Bool
+    public var metadata: AssetMetadata?
     public var shared: Bool
-    public init(asset: StoredAsset, burst: Bool, canDelete: Bool, fullAccess: Bool, live: Bool, shared: Bool) {
+    public init(asset: StoredAsset, burst: Bool, canDelete: Bool, fullAccess: Bool, live: Bool, metadata: AssetMetadata? = nil, shared: Bool) {
         self.asset = asset
         self.burst = burst
         self.canDelete = canDelete
         self.fullAccess = fullAccess
         self.live = live
+        self.metadata = metadata
         self.shared = shared
     }
 }
@@ -822,6 +833,75 @@ public struct AssetKey: Codable, Sendable {
         self.provider = provider
         self.scope = scope
         self.assetID = assetID
+    }
+}
+
+public struct AssetMetadata: Codable, Sendable {
+    public var addedAt: Date?
+    public var aperture: Double?
+    public var burstID: String?
+    public var cameraMake: String?
+    public var cameraModel: String?
+    public var caption: String?
+    public var captionTruncated: Bool?
+    public var city: String?
+    public var country: String?
+    public var duration: Double?
+    public var exposureTime: Double?
+    public var focalLength: Double?
+    public var height: Int64?
+    public var isEdited: Bool?
+    public var iso: Int64?
+    public var keywords: [String]?
+    public var kinds: [MediaKind]
+    public var lens: String?
+    public var people: [AssetPerson]?
+    public var rating: Int64?
+    public var representsBurst: Bool?
+    public var state: String?
+    public var width: Int64?
+    public init(addedAt: Date? = nil, aperture: Double? = nil, burstID: String? = nil, cameraMake: String? = nil, cameraModel: String? = nil, caption: String? = nil, captionTruncated: Bool? = nil, city: String? = nil, country: String? = nil, duration: Double? = nil, exposureTime: Double? = nil, focalLength: Double? = nil, height: Int64? = nil, isEdited: Bool? = nil, iso: Int64? = nil, keywords: [String]? = nil, kinds: [MediaKind] = [], lens: String? = nil, people: [AssetPerson]? = nil, rating: Int64? = nil, representsBurst: Bool? = nil, state: String? = nil, width: Int64? = nil) {
+        self.addedAt = addedAt
+        self.aperture = aperture
+        self.burstID = burstID
+        self.cameraMake = cameraMake
+        self.cameraModel = cameraModel
+        self.caption = caption
+        self.captionTruncated = captionTruncated
+        self.city = city
+        self.country = country
+        self.duration = duration
+        self.exposureTime = exposureTime
+        self.focalLength = focalLength
+        self.height = height
+        self.isEdited = isEdited
+        self.iso = iso
+        self.keywords = keywords
+        self.kinds = kinds
+        self.lens = lens
+        self.people = people
+        self.rating = rating
+        self.representsBurst = representsBurst
+        self.state = state
+        self.width = width
+    }
+}
+
+public struct AssetMetadataEntry: Codable, Sendable {
+    public var key: AssetKey
+    public var metadata: AssetMetadata
+    public init(key: AssetKey, metadata: AssetMetadata) {
+        self.key = key
+        self.metadata = metadata
+    }
+}
+
+public struct AssetPerson: Codable, Sendable {
+    public var id: String
+    public var name: String
+    public init(id: String, name: String) {
+        self.id = id
+        self.name = name
     }
 }
 
@@ -3330,6 +3410,27 @@ public struct LockedPage: Codable, Sendable {
 public enum Media: String, Codable, CaseIterable, Sendable {
     case `image`
     case `video`
+}
+
+public enum MediaKind: String, Codable, CaseIterable, Sendable {
+    case `photos`
+    case `videos`
+    case `live`
+    case `raw`
+    case `screenshots`
+    case `panoramas`
+    case `portraits`
+    case `hdr`
+    case `animated`
+    case `spatial`
+    case `slowMotion`
+    case `timeLapse`
+    case `screenRecordings`
+    case `cinematic`
+    case `selfies`
+    case `bursts`
+    case `longExposure`
+    case `looping`
 }
 
 public struct MemberObservation: Codable, Sendable {
