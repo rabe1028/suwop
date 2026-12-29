@@ -155,12 +155,14 @@ struct WindowedPhotoGrid: View {
             HStack(spacing: 2) {
                 ForEach(0 ..< window.width, id: \.self) { column in
                     if let tile = window.tile(row: row, column: column) {
-                        let active = selected?(tile) ?? tile.selected
-                        Button { tap(tile) } label: {
-                            TileImage(photo: tile, model: model, selected: active, selecting: selecting)
-                                .accessibilityElement(children: .ignore)
-                        }.buttonStyle(.plain).frame(width: edge, height: edge)
-                            .photoZoomSource(PhotoZoomPlace(photo: tile.id, related: false))
+                        PhotoTileButton(
+                            model: model,
+                            tile: tile,
+                            selected: selected?(tile) ?? tile.selected,
+                            selecting: selecting,
+                            beginSelection: beginSelection,
+                            tap: tap
+                        ).frame(width: edge, height: edge)
                         #if SUWOP_GALLERY_PERFORMANCE
                             .onAppear {
                                 if row == window.rowCount - 1 {
@@ -168,37 +170,6 @@ struct WindowedPhotoGrid: View {
                                 }
                             }
                         #endif
-                            .accessibilityLabel(tile.presence.title)
-                            .accessibilityIdentifier("photo-\(tile.candidate?.assetID ?? tile.preview.key.assetID)")
-                            .accessibilityAddTraits(active ? .isSelected : [])
-                            .accessibilityActions {
-                                if let beginSelection {
-                                    Button("写真を選択") { beginSelection()
-                                        model.select(tile, selected: true)
-                                    }
-                                }
-                            }
-                            .contextMenu {
-                                if let beginSelection {
-                                    Button("写真を選択", systemImage: "checkmark.circle") {
-                                        beginSelection()
-                                        model.select(tile, selected: true)
-                                    }
-                                    let favorite = tile.badges & 1 != 0
-                                    Button(
-                                        favorite ? "お気に入りから削除" : "お気に入りに追加",
-                                        systemImage: favorite ? "heart.slash" : "heart"
-                                    ) {
-                                        Task { await model.toggleFavorite(tile) }
-                                    }.modifier(DisabledWhileBusy(model: model))
-                                    if !selecting {
-                                        Button(
-                                            "写真を表示",
-                                            systemImage: "arrow.up.left.and.arrow.down.right"
-                                        ) { tap(tile) }
-                                    }
-                                }
-                            }
                     } else {
                         Color.clear.frame(width: edge, height: edge)
                     }

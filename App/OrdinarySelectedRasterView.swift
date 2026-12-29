@@ -17,9 +17,8 @@ struct OrdinarySelectedRasterView<Content: View>: View {
             if let rendered, session.isCurrent(rendered.access) {
                 content(rendered.image)
             } else if failed {
-                Text("写真を表示できませんでした。現在の状態を確認してから、もう一度写真を選んでください。")
-                    .font(.caption).foregroundStyle(.secondary)
-            } else {
+                failure
+            } else if kind != .thumbnail {
                 ProgressView("写真を読み込み中…")
             }
         }
@@ -47,6 +46,15 @@ struct OrdinarySelectedRasterView<Content: View>: View {
                 session.cancel(sceneID: sceneID, requestID: requestID)
             }
             rendered = nil
+        }
+    }
+
+    @ViewBuilder private var failure: some View {
+        let guidance = "写真を表示できませんでした。現在の状態を確認してから、もう一度写真を選んでください。"
+        if kind == .thumbnail {
+            UnavailablePhotoSymbol().accessibilityLabel(guidance)
+        } else {
+            Text(guidance).font(.caption).foregroundStyle(.secondary)
         }
     }
 }

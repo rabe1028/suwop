@@ -20,7 +20,7 @@ final class ProviderConfigUITests: XCTestCase {
         let tile = app.buttons["photo-\(rawAssetID)"]
 
         connect(app, endpoint: endpoint, account: "a", first: true)
-        waitForName("GENERATED-A.JPG", on: tile)
+        waitForPhoto(of: "2026年1月", on: tile)
         captureRaster([233, 31, 139], on: tile, in: app, name: "A-thumbnail")
         tile.tap()
         captureRaster([201, 31, 67], on: preview(in: app), in: app, name: "A-preview")
@@ -48,7 +48,7 @@ final class ProviderConfigUITests: XCTestCase {
         XCTAssertTrue(pending.canReadA)
 
         connect(app, endpoint: endpoint, account: "b", first: false)
-        waitForName("GENERATED-B.JPG", on: tile)
+        waitForPhoto(of: "2026年3月", on: tile)
         let cutover = try record(in: app, name: "B-before-A-release")
         assertB(cutover, scope: scopeB)
         XCTAssertGreaterThanOrEqual(cutover.held, pending.held)
@@ -63,7 +63,7 @@ final class ProviderConfigUITests: XCTestCase {
         XCTAssertEqual(after.held, 0)
         XCTAssertEqual(after.releaseCompletions, cutover.held)
         XCTAssertLessThanOrEqual(after.releaseWrites, after.releaseCompletions)
-        waitForName("GENERATED-B.JPG", on: tile)
+        waitForPhoto(of: "2026年3月", on: tile)
         app.buttons["selectPhotos"].tap()
         captureRaster([18, 184, 131], on: tile, in: app, name: "B-thumbnail-after-A-release")
         tile.tap()
@@ -293,8 +293,8 @@ final class ProviderConfigUITests: XCTestCase {
         waitFor(NSPredicate(format: "exists == true AND label == %@", label), on: element)
     }
 
-    @MainActor private func waitForName(_ name: String, on element: XCUIElement) {
-        waitFor(NSPredicate(format: "exists == true AND label BEGINSWITH %@", name), on: element)
+    @MainActor private func waitForPhoto(of month: String, on element: XCUIElement) {
+        waitFor(NSPredicate(format: "exists == true AND label BEGINSWITH %@", "写真、\(month)"), on: element)
     }
 
     @MainActor private func record(in app: XCUIApplication, name: String) throws -> Evidence {

@@ -98,13 +98,36 @@ extension LibraryModel {
     }
 
     func toggleFavorite(_ tile: PhotoTile) async {
-        guard let query else { return }
+        if let row = await current(tile) {
+            favorite(row, value: tile.badges & 1 == 0)
+        }
+    }
+
+    enum SharedContent {
+        case current, currentWithoutLocation, originals
+    }
+
+    func share(_ tile: PhotoTile, _ content: SharedContent) async {
+        guard let row = await current(tile) else { return }
+        switch content {
+        case .originals where !row.operationKeys.isEmpty: shareOriginals(row.operationKeys)
+        case .originals: break
+        case .current, .currentWithoutLocation:
+            let source = row.previewChoices.first(where: \.selected)?.key
+            shareCurrentImages(from: [source], removeLocation: content == .currentWithoutLocation)
+        }
+    }
+
+    private func current(_ tile: PhotoTile) async -> SuwopShell.PhotoInfo? {
+        guard let query else { return nil }
         let seq = catalogSeq
         do {
             let row = try await query.photoDetail(.init(id: tile.id))
-            guard !isBusy, self.query === query, seq == catalogSeq else { return }
-            favorite(row, value: tile.badges & 1 == 0)
-        } catch { errorMessage = error.userFacingMessage }
+            return !isBusy && self.query === query && seq == catalogSeq ? row : nil
+        } catch {
+            errorMessage = error.userFacingMessage
+            return nil
+        }
     }
 
     func favorite(_ row: SuwopShell.PhotoInfo, value: Bool) {
@@ -124,10 +147,14 @@ extension LibraryModel {
     }
 
     func share(_ photos: [UnifiedPhoto]) {
+        shareOriginals(Array(Set(photos.flatMap { operationKeys($0) })))
+    }
+
+    private func shareOriginals(_ keys: [AssetKey]) {
         do {
             try send([
                 "type": .string("share"),
-                "keys": .from(Array(Set(photos.flatMap { operationKeys($0) }))),
+                "keys": .from(keys),
                 "id": .string(UUID().uuidString),
             ])
         } catch { errorMessage = error.userFacingMessage }
