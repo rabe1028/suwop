@@ -1,5 +1,6 @@
 use crate::{
     PhotoId, ReadTx, Result, StoreError, WriteTx, assets,
+    folding::same_kana,
     model::{
         AssetKey, LibrarySnapshot, Presence, Provider, ResourceRole, ScanAccess, StoredAsset,
         TransferReceipt, normalize_sha1,
@@ -364,7 +365,7 @@ impl Inventory {
                     date % 100
                 ));
             }
-            let text = terms.join(" ").to_lowercase() + "\n";
+            let text = same_kana(&terms.join(" ")) + "\n";
             photo.text.push_str(&text);
             if a.key.provider != Provider::Apple {
                 photo.ungated += 1;
