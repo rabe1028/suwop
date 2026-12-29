@@ -2,7 +2,7 @@ use crate::{fixture::CatalogFixture, model::*, *};
 use std::{collections::BTreeSet, sync::Arc};
 type Test = std::result::Result<(), Box<dyn std::error::Error>>;
 
-fn asset(p: Provider, id: usize) -> StoredAsset {
+pub(crate) fn asset(p: Provider, id: usize) -> StoredAsset {
     let name = format!("image-{id}");
     StoredAsset {
         key: AssetKey {
@@ -34,7 +34,7 @@ fn asset(p: Provider, id: usize) -> StoredAsset {
         deletion_blockers: vec![],
     }
 }
-fn snapshot(a: StoredAsset) -> LibrarySnapshot {
+pub(crate) fn snapshot(a: StoredAsset) -> LibrarySnapshot {
     LibrarySnapshot {
         provider: a.key.provider,
         scope: a.key.scope.clone(),
@@ -43,7 +43,7 @@ fn snapshot(a: StoredAsset) -> LibrarySnapshot {
         assets: vec![a],
     }
 }
-fn put(tx: &mut WriteTx<'_>, a: &StoredAsset) -> Result<()> {
+pub(crate) fn put(tx: &mut WriteTx<'_>, a: &StoredAsset) -> Result<()> {
     let scope = tx.scope(a.key.provider, &a.key.scope)?;
     tx.upsert_assets(scope, std::slice::from_ref(a), Upsert::Verified)?;
     Ok(())
@@ -926,7 +926,7 @@ fn timeline_anchors_match_ordered_iteration_across_undated_boundary() -> Test {
         c.write(|tx| {
             tx.db.execute("DELETE FROM photo", [])?;
             tx.db.execute("WITH RECURSIVE t(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM t WHERE n<12300)
-                INSERT INTO photo SELECT n,1,0,1,0,n,CASE WHEN n<=? THEN n%3 END,NULL,'',0,0,0 FROM t",[dated])?;
+                INSERT INTO photo SELECT n,1,0,1,0,n,CASE WHEN n<=? THEN n%3 END,NULL,'',0,0,0,NULL,NULL FROM t",[dated])?;
             tx.db.execute("UPDATE photo_stat SET total=12300 WHERE gated=0",[])?;
             Ok(())
         })?;

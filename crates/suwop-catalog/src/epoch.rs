@@ -1,7 +1,7 @@
 use crate::{Result, StoreError};
 use rusqlite::Connection;
 use std::{fs, path::Path};
-pub const CATALOG_EPOCH: i64 = 11;
+pub const CATALOG_EPOCH: i64 = 12;
 pub(crate) fn open(path: &Path) -> Result<Connection> {
     if path.exists() {
         let db = Connection::open(path)?;

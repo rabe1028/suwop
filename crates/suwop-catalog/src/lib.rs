@@ -1,5 +1,7 @@
 pub mod browse;
 pub mod folding;
+pub mod insight;
+pub mod metadata;
 pub mod model;
 pub mod organization;
 pub mod search;
@@ -9,6 +11,8 @@ mod assets;
 mod changes;
 mod copy;
 mod epoch;
+pub mod facets;
+pub mod facts;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixture;
 mod materialize;

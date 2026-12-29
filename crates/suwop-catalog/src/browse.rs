@@ -81,10 +81,18 @@ impl WriteTx<'_> {
     pub fn set_description(&mut self, key: &AssetKey, text: Option<&str>) -> Result<()> {
         let pk = assets::lookup(self.db, key)?.ok_or(StoreError::Stale)?;
         self.touch_old(pk)?;
-        self.db.execute(
-            "UPDATE asset SET description=? WHERE pk=?",
-            params![text, pk],
-        )?;
+        if let Some(text) = text {
+            self.db.execute(
+                "INSERT OR REPLACE INTO app_description SELECT analysis_id,scope_id,?
+                 FROM asset WHERE pk=? AND analysis_id IS NOT NULL",
+                params![text, pk],
+            )?;
+        } else {
+            self.db.execute(
+                "DELETE FROM app_description WHERE asset=(SELECT analysis_id FROM asset WHERE pk=?)",
+                [pk],
+            )?;
+        }
         Ok(())
     }
 }
@@ -657,7 +665,7 @@ impl Browse<'_> {
     }
 
     pub fn tiles(&self, ids: &[i64]) -> Result<Vec<Tile>> {
-        let mut stmt=self.tx.db.prepare_cached("SELECT p.sort_instant,p.sort_name,p.flags,p.ungated_flags,p.scope_mask,p.presence_class,p.member_count,p.ungated_members,p.playback,
+        let mut stmt=self.tx.db.prepare_cached("SELECT p.sort_instant,p.sort_name,p.flags&255,p.ungated_flags&255,p.scope_mask,p.presence_class,p.member_count,p.ungated_members,p.playback,
             a.native_id,a.revision,s.provider,s.name,EXISTS(SELECT 1 FROM selection WHERE asset_pk=a.pk)
             FROM photo p JOIN asset a ON a.pk=coalesce(?2,p.preview_asset)
             JOIN scope s ON s.id=a.scope_id WHERE p.id=?1")?;
@@ -686,7 +694,7 @@ impl Browse<'_> {
             if let Some(r) = rows.next()? {
                 let (mut badges, members, playback, status) = if let Some(p) = &projected {
                     (
-                        u8::try_from(p.flags).map_err(|_| StoreError::Storage)?,
+                        u8::try_from(p.flags & 255).map_err(|_| StoreError::Storage)?,
                         u32::try_from(p.members.len()).map_err(|_| StoreError::Storage)?,
                         u8::try_from(p.playback).map_err(|_| StoreError::Storage)?,
                         classify(
@@ -791,7 +799,7 @@ pub struct Member {
 
 impl ReadTx<'_> {
     pub fn photo_members(&self, id: i64, open: bool) -> Result<Vec<Member>> {
-        let mut stmt=self.db.prepare_cached("SELECT a.pk,a.description,a.operate_blocks=0 AND NOT a.duplicate_in_scan FROM asset a JOIN scope s ON s.id=a.scope_id WHERE photo_id=? AND eligible AND (? OR s.provider<>0 OR EXISTS(SELECT 1 FROM scan_seen WHERE scope_id=a.scope_id AND asset_pk=a.pk)) ORDER BY a.pk")?;
+        let mut stmt=self.db.prepare_cached("SELECT a.pk,(SELECT body FROM app_description WHERE asset=a.analysis_id),a.operate_blocks=0 AND NOT a.duplicate_in_scan FROM asset a JOIN scope s ON s.id=a.scope_id WHERE photo_id=? AND eligible AND (? OR s.provider<>0 OR EXISTS(SELECT 1 FROM scan_seen WHERE scope_id=a.scope_id AND asset_pk=a.pk)) ORDER BY a.pk")?;
         let mut rows = stmt.query(params![id, open])?;
         let mut out = vec![];
         while let Some(r) = rows.next()? {

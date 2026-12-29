@@ -2,6 +2,9 @@ use super::{Catalog, PhotoTiles, Result, StoreError, WindowDelta, WindowDeltaRep
 use crate::{browser::PhotoFilter, session::SessionSnapshot};
 use suwop_catalog::{ChangeSeq, Changes, PhotoId};
 
+/// The flags behind the totals of a window: favorites, videos, Live Photos and RAW.
+const COUNTED: u32 = 15;
+
 impl WindowDelta {
     pub fn read(&self, catalog: &Catalog, session: &SessionSnapshot) -> Result<WindowDeltaReply> {
         use WindowDeltaReply::{Layout, Rows, Unchanged};
@@ -43,7 +46,7 @@ impl WindowDelta {
                 .collect();
             // A favorite can change outside the visible page. Publish the
             // aggregate from the same authorized snapshot as the badges.
-            let counts = if sets.iter().any(|s| s.flags_changed != 0) {
+            let counts = if sets.iter().any(|s| s.flags_changed & COUNTED != 0) {
                 let browse = super::gallery::browse(tx, session, &self.spec, self.grouping)?;
                 Some(browse.counts()?.into())
             } else {

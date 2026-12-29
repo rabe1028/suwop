@@ -110,6 +110,10 @@ impl WriteTx<'_> {
         }
         self.detach_forgotten(scope)?;
         self.db.execute("DELETE FROM scope WHERE id=?", [scope])?;
+        self.db.execute(
+            "DELETE FROM facet WHERE NOT EXISTS(SELECT 1 FROM asset_facet WHERE facet_id=facet.id)",
+            [],
+        )?;
         self.changes.scopes_changed = true;
         Ok(())
     }
