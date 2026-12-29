@@ -20,15 +20,11 @@ final class OrdinarySelectedUITests: XCTestCase {
         XCTAssertFalse(app.buttons["原本ファイルを共有"].isEnabled)
         XCTAssertFalse(app.buttons["写真を編集"].isEnabled)
         XCTAssertFalse(app.buttons["Immich の PIN で変更可否を確認"].exists)
-        XCTAssertFalse(app.staticTexts["お気に入りは Apple Photos・Immich の両方に反映します"].exists)
+        XCTAssertFalse(app.buttons["お気に入りに追加"].isEnabled)
         if large {
-            let previous = app.buttons["前の写真"]
-            let share = app.buttons["原本ファイルを共有"]
-            XCTAssertGreaterThan(
-                previous.frame.minY,
-                share.frame.maxY,
-                "Actual AX3 viewer must use the separate navigation row"
-            )
+            for label in ["原本ファイルを共有", "写真を編集", "写真の保存先と情報"] {
+                XCTAssertTrue(app.frame.contains(app.buttons[label].frame), label)
+            }
         }
         let close = app.buttons["写真を閉じる"]
         XCTAssertFalse(close.frame.isEmpty)

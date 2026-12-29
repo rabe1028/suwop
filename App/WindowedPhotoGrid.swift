@@ -28,6 +28,7 @@ struct WindowedPhotoGrid: View {
     let selecting: Bool
     var selected: ((PhotoTile) -> Bool)?
     var beginSelection: (() -> Void)?
+    var navigation: GalleryNavigation?
     let tap: (PhotoTile) -> Void
     @State private var current = 0
     @State private var position = ScrollPosition(edge: .top)
@@ -64,23 +65,21 @@ struct WindowedPhotoGrid: View {
                     window.approach(row)
                 }
                 .onChange(of: count, initial: true) { _, count in window.resize(count) }
-                .onChange(of: model.galleryNavigation.returnCursor?.id) { _, _ in
-                    guard window === model.gallery,
-                          let cursor = model.galleryNavigation.returnCursor else { return }
-                    Task {
-                        let row = await window.row(for: cursor)
-                        guard window === model.gallery,
-                              model.galleryNavigation.returnCursor?.id == cursor.id else { return }
-                        if let row {
-                            if window.grouping == .all {
-                                let top = CGFloat(row - 1) * (edge + 2)
-                                position.scrollTo(y: max(0, top - (geometry.size.height - edge) / 2))
-                            } else {
-                                reader.scrollTo(row, anchor: .center)
-                            }
+                .task(id: PhotoArrival(navigation, window: window)) {
+                    guard let navigation, let destination = navigation.destination(for: window),
+                          window.layout != nil else { return }
+                    let row = await window.row(for: destination.cursor)
+                    guard !Task.isCancelled, navigation.destination == destination, row != nil || !window.isOutdated
+                    else { return }
+                    if let row {
+                        if window.grouping == .all {
+                            let top = CGFloat(row - 1) * (edge + 2)
+                            position.scrollTo(y: max(0, top - (geometry.size.height - edge) / 2))
+                        } else {
+                            reader.scrollTo(row, anchor: .center)
                         }
-                        model.galleryNavigation.returnCursor = nil
                     }
+                    navigation.arrived()
                 }
                 #if SUWOP_VRT && !SUWOP_GALLERY_PERFORMANCE
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
@@ -161,6 +160,7 @@ struct WindowedPhotoGrid: View {
                             TileImage(photo: tile, model: model, selected: active, selecting: selecting)
                                 .accessibilityElement(children: .ignore)
                         }.buttonStyle(.plain).frame(width: edge, height: edge)
+                            .photoZoomSource(PhotoZoomPlace(photo: tile.id, related: false))
                         #if SUWOP_GALLERY_PERFORMANCE
                             .onAppear {
                                 if row == window.rowCount - 1 {

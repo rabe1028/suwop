@@ -15,19 +15,23 @@ struct PhotoInfo: View {
     }
 
     private let referenceKeys: Set<AssetKey>
+    private let isLeaving: Bool
     @ObservedObject var model: LibraryModel
     @Environment(\.dismiss) private var dismiss
     private let showHistory: () -> Void
     @State private var pendingTransfer: PendingTransfer?
     @State private var pendingMetadata: MetadataTarget?
-    init(photo: UnifiedPhoto, model: LibraryModel, showHistory: @escaping () -> Void = {}) {
+    init(
+        photo: UnifiedPhoto, model: LibraryModel, isLeaving: Bool = false, showHistory: @escaping () -> Void = {}
+    ) {
         self.showHistory = showHistory
+        self.isLeaving = isLeaving
         referenceKeys = Set(photo.assets.map(\.key))
         self.model = model
     }
 
     private var currentPhoto: UnifiedPhoto? {
-        model.details.first { $0.shares(referenceKeys) }?.photo
+        isLeaving ? nil : model.details.first { $0.shares(referenceKeys) }?.photo
     }
 
     private var photo: UnifiedPhoto {
@@ -43,7 +47,7 @@ struct PhotoInfo: View {
             Group {
                 if currentPhoto != nil {
                     details
-                } else {
+                } else if !isLeaving {
                     ContentUnavailableView(
                         "写真を表示できません",
                         systemImage: "photo",

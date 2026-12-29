@@ -16,7 +16,6 @@ import SwiftUI
     @Published var history = LibraryHistory()
     var historyRequests: [HistoryFamily: UUID] = [:]
     @Published var details = PhotoDetails()
-    let galleryNavigation = GalleryNavigation()
     var registry = WindowRegistry()
     var refreshReads: Task<Void, Never>?
     var galleryRequest: GalleryLayout?

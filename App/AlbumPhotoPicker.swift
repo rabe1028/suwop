@@ -35,7 +35,8 @@ struct AlbumGrid: View {
     let candidates: Bool
     let selecting: Bool
     @Binding var selected: Set<AssetKey>
-    let open: (AssetKey) -> Void
+    var navigation: GalleryNavigation?
+    let open: (PhotoTile) -> Void
     @State private var window: PhotoWindow?
     @State private var selectionRead: Task<Void, Never>?
 
@@ -88,10 +89,10 @@ struct AlbumGrid: View {
                     selected: { tile in
                         selected.contains(tile.candidate ?? tile.preview.key)
                     },
+                    navigation: navigation,
                     tap: { tile in
-                        let key = tile.candidate ?? tile.preview.key
                         if !selecting {
-                            open(key)
+                            open(tile)
                         } else {
                             toggle(tile)
                         }

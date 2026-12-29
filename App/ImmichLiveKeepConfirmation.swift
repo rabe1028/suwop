@@ -105,6 +105,7 @@ import SwiftUI
             }
             let host = LiveKeepConfirmationController(rootView: content)
             host.modalPresentationStyle = .pageSheet
+            host.overrideUserInterfaceStyle = presenter.traitCollection.userInterfaceStyle
             host.view.backgroundColor = .systemBackground
             host.sheetPresentationController?.detents = [.large()]
             host.sheetPresentationController?.prefersGrabberVisible = true

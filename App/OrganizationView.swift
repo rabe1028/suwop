@@ -297,7 +297,7 @@ private struct OrganizationMemberReview: View {
             if validation?.seq != seq {
                 ProgressView()
             } else if validation?.current == true {
-                PhotoViewer(model: model, key: member.key, sceneID: sceneID, organizationReview: true)
+                PhotoViewer(model: model, key: member.key, source: .review, sceneID: sceneID)
             } else {
                 ScrollView {
                     VStack(spacing: 16) {

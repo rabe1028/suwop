@@ -8,7 +8,9 @@ struct AlbumDetailView: View {
     @State private var renaming = false
     @State private var deleting = false
     @State private var title = ""
-    @State private var viewer: AssetKey?
+    @State private var viewer: ViewerRequest?
+    @State private var navigation = GalleryNavigation()
+    @State private var sceneID = UUID().uuidString
     @State private var selecting = false
     @State private var selected: Set<AssetKey> = []
     @State private var ordering = false
@@ -51,11 +53,7 @@ struct AlbumDetailView: View {
     }
 
     private var presentation: some View {
-        #if os(iOS)
-            content.fullScreenCover(item: $viewer) { PhotoViewer(model: model, key: $0, collection: key) }
-        #else
-            content.sheet(item: $viewer) { PhotoViewer(model: model, key: $0, collection: key) }
-        #endif
+        content.photoViewer($viewer, model: model, sceneID: sceneID)
     }
 
     private var content: some View {
@@ -94,8 +92,15 @@ struct AlbumDetailView: View {
                 if value.visibleCount == 0 {
                     ContentUnavailableView("写真がありません", systemImage: "rectangle.stack")
                 }
-                AlbumGrid(model: model, key: key, candidates: false, selecting: selecting, selected: $selected) {
-                    viewer = $0
+                AlbumGrid(
+                    model: model,
+                    key: key,
+                    candidates: false,
+                    selecting: selecting,
+                    selected: $selected,
+                    navigation: navigation
+                ) { tile in
+                    viewer = ViewerRequest(tile, source: .album(key), navigation: navigation)
                 }
                 if selecting {
                     Button("\(selected.count) 枚をアルバムから解除", role: .destructive) {

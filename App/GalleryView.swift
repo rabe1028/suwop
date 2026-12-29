@@ -21,7 +21,8 @@ struct InteractiveGallery: View {
     @State private var contentSearch = false
     @Environment(\.scenePhase) private var scenePhase
     @State private var selecting = false
-    @State private var viewer: AssetKey?
+    @State private var viewer: ViewerRequest?
+    @State private var navigation = GalleryNavigation()
     @State private var confirmIndex = false
     @State private var creatingAlbum = false
     @State private var confirmingShare = false
@@ -43,7 +44,9 @@ struct InteractiveGallery: View {
 
         init(archiveFixtureModel model: LibraryModel, sceneID: String, initialViewer: AssetKey?) {
             self.init(model: model, sceneID: sceneID)
-            _viewer = State(initialValue: initialViewer)
+            let navigation = GalleryNavigation()
+            _navigation = State(initialValue: navigation)
+            _viewer = State(initialValue: initialViewer.map { ViewerRequest(key: $0, navigation: navigation) })
         }
     #endif
 
@@ -63,11 +66,7 @@ struct InteractiveGallery: View {
     }
 
     private var presentedGallery: some View {
-        #if os(iOS)
-            content.fullScreenCover(item: $viewer) { PhotoViewer(model: model, key: $0, sceneID: sceneID) }
-        #else
-            content.sheet(item: $viewer) { PhotoViewer(model: model, key: $0, sceneID: sceneID) }
-        #endif
+        content.photoViewer($viewer, model: model, sceneID: sceneID)
     }
 
     private var browsingTabs: some View {
@@ -177,7 +176,7 @@ struct InteractiveGallery: View {
                 Text("写真の内容").tag(true)
             }.pickerStyle(.segmented).padding(.horizontal)
             if contentSearch, let search = model.semanticSearch {
-                SemanticSearchView(search: search, library: model) { viewer = $0 }
+                SemanticSearchView(search: search, library: model) { viewer = ViewerRequest(key: $0) }
             } else {
                 library
             }
@@ -205,11 +204,12 @@ struct InteractiveGallery: View {
                             density: density,
                             selecting: selecting,
                             beginSelection: { selecting = true },
+                            navigation: navigation,
                             tap: { tile in
                                 if selecting {
                                     model.select(tile, selected: !tile.selected)
                                 } else {
-                                    viewer = tile.preview.key
+                                    viewer = ViewerRequest(tile, navigation: navigation)
                                 }
                             }
                         )
