@@ -156,8 +156,8 @@ generated raster. The XCTest timings include input delivery, accessibility
 queries, polling and screenshot capture. The first raster is an observed
 upper bound. The partial preview can complete before XCTest reaches the
 screen, so the report records the size of the first published view separately.
-For search and sort, the trace also measures from XCTest input to the end
-of the corresponding app publication.
+The trace also measures from the typed query to the end of its only page read,
+and from the sort selection to the end of its app publication.
 
 Look under `DerivedData/GalleryPerformance/run.*` for each size's app and test
 timelines, raw trace, summarized trace, screenshots, and `Test.xcresult`.

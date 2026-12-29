@@ -11,14 +11,12 @@ struct GalleryTabs<Content: View>: View, Equatable {
         let sceneID: String
         let model: ObjectIdentifier
         let window: ObjectIdentifier?
-        let search: ObjectIdentifier?
         let destinations: [GalleryStorageChoice]
         let pending: Int64
         let loadingEmpty: Bool
         let tab: Int
         let empty: Bool
         let noMatches: Bool
-        let contentSearch: Bool
         let creatingAlbum: Bool
         let showOrganization: Bool
         let selecting: Bool
@@ -26,7 +24,6 @@ struct GalleryTabs<Content: View>: View, Equatable {
         let destination: GalleryDestinationKey?
         let originalMatch: OriginalMatchFilter?
         let sort: PhotoSort
-        let query: String
         let density: Int
         let timeline: Grouping
     }

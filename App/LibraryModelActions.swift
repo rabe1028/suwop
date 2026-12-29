@@ -9,6 +9,8 @@ struct LibraryDeferredRefreshes {
     var fullNotice = false
     var observerAlbums = false
     var albums = false
+    var quietAlbums = false
+    var missedAlbums = false
     var trash = false
     var afterTrash = false
     var verifyingFullNotice = false
@@ -63,13 +65,13 @@ extension LibraryModel {
         }
     }
 
-    func selectAll() {
-        guard let spec = galleryRequest?.spec, let seq = gallery?.layout?.seq else { return }
+    func selectAll(in window: PhotoWindow) {
+        guard let seq = window.layout?.seq else { return }
         do {
             try queueGallerySelection([
                 "type": .string("changeSelection"),
                 "change": .object([
-                    "type": .string("selectAll"), "spec": .from(spec), "seq": .number(Double(seq)),
+                    "type": .string("selectAll"), "spec": .from(window.spec), "seq": .number(Double(seq)),
                 ]),
             ])
         } catch { errorMessage = error.userFacingMessage }
@@ -398,10 +400,14 @@ extension LibraryModel {
         } else if deferredRefreshes.albums, libraryReady {
             deferredRefreshes.albums = false
             deferredRefreshes.observerAlbums = false
-            refreshAlbums()
+            refreshAlbums(quietly: deferredRefreshes.quietAlbums)
         } else if deferredRefreshes.observerAlbums, libraryReady {
             deferredRefreshes.observerAlbums = false
-            send(["type": .string("appleAlbumsChanged")], preservingError: true)
+            send(
+                ["type": .string("appleAlbumsChanged")],
+                preservingError: true,
+                quietly: deferredRefreshes.quietAlbums
+            )
         } else if deferredRefreshes.trash, libraryReady {
             deferredRefreshes.trash = false
             refreshTrash()

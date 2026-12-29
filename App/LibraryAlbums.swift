@@ -1,12 +1,24 @@
 import SuwopShell
 
 extension LibraryModel {
-    func refreshAlbums(preservingError: Bool = true) {
+    /// Once read, the albums follow the photo library by themselves.
+    /// A search finds photos without them, so it says nothing and tries again the next time.
+    func loadAlbums() {
+        if !albumsRequested || deferredRefreshes.missedAlbums {
+            refreshAlbums(quietly: true)
+        }
+    }
+
+    func refreshAlbums(preservingError: Bool = true, quietly: Bool = false) {
         albumsRequested = true
-        if isBusy {
+        deferredRefreshes.missedAlbums = false
+        deferredRefreshes.quietAlbums = quietly
+        guard !isBusy else {
             deferredRefreshes.albums = true
-        } else {
-            send(["type": .string("refreshAlbums")], preservingError: preservingError)
+            return
+        }
+        send(["type": .string("refreshAlbums")], preservingError: preservingError, quietly: quietly) { [weak self] in
+            self?.deferredRefreshes.missedAlbums = !$0
         }
     }
 
