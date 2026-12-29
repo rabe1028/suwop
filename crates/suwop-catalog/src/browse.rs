@@ -1,3 +1,5 @@
+mod totals;
+
 use crate::{
     PresenceClass, ReadTx, Result, ScopeFlags, StoreError, WriteTx, assets,
     model::{AssetKey, Presence, Provider},
@@ -306,6 +308,36 @@ impl Browse<'_> {
         Ok((count, anchors))
     }
 
+    /// None where a walk has to look for the photo.
+    pub fn timeline_position(&self, id: i64) -> Result<Option<(Seek, u32)>> {
+        if !self.whole_timeline() {
+            return Ok(None);
+        }
+        let instant: Option<f64> = self
+            .tx
+            .db
+            .prepare_cached("SELECT sort_instant FROM photo WHERE id=?")?
+            .query_row([id], |row| row.get(0))?;
+        let Some(instant) = instant else {
+            return Ok(None);
+        };
+        let earlier = if self.criteria.descending { ">" } else { "<" };
+        let index = self
+            .tx
+            .db
+            .prepare_cached(&format!(
+                "SELECT count(*) FROM photo WHERE sort_instant IS NOT NULL
+                 AND (sort_instant,id) {earlier} (?,?)"
+            ))?
+            .query_row(params![instant, id], |row| row.get(0))?;
+        let seek = Seek {
+            id,
+            instant: Some(instant),
+            ..Seek::default()
+        };
+        Ok(Some((seek, index)))
+    }
+
     pub fn counts(&self) -> Result<[u32; 5]> {
         let project = self.scanning && !self.whole_timeline();
         let mut counts: [u32; 5] = self.tx.db.query_row(
@@ -522,8 +554,8 @@ impl Browse<'_> {
             let sql = if let Some(AlbumWindow::Candidates { album, scope }) = c.album {
                 let member_order = if reverse { "DESC" } else { "ASC" };
                 format!("SELECT {columns},id,scope_mask,presence_class,a.pk FROM photo CROSS JOIN asset a INDEXED BY asset_photo ON a.photo_id=photo.id
-                    WHERE {filter} AND a.scope_id={scope} AND a.eligible AND NOT EXISTS(SELECT 1 FROM album_member m WHERE m.album_id={album} AND m.native_id=a.native_id)
-                    ORDER BY {sort} {order},a.pk {member_order}")
+                    WHERE {filter} AND {}
+                    ORDER BY {sort} {order},a.pk {member_order}", candidates(album, scope))
             } else {
                 format!(
                     "SELECT {columns},id,scope_mask,presence_class,NULL FROM photo WHERE {filter} ORDER BY {sort} {order}"
@@ -679,6 +711,13 @@ impl Browse<'_> {
 
 use crate::model::StoredAsset;
 use rusqlite::params;
+
+fn candidates(album: i64, scope: i64) -> String {
+    format!(
+        "a.scope_id={scope} AND a.eligible AND NOT EXISTS(SELECT 1 FROM album_member m
+         WHERE m.album_id={album} AND m.native_id=a.native_id)"
+    )
+}
 
 #[derive(Debug, Clone, Copy)]
 pub enum AlbumWindow {

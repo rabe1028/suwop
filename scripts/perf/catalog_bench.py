@@ -119,6 +119,7 @@ def main():
         for key in (
             "photo_detail_p95_ms",
             "viewer_page_p95_ms",
+            "viewer_place_p95_ms",
             "albums_p95_ms",
             "picker_layout_p95_ms",
             "text_layout_p95_ms",

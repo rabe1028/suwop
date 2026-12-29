@@ -1044,6 +1044,11 @@ pub(crate) fn metrics(
             8,
             json!({"spec":BrowserOptions::default(),"cursor":cursor,"before":8,"after":8}),
         ),
+        (
+            "viewer_place",
+            26,
+            json!({"key":assets[assets.len() / 2].key,"spec":BrowserOptions::default(),"grouping":"all"}),
+        ),
         ("albums", 9, json!({"limit":100})),
         ("picker_layout", 1, json!({"spec":picker,"grouping":"all"})),
         ("text_layout", 1, json!({"spec":text,"grouping":"all"})),
@@ -1066,6 +1071,7 @@ pub(crate) fn metrics(
             let count = match kind {
                 1 => value["total"].as_u64().unwrap_or_default(),
                 7 => value["members"].as_array().map_or(0, Vec::len) as u64,
+                26 => value["position"]["index"].as_u64().unwrap_or_default(),
                 8 => value["items"].as_array().map_or(0, Vec::len) as u64,
                 _ => value.as_array().map_or(0, Vec::len) as u64,
             };
