@@ -18,7 +18,8 @@ existing vectors. Rebuild retains the previous active generation until publicati
 
 - Core ML (system framework) on a dedicated serial queue. Rust owns model identity,
   query formatting and tokenization (`suwop_core::tokenizer`, parity-tested against
-  Hugging Face `tokenizers`), image token sequences, projection, budgets and durable
+  Hugging Face `tokenizers`; its sorted tables are searched in the binary instead of
+  being loaded into memory), image token sequences, projection, budgets and durable
   jobs. Swift performs native image I/O, patch preparation, memory observation and
   UI scheduling.
 - Text+vision 440M checkpoint `google/embeddinggemma-2` revision
