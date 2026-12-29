@@ -9,6 +9,7 @@ public protocol WindowReading: Sendable {
     func sections(_ request: DateSections) async throws -> SectionPage
     func openingSections(_ request: DateSections) async throws -> SectionPage
     func page(_ request: GalleryPage) async throws -> TilePage
+    func tiles(_ request: PhotoTiles) async throws -> TilePage
     func delta(_ request: WindowDelta) async throws -> WindowDeltaReply
 }
 

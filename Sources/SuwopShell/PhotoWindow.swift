@@ -24,19 +24,24 @@ extension PhotoWindow: nonisolated Hashable {
         let offset: Int
     }
 
+    struct Spot: Hashable {
+        let row: Int
+        let column: Int
+    }
+
     public private(set) var layout: WindowLayout?
     public private(set) var bands: [Band] = []
     public private(set) var failure: String?
     public private(set) var rowsApplied = 0
     private(set) var pages: [Page: [PhotoTile]] = [:]
-    private var former: PhotoRows?
+    private var former: [Spot: PhotoTile] = [:]
     let query: any WindowReading
     private let request: GalleryLayout
     private let precache: @MainActor ([PreviewRef], Bool) -> Void
     private let preloadFirstRow: Bool
     private let measured: @MainActor (Double) -> Void
     @ObservationIgnored private var after: Cursor?
-    @ObservationIgnored private var visible: [Int] = []
+    @ObservationIgnored private(set) var visible: [Int] = []
     @ObservationIgnored private var warming: [Page: [PreviewRef]] = [:]
     @ObservationIgnored private var fetching = Set<Page>()
     @ObservationIgnored private var wanted: [Page] = []
@@ -76,7 +81,7 @@ extension PhotoWindow: nonisolated Hashable {
     public func resize(_ columns: Int) {
         guard columns > 0, width != columns else { return }
         width = columns
-        former = nil
+        former = [:]
         bands = stack(bands.map(\.section), on: [])
         schedule()
         // A delta in flight must not patch a reflowed, stale viewport.
@@ -146,7 +151,7 @@ extension PhotoWindow: nonisolated Hashable {
     public func close() {
         generation += 1
         clearPages()
-        former = nil
+        former = [:]
         layout = nil
         bands = []
         after = nil
@@ -170,7 +175,10 @@ extension PhotoWindow: nonisolated Hashable {
                 let first = try await openingSections()
                 guard generation == version else { return }
                 guard let first, result.seq == first.seq, result.seq >= pendingSeq else { continue }
-                keepDrawnRows()
+                let confirmed = await confirmedTiles(in: result.seq)
+                guard generation == version else { return }
+                guard result.seq >= pendingSeq else { continue }
+                former = confirmed
                 clearPages()
                 layout = result
                 bands = []
@@ -183,13 +191,6 @@ extension PhotoWindow: nonisolated Hashable {
                 return
             }
         } catch { failure = error.userFacingMessage }
-    }
-
-    /// Reloads can follow each other before the photos of the first one are read.
-    private func keepDrawnRows() {
-        if former == nil || visibleTile != nil {
-            former = rows
-        }
     }
 
     public func approach(_ row: Int) {
@@ -226,6 +227,7 @@ extension PhotoWindow: nonisolated Hashable {
         updatePrecache()
         guard let first = visible.first, let last = visible.last else {
             wanted = []
+            former = [:]
             return
         }
         approach(last)
@@ -251,8 +253,8 @@ extension PhotoWindow: nonisolated Hashable {
             let band = bands[key.section]
             Task { await fetch(band, key: key, version: version) }
         }
-        if former != nil, wanted.allSatisfy({ pages[$0] != nil }) {
-            former = nil
+        if !former.isEmpty, wanted.allSatisfy({ pages[$0] != nil }) {
+            former = [:]
         }
     }
 
@@ -337,7 +339,7 @@ extension PhotoWindow: nonisolated Hashable {
         } catch {
             guard version == generation else { return }
             fetching.remove(key)
-            former = nil
+            former = [:]
             failure = error.userFacingMessage
         }
     }
@@ -432,7 +434,8 @@ public extension PhotoWindow {
     }
 
     func drawnTile(row: Int, column: Int) -> PhotoTile? {
-        tile(row: row, column: column) ?? former?.tile(row: row, column: column)
+        tile(row: row, column: column)
+            ?? (hasPhoto(row: row, column: column) ? former[Spot(row: row, column: column)] : nil)
     }
 
     var visibleTile: PhotoTile? {

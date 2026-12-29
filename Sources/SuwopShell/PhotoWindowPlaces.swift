@@ -52,6 +52,19 @@ extension PhotoWindow {
         }
     }
 
+    /// A photo can be hidden, protected or locked since it was drawn, so only the catalog of the
+    /// new layout tells which photos in sight may stay until their pages are read, and how they look.
+    func confirmedTiles(in seq: Int64) async -> [Spot: PhotoTile] {
+        let columns = width
+        let spots = visible.flatMap { row in (0 ..< columns).map { Spot(row: row, column: $0) } }
+        let drawn = spots.reduce(into: [Spot: PhotoTile]()) { $0[$1] = drawnTile(row: $1.row, column: $1.column) }
+        let ids = Set(drawn.values.map(\.id))
+        guard !ids.isEmpty, ids.count <= 512, let reply = try? await query.tiles(.init(ids: Array(ids))),
+              reply.seq == seq, width == columns else { return [:] }
+        let current = Dictionary(reply.tiles.map { ($0.id, $0) }) { first, _ in first }
+        return drawn.compactMapValues { current[$0.id] }
+    }
+
     func everySection(by grouping: Grouping) async throws -> SectionPage? {
         var page = try await query.sections(.init(grouping: grouping, limit: 256, spec: spec))
         let seq = page.seq
@@ -93,6 +106,10 @@ private struct NothingToRead: WindowReading {
     }
 
     func page(_: GalleryPage) async throws -> TilePage {
+        throw CancellationError()
+    }
+
+    func tiles(_: PhotoTiles) async throws -> TilePage {
         throw CancellationError()
     }
 
