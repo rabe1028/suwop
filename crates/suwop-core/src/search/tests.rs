@@ -1,4 +1,4 @@
-use super::{Phrase, day, fold, interpret, same_kana};
+use super::{Phrase, content, day, fold, interpret, same_kana, titles};
 use suwop_catalog::{model::Provider, search::Term};
 
 const WEDNESDAY: i32 = 20_261_223;
@@ -277,6 +277,8 @@ fn a_condition_is_recognized_in_either_kana() {
     ] {
         assert_eq!(terms(query), terms(plain), "{query}");
     }
+    let content = content(interpret("くりすます", None));
+    assert_eq!(content.text, "クリスマス");
 }
 
 #[test]
@@ -343,6 +345,48 @@ fn a_word_is_looked_up_in_one_spelling() {
         "カ\u{3099}ッキ",
     ] {
         assert!(is_text(&terms(query)[0], "がっき"), "{query:?}");
+    }
+}
+
+#[test]
+fn an_album_is_named_after_the_subject() {
+    for (query, expected) in [
+        ("去年の夏の海", vec!["海"]),
+        ("海 2025", vec!["海", "2025"]),
+        ("お正月", vec!["お正月"]),
+        ("夏休み 2025年", vec!["夏休み"]),
+        ("ハロウィン 動画", vec!["はろうぃん"]),
+        ("動画", vec![]),
+        ("2025年", vec![]),
+        ("", vec![]),
+    ] {
+        assert_eq!(
+            titles(&interpret(query, day(WEDNESDAY))),
+            expected,
+            "{query}"
+        );
+    }
+}
+
+#[test]
+fn only_describing_words_are_compared_with_pictures() {
+    for (query, text, conditions) in [
+        ("去年の夏の海", "海", 2),
+        ("去年の夏", "夏", 1),
+        ("海 夕焼け", "海 夕焼け", 0),
+        ("赤い車 動画", "赤い車", 1),
+        ("apple", "apple", 0),
+        ("immich", "", 1),
+        ("amazon", "", 1),
+        ("IMG_0001", "", 1),
+        ("a", "", 1),
+        ("2025年", "", 1),
+        ("動画", "", 1),
+        ("", "", 0),
+    ] {
+        let content = content(interpret(query, day(WEDNESDAY)));
+        assert_eq!(content.text, text, "{query}");
+        assert_eq!(content.terms.len(), conditions, "{query}");
     }
 }
 

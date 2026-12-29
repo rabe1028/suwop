@@ -126,6 +126,10 @@ public final class LibraryQuery: WindowReading {
         try await read(10, request)
     }
 
+    public func searchOutline(_ request: SearchOutline) async throws -> SearchOutlineReply {
+        try await read(32, request)
+    }
+
     public func selectionSummary() async throws -> SelectionCounts {
         try await read(11, [String: String]())
     }

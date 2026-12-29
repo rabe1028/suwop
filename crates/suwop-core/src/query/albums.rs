@@ -103,9 +103,8 @@ impl Albums {
         _seq: u64,
     ) -> Result<Vec<AlbumSummary>> {
         bounded(self.limit, 200)?;
-        let b = gallery::browse(tx, s, &BrowserOptions::default(), Grouping::All)?;
         let after = self.after.as_ref().map_or((0, 0), |v| (v.scope, v.ordinal));
-        tx.albums_page(
+        let rows = tx.albums_page(
             s.apple_ok,
             access(tx, s)?,
             after,
@@ -114,8 +113,18 @@ impl Albums {
                 .as_ref()
                 .map(|k| (k.provider, k.scope.as_str(), k.album_id.as_str())),
             None,
-        )?
-        .into_iter()
+        )?;
+        summaries(tx, s, rows)
+    }
+}
+
+fn summaries(
+    tx: &ReadTx<'_>,
+    s: &SessionSnapshot,
+    rows: Vec<AlbumRow>,
+) -> Result<Vec<AlbumSummary>> {
+    let b = gallery::browse(tx, s, &BrowserOptions::default(), Grouping::All)?;
+    rows.into_iter()
         .map(|row| {
             let (visible_count, id) = if row.readable {
                 tx.album_stats(row.id)?
@@ -144,5 +153,31 @@ impl Albums {
             })
         })
         .collect()
+}
+
+pub(super) fn titled(
+    tx: &ReadTx<'_>,
+    s: &SessionSnapshot,
+    limit: u32,
+    matches: impl Fn(&str) -> bool,
+) -> Result<Vec<AlbumSummary>> {
+    const PAGE: u32 = 200;
+    let access = access(tx, s)?;
+    let mut found = vec![];
+    let mut after = (0, 0);
+    loop {
+        let page = tx.albums_page(s.apple_ok, access, after, PAGE, None, None)?;
+        let complete = page.len() < PAGE as usize;
+        if let Some(last) = page.last() {
+            after = (last.scope, last.ordinal);
+        }
+        found.extend(
+            page.into_iter()
+                .filter(|row| row.readable && matches(&row.title)),
+        );
+        if complete || found.len() >= limit as usize {
+            found.truncate(limit as usize);
+            return summaries(tx, s, found);
+        }
     }
 }

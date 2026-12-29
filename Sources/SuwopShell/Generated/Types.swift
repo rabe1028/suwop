@@ -4212,8 +4212,10 @@ public struct PhotoTile: Codable, Sendable {
 
 public struct PhotoTiles: Codable, Sendable {
     public var ids: [Int64]
-    public init(ids: [Int64] = []) {
+    public var spec: BrowserOptions?
+    public init(ids: [Int64] = [], spec: BrowserOptions? = nil) {
         self.ids = ids
+        self.spec = spec
     }
 }
 
@@ -4792,6 +4794,48 @@ public struct ScopeCount: Codable, Sendable {
     }
 }
 
+public struct SearchKind: Codable, Sendable {
+    public var count: Int64
+    public var filter: PhotoFilter
+    public init(count: Int64, filter: PhotoFilter) {
+        self.count = count
+        self.filter = filter
+    }
+}
+
+public struct SearchOutline: Codable, Sendable {
+    public var spec: BrowserOptions
+    public init(spec: BrowserOptions) {
+        self.spec = spec
+    }
+}
+
+public struct SearchOutlineReply: Codable, Sendable {
+    public var albums: [AlbumSummary]
+    public var content: String
+    public var kinds: [SearchKind]
+    public var periods: [SearchPeriod]
+    public var seq: Int64
+    public init(albums: [AlbumSummary] = [], content: String, kinds: [SearchKind] = [], periods: [SearchPeriod] = [], seq: Int64) {
+        self.albums = albums
+        self.content = content
+        self.kinds = kinds
+        self.periods = periods
+        self.seq = seq
+    }
+}
+
+public struct SearchPeriod: Codable, Sendable {
+    public var count: Int64
+    public var cover: PreviewRef
+    public var phrase: String
+    public init(count: Int64, cover: PreviewRef, phrase: String) {
+        self.count = count
+        self.cover = cover
+        self.phrase = phrase
+    }
+}
+
 public struct SectionHint: Codable, Sendable {
     public var key: Int64?
     public var seq: Int64
@@ -4895,10 +4939,12 @@ public struct SemanticHit: Codable, Sendable {
 public struct SemanticHits: Codable, Sendable {
     public var limit: Int64
     public var modelKey: String
+    public var spec: BrowserOptions?
     public var vector: [Double]
-    public init(limit: Int64, modelKey: String, vector: [Double] = []) {
+    public init(limit: Int64, modelKey: String, spec: BrowserOptions? = nil, vector: [Double] = []) {
         self.limit = limit
         self.modelKey = modelKey
+        self.spec = spec
         self.vector = vector
     }
 }

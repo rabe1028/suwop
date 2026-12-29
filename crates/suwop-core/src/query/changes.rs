@@ -34,7 +34,7 @@ impl WindowDelta {
             if now.0 != seq {
                 return Ok(Layout { seq: now.0 });
             }
-            let request = PhotoTiles { ids };
+            let request = PhotoTiles { ids, spec: None };
             let tiles = request.read(tx, session, seq)?.tiles;
             let removed = request
                 .ids

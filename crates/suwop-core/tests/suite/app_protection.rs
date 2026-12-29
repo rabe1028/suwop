@@ -1703,16 +1703,20 @@ fn protection_removes_every_ordinary_query_path() -> Result<(), Box<dyn std::err
                 assert_eq!(page.tiles.len(), usize::from(visible));
             }
             assert_eq!(
-                PhotoTiles { ids: vec![id] }
-                    .read(tx, &session, 0)?
-                    .tiles
-                    .len(),
+                PhotoTiles {
+                    ids: vec![id],
+                    spec: None
+                }
+                .read(tx, &session, 0)?
+                .tiles
+                .len(),
                 usize::from(visible)
             );
             let hits = SemanticHits {
                 model_key: "fixture".into(),
                 vector: vec![1., 0.],
                 limit: 10,
+                spec: None,
             }
             .read(tx, &session, 0)?;
             assert_eq!(hits.len(), usize::from(visible));

@@ -106,6 +106,27 @@ fn check_album_access(c: &Catalog) -> Test {
     Ok(())
 }
 
+fn check_physical_hits(c: &Catalog) -> Test {
+    let hits = |limit| {
+        c.read(|tx| {
+            SemanticHits {
+                model_key: "fixture".into(),
+                vector: vec![1., 0.],
+                limit,
+                spec: None,
+            }
+            .read(tx, &session(), 0)
+        })
+    };
+    assert!(hits(0).is_err() && hits(101).is_err());
+    assert_eq!(hits(1)?.len(), 1);
+    let all = hits(100)?;
+    assert_eq!(all.len(), 4);
+    assert_eq!(all[0].tile.id, all[2].tile.id);
+    assert_ne!(all[0].asset, all[2].asset);
+    Ok(())
+}
+
 #[test]
 fn album_order_picker_and_semantic_results_keep_physical_keys() -> Test {
     let mut snapshot = synthetic::generate(246, 20).snapshots.remove(0);
@@ -191,23 +212,9 @@ fn album_order_picker_and_semantic_results_keep_physical_keys() -> Test {
         let info = PhotoDetail { id: 1 }.read(tx, &s, 0)?;
         assert_eq!(info.albums, [album_key()]);
         assert_eq!(info.members.len(), 2);
-        let hits = |limit| {
-            SemanticHits {
-                model_key: "fixture".into(),
-                vector: vec![1., 0.],
-                limit,
-            }
-            .read(tx, &s, 0)
-        };
-        assert!(hits(0).is_err() && hits(101).is_err());
-        assert_eq!(hits(1)?.len(), 1);
-        let all = hits(100)?;
-        assert_eq!(all.len(), 4);
-        assert_eq!(all[0].tile.id, all[2].tile.id);
-        assert_ne!(all[0].asset, all[2].asset);
         Ok(())
     })?;
-    Ok(())
+    check_physical_hits(&c)
 }
 #[test]
 fn closed_gate_removes_apple_only_fields_and_text() -> Test {
@@ -270,6 +277,7 @@ fn closed_gate_removes_apple_only_fields_and_text() -> Test {
             model_key: "fixture".into(),
             vector: vec![1., 0.],
             limit: 3,
+            spec: None,
         }
         .read(tx, &closed, 0)?;
         assert_eq!(hits.len(), 1);

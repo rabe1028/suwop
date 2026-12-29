@@ -63,6 +63,30 @@ same 50,000-key dataset and checks that progress does not invalidate the gallery
 limit and native-effect barriers. Local benchmark gains are not whole-sync gains.
 Run the normal correctness and VRT gates as well.
 
+## Do not list photos to count or place them
+
+`Browse` can walk every photo that matches, but an answer rarely needs the walk:
+
+- A window without sections takes its size from `Browse::flat_total`.
+- An outline takes its periods and its kinds from one pass, `Browse::kinds`.
+- The viewer finds the place of a photo in the whole timeline with `Browse::timeline_position`.
+- `instr` rejects most names before `GLOB` checks where a word begins.
+
+The three methods return `None` where they cannot answer, for example during a scan, and the
+caller walks. `catalog_bench.py` with 100,000 photos on an Apple Silicon Mac, median of five
+p95 values in milliseconds:
+
+| Query | Walk | Now |
+|---|---:|---:|
+| Photos an album can take | 80 | 19 |
+| A year | 31 | 8 |
+| Outline of a search | 31 | 13 |
+| Outline of the library | 21 | 12 |
+| A name | 13 | 7 |
+
+Reading only the first photos of a window before counting the rest was slower for large
+albums and for matches that begin late in the library, so a window still opens with both.
+
 ## SQLite catalog acceptance
 
 Use the [device scenarios and thresholds](sqlite-catalog/design.md#9-done-predicate)
