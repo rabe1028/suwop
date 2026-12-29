@@ -20,6 +20,12 @@ struct TileImage: View {
     }
 }
 
+struct PhotoPlaceholder: View {
+    var body: some View {
+        Rectangle().fill(.secondary.opacity(0.15))
+    }
+}
+
 /// Pass every presentation input by value so unrelated model publications
 /// can leave geometry, raster and badge layout intact.
 private struct TileContent: View {
@@ -43,7 +49,7 @@ private struct TileContent: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .bottomLeading) {
-                Rectangle().fill(.secondary.opacity(0.15))
+                PhotoPlaceholder()
                 if let proof = selectedProof, let sceneID {
                     OrdinarySelectedRasterView(
                         session: model.ordinarySelected,
