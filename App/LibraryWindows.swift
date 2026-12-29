@@ -99,6 +99,7 @@ extension LibraryModel {
                 libraryInfo = summary
                 selection = values.0
                 transferTargets = values.1
+                forgetDisconnectedStorage()
             } catch {
                 if !Task.isCancelled {
                     errorMessage = error.userFacingMessage
@@ -123,6 +124,19 @@ extension LibraryModel {
         )
         registry.register(window)
         return window
+    }
+
+    func show(_ next: LibraryBrowse) {
+        let previous = libraryBrowse
+        guard next != previous else { return }
+        libraryBrowse = next
+        if previous.grouping != next.grouping {
+            openGallery(next.grouping)
+        }
+        browse(next.options)
+        if !next.showsSamePhotos(as: previous), selection.photos > 0 || gallerySelectionPending {
+            keepSelection(shownBy: next.options)
+        }
     }
 
     func openGallery(_ grouping: Grouping) {

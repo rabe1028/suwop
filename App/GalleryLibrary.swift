@@ -1,6 +1,37 @@
 import SuwopShell
 import SwiftUI
 
+struct LibraryBrowse: Equatable {
+    var filter = PhotoFilter.all
+    var destination: GalleryDestinationKey?
+    var originalMatch: OriginalMatchFilter?
+    var sort = PhotoSort.newest
+    var grouping = Grouping.all
+
+    var isFiltered: Bool {
+        filter != .all || destination != nil || originalMatch != nil
+    }
+
+    var unfiltered: Self {
+        Self(sort: sort, grouping: grouping)
+    }
+
+    func showsSamePhotos(as other: Self) -> Bool {
+        filter == other.filter && destination == other.destination && originalMatch == other.originalMatch
+    }
+
+    var options: BrowserOptions {
+        BrowserOptions(
+            destination: destination,
+            filter: filter,
+            originalMatch: originalMatch,
+            query: "",
+            sort: sort,
+            timeZone: TimeZone.current.identifier
+        )
+    }
+}
+
 struct LibraryBar: View {
     let model: LibraryModel
     let selecting: Bool

@@ -132,7 +132,7 @@ struct WindowedPhotoGrid<Header: View>: View {
         } else if window.layout == nil {
             ProgressView()
         } else if showsEmptyMessage, window.layout?.total == 0 {
-            GalleryEmptyResults(model: model)
+            GalleryEmptyResults(model: model, window: window)
         }
     }
 
@@ -435,10 +435,17 @@ private struct PhotoDayHeader: View {
 
 struct GalleryEmptyResults: View {
     @ObservedObject var model: LibraryModel
+    let window: PhotoWindow
 
     var body: some View {
         if !model.isBusy {
-            ContentUnavailableView("写真が見つかりません", systemImage: "magnifyingglass")
+            ContentUnavailableView {
+                Label("写真が見つかりません", systemImage: "magnifyingglass")
+            } actions: {
+                if window == model.gallery, model.libraryBrowse.isFiltered {
+                    Button("絞り込みを解除") { model.show(model.libraryBrowse.unfiltered) }
+                }
+            }
         }
     }
 }

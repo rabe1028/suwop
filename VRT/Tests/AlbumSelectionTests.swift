@@ -87,6 +87,26 @@ import XCTest
         XCTAssertNil(library.model.errorMessage)
     }
 
+    func testAnotherFilterKeepsTheSelectedPhotosItShows() async throws {
+        let library = try await DatedLibrary([0, 1, 2], favorites: [1])
+        let model = library.model
+        try await model.select([library.tile(1), library.tile(2)], selected: true)
+        try await eventually { model.selection.photos == 2 }
+
+        model.show(LibraryBrowse(filter: .favorites))
+        try await eventually { model.selection.photos == 1 }
+        model.show(LibraryBrowse(sort: .oldest))
+        try await eventually { !model.gallerySelectionPending && model.view?.browser.sort == .oldest }
+        let kept = try await library.tile(1)
+        let dropped = try await library.tile(2)
+        XCTAssertTrue(kept.selected)
+        XCTAssertFalse(dropped.selected)
+
+        model.show(LibraryBrowse(filter: .videos))
+        try await eventually { model.selection.photos == 0 }
+        XCTAssertNil(model.errorMessage)
+    }
+
     private func eventually(_ condition: () -> Bool) async throws {
         for _ in 0 ..< 500 where !condition() {
             try await Task.sleep(for: .milliseconds(10))

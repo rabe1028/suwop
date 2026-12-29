@@ -13,20 +13,17 @@ struct InteractiveGallery: View {
     @State private var sheet: GallerySheet?
     @State private var showOrganization = false
     @State private var tab = 0
-    @State private var filter: PhotoFilter = .all
-    @State private var destination: GalleryDestinationKey?
-    @State private var originalMatch: OriginalMatchFilter?
-    @State private var sort: PhotoSort = .newest
+    @State private var browse: LibraryBrowse
     @State private var screen = UUID()
     @State private var viewer: ViewerRequest?
     @State private var navigation = GalleryNavigation()
     @State private var confirmIndex = false
     @AppStorage("galleryDensity") private var density = 3
-    @State private var timeline: Grouping = .all
 
     init(model: LibraryModel, sceneID: String = UUID().uuidString) {
         self.model = model
         self.sceneID = sceneID
+        _browse = State(initialValue: model.libraryBrowse)
     }
 
     #if SUWOP_VRT && os(iOS)
@@ -73,20 +70,8 @@ struct InteractiveGallery: View {
                 )
             }.tabItem { Label("検索", systemImage: "magnifyingglass") }.tag(2)
         }
-        .onChange(of: timeline) { _, value in
-            navigation.continue(in: value)
-            model.openGallery(value)
-        }
-        .onChange(of: filter) { _, _ in updateBrowse() }
-        .onChange(of: activeDestination) { _, _ in updateBrowse() }
-        .onChange(of: originalMatch) { _, _ in updateBrowse() }
-        .onChange(of: sort) { _, _ in
-            if sort == .name {
-                timeline = .all
-            }
-            updateBrowse()
-        }
         .onChange(of: tab) { _, _ in selecting.wrappedValue = false }
+        .modifier(LibraryBrowsing(model: model, navigation: navigation, browse: $browse))
     }
 
     private var librarySheets: some View {
@@ -103,12 +88,8 @@ struct InteractiveGallery: View {
                 noMatches: model.gallery?.layout?.total == 0,
                 showOrganization: showOrganization,
                 selecting: selecting.wrappedValue,
-                filter: filter,
-                destination: destination,
-                originalMatch: originalMatch,
-                sort: sort,
-                density: density,
-                timeline: timeline
+                browse: browse,
+                density: density
             )
         ) { browsingTabs }.equatable()
             .sheet(item: $sheet) { GallerySheetContent(model: model, sheet: $0, sceneID: sceneID) }
@@ -158,7 +139,7 @@ struct InteractiveGallery: View {
                             TimelineCards(model: model, window: window, navigation: navigation) { start in
                                 let next: Grouping = window.grouping == .years ? .months : .days
                                 navigation.jump(to: start, in: next)
-                                timeline = next
+                                browse.grouping = next
                             }
                             .id(ObjectIdentifier(window))
                         }
@@ -168,9 +149,9 @@ struct InteractiveGallery: View {
                 }
                 footer
             }
-            .navigationTitle(filter == .all ? "ライブラリ" : filter.title)
+            .navigationTitle(browse.filter == .all ? "ライブラリ" : browse.filter.title)
             .toolbar {
-                if timeline.showsPhotos {
+                if browse.grouping.showsPhotos {
                     GallerySelectionToolbar(model: model, window: { model.gallery }, selecting: selecting)
                 }
                 ToolbarItem(placement: .primaryAction) {
@@ -202,20 +183,20 @@ private extension InteractiveGallery {
         HStack {
             Menu {
                 Menu("保存先") {
-                    if destinations.isEmpty {
+                    if model.galleryStorageChoices.isEmpty {
                         Button("接続設定を開く") { model.showSettings = true }
                     } else {
-                        Picker("保存先", selection: destinationSelection) {
+                        Picker("保存先", selection: $browse.destination) {
                             Text("すべての保存先").tag(GalleryDestinationKey?.none)
                             ForEach(model.galleryStorageChoices) { Text($0.title).tag(Optional($0.id)) }
                         }
                     }
                 }
-                Picker("表示", selection: $filter) {
+                Picker("表示", selection: $browse.filter) {
                     ForEach(PhotoFilter.allCases, id: \.self) { Label($0.title, systemImage: $0.symbol).tag($0) }
                 }
                 Menu("原本の照合状態") {
-                    Picker("原本の照合状態", selection: $originalMatch) {
+                    Picker("原本の照合状態", selection: $browse.originalMatch) {
                         Text("すべての照合状態").tag(OriginalMatchFilter?.none)
                         ForEach(OriginalMatchFilter.allCases, id: \.self) { Text($0.title).tag(Optional($0)) }
                     }
@@ -225,15 +206,15 @@ private extension InteractiveGallery {
             }
             .accessibilityIdentifier("galleryFilter")
             Spacer()
-            Picker("日付別表示", selection: $timeline) {
+            Picker("日付別表示", selection: $browse.grouping) {
                 ForEach(Grouping.allCases, id: \.self) { Text($0.title).tag($0) }
-            }.pickerStyle(.segmented).frame(maxWidth: 230).disabled(sort == .name)
+            }.pickerStyle(.segmented).frame(maxWidth: 230).disabled(browse.sort == .name)
         }.font(.subheadline).padding(.horizontal).padding(.bottom, 10)
     }
 
     var optionsMenu: some View {
         Menu {
-            Picker("並べ替え", selection: $sort) {
+            Picker("並べ替え", selection: $browse.sort) {
                 ForEach(PhotoSort.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             Picker("グリッド", selection: $density) {
@@ -278,38 +259,14 @@ extension InteractiveGallery {
             }
         }
     }
-
-    private func updateBrowse() {
-        model.browse(BrowserOptions(
-            destination: activeDestination,
-            filter: filter,
-            originalMatch: originalMatch,
-            query: "",
-            sort: sort,
-            timeZone: TimeZone.current.identifier
-        ))
-    }
 }
 
 private extension InteractiveGallery {
-    var destinations: [GalleryDestination] {
-        model.libraryInfo?.destinations ?? []
-    }
-
-    var activeDestination: GalleryDestinationKey? {
-        guard let destination, destinations.contains(where: { $0.key == destination }) else { return nil }
-        return destination
-    }
-
-    var destinationSelection: Binding<GalleryDestinationKey?> {
-        Binding(get: { activeDestination }, set: { destination = $0 })
-    }
-
     var filterTitle: String {
-        if let selected = model.galleryStorageChoices.first(where: { $0.id == activeDestination }) {
+        if let selected = model.galleryStorageChoices.first(where: { $0.id == browse.destination }) {
             return selected.title
         }
-        return originalMatch?.title ?? "絞り込み"
+        return browse.originalMatch?.title ?? "絞り込み"
     }
 
     private var recordsMenu: some View {
@@ -332,5 +289,27 @@ private extension InteractiveGallery {
                 .modifier(DisabledWhileBusy(model: model))
             Button("編集のコピーと貼り付け結果", systemImage: "doc.on.clipboard") { model.showEditPasteRecords = true }
         }.accessibilityIdentifier("recordsMenu")
+    }
+}
+
+/// Every scene shows the same choice of photos and offers it in controls of its own.
+private struct LibraryBrowsing: ViewModifier {
+    @ObservedObject var model: LibraryModel
+    let navigation: GalleryNavigation
+    @Binding var browse: LibraryBrowse
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: browse) { previous, next in
+                if next.sort == .name, next.grouping != .all {
+                    browse.grouping = .all
+                    return
+                }
+                if previous.grouping != next.grouping {
+                    navigation.continue(in: next.grouping)
+                }
+                model.show(next)
+            }
+            .onChange(of: model.libraryBrowse) { _, shown in browse = shown }
     }
 }

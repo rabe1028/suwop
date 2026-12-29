@@ -19,12 +19,8 @@ struct GalleryTabs<Content: View>: View, Equatable {
         let noMatches: Bool
         let showOrganization: Bool
         let selecting: Bool
-        let filter: PhotoFilter
-        let destination: GalleryDestinationKey?
-        let originalMatch: OriginalMatchFilter?
-        let sort: PhotoSort
+        let browse: LibraryBrowse
         let density: Int
-        let timeline: Grouping
     }
 
     let state: State

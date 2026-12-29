@@ -33,7 +33,7 @@ struct TimelineCards: View {
                 if let failure = window.failure {
                     Text(failure)
                 } else if window.layout?.total == 0 {
-                    GalleryEmptyResults(model: model)
+                    GalleryEmptyResults(model: model, window: window)
                 }
             }
             .task(id: PhotoArrival(navigation, window: window)) { await arrive(reader) }

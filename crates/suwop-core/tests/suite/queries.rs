@@ -315,6 +315,60 @@ fn closed_gate_removes_apple_only_fields_and_text() -> Test {
     Ok(())
 }
 #[test]
+fn another_filter_keeps_only_the_selected_photos_it_shows() -> Test {
+    let c = Catalog::open_temp()?;
+    let mut batch = synthetic::gallery_batch(0, 5);
+    for (place, asset) in batch.iter_mut().enumerate() {
+        asset.is_favorite = place < 2;
+    }
+    c.write(|tx| {
+        tx.set_apple_gate(true)?;
+        let scope = tx.scope(Provider::Apple, "apple")?;
+        tx.upsert_assets(scope, &batch, Upsert::Verified)
+    })?;
+    let s = session();
+    let ids = |filter, selected: bool| -> Result<Vec<i64>, Box<dyn std::error::Error>> {
+        let spec = BrowserOptions {
+            filter,
+            ..Default::default()
+        };
+        let tiles = page(&c, &s, spec)?.tiles;
+        Ok(tiles
+            .iter()
+            .filter(|t| t.selected || !selected)
+            .map(|t| t.id)
+            .collect())
+    };
+    let keep = |filter| {
+        SelectionWrite::KeepShown {
+            spec: BrowserOptions {
+                filter,
+                ..Default::default()
+            },
+        }
+        .apply(&c, &s)
+    };
+    let favorites = ids(PhotoFilter::Favorites, false)?;
+    let mut all = ids(PhotoFilter::All, false)?;
+    all.retain(|id| !favorites.contains(id));
+    SelectionWrite::Select {
+        ids: vec![favorites[0], all[0]],
+        selected: true,
+    }
+    .apply(&c, &s)?;
+    assert_eq!(ids(PhotoFilter::All, true)?.len(), 2);
+
+    keep(PhotoFilter::Favorites)?;
+    assert_eq!(ids(PhotoFilter::All, true)?, [favorites[0]]);
+
+    keep(PhotoFilter::All)?;
+    assert_eq!(ids(PhotoFilter::All, true)?, [favorites[0]]);
+
+    keep(PhotoFilter::Videos)?;
+    assert_eq!(ids(PhotoFilter::All, true)?, [0_i64; 0]);
+    Ok(())
+}
+#[test]
 fn delayed_selection_uses_only_changes_affecting_the_window() -> Test {
     let c = Catalog::open_temp()?;
     let mut batch = synthetic::gallery_batch(0, 5);
