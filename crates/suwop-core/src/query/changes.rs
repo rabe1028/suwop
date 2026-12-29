@@ -1,5 +1,8 @@
 use super::{Catalog, PhotoTiles, Result, StoreError, WindowDelta, WindowDeltaReply};
-use crate::{browser::PhotoFilter, session::SessionSnapshot};
+use crate::{
+    browser::{PhotoFilter, PhotoSort},
+    session::SessionSnapshot,
+};
 use suwop_catalog::{ChangeSeq, Changes, PhotoId};
 
 /// The flags behind the totals of a window: favorites, videos, Live Photos and RAW.
@@ -68,9 +71,18 @@ impl WindowDelta {
             PhotoFilter::Live => 4,
             PhotoFilter::Raw => 8,
         };
+        let conditions = self.spec.conditions.as_ref();
+        let flags = flags | conditions.map_or(0, super::PhotoConditions::watched_flags);
+        let without_album = conditions.is_some_and(|c| c.without_album == Some(true));
+        let by_added = matches!(
+            self.spec.sort,
+            PhotoSort::AddedNewest | PhotoSort::AddedOldest
+        );
         let searched = !self.spec.query.trim().is_empty();
-        let filtered =
-            self.spec.presence.is_some() || self.spec.original_match.is_some() || searched;
+        let filtered = self.spec.presence.is_some()
+            || self.spec.original_match.is_some()
+            || searched
+            || conditions.is_some_and(super::PhotoConditions::needs_facets);
         sets.iter().any(|s| {
             (matches!(
                 self.spec.source,
@@ -79,9 +91,10 @@ impl WindowDelta {
                 || s.scopes_changed
                 || s.layout
                 || s.overflow
-                || s.flags_changed & flags != 0
+                || i64::from(s.flags_changed) & flags != 0
+                || by_added && s.added_writes != 0
                 || filtered && !s.photos.is_empty()
-                || searched && s.album_writes != 0
+                || (searched || without_album) && s.album_writes != 0
         })
     }
 }

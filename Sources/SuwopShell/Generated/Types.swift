@@ -210,9 +210,13 @@ public enum AlbumAction: String, Codable, CaseIterable, Sendable {
 }
 
 public struct AlbumCursor: Codable, Sendable {
+    public var id: Int64?
+    public var name: String?
     public var ordinal: Int64
     public var scope: Int64
-    public init(ordinal: Int64, scope: Int64) {
+    public init(id: Int64? = nil, name: String? = nil, ordinal: Int64, scope: Int64) {
+        self.id = id
+        self.name = name
         self.ordinal = ordinal
         self.scope = scope
     }
@@ -243,6 +247,11 @@ public struct AlbumKey: Codable, Sendable {
         self.scope = scope
         self.albumID = albumID
     }
+}
+
+public enum AlbumListOrder: String, Codable, CaseIterable, Sendable {
+    case `original`
+    case `name`
 }
 
 public struct AlbumMemberKey: Codable, Sendable {
@@ -291,6 +300,12 @@ public struct AlbumPermissions: Codable, Sendable {
     }
 }
 
+public enum AlbumPhotoOrder: String, Codable, CaseIterable, Sendable {
+    case `original`
+    case `newest`
+    case `oldest`
+}
+
 public struct AlbumSnapshot: Codable, Sendable {
     public var access: ScanAccess
     public var albums: [StoredAlbum]
@@ -311,14 +326,16 @@ public struct AlbumSummary: Codable, Sendable {
     public var cursor: AlbumCursor
     public var fullAccess: Bool
     public var key: AlbumKey
+    public var kind: CollectionKind?
     public var permissions: AlbumPermissions
     public var title: String
     public var visibleCount: Int64
-    public init(cover: PreviewRef? = nil, cursor: AlbumCursor, fullAccess: Bool, key: AlbumKey, permissions: AlbumPermissions, title: String, visibleCount: Int64) {
+    public init(cover: PreviewRef? = nil, cursor: AlbumCursor, fullAccess: Bool, key: AlbumKey, kind: CollectionKind? = nil, permissions: AlbumPermissions, title: String, visibleCount: Int64) {
         self.cover = cover
         self.cursor = cursor
         self.fullAccess = fullAccess
         self.key = key
+        self.kind = kind
         self.permissions = permissions
         self.title = title
         self.visibleCount = visibleCount
@@ -329,10 +346,12 @@ public struct Albums: Codable, Sendable {
     public var after: AlbumCursor?
     public var key: AlbumKey?
     public var limit: Int64
-    public init(after: AlbumCursor? = nil, key: AlbumKey? = nil, limit: Int64) {
+    public var sort: AlbumListOrder?
+    public init(after: AlbumCursor? = nil, key: AlbumKey? = nil, limit: Int64, sort: AlbumListOrder? = nil) {
         self.after = after
         self.key = key
         self.limit = limit
+        self.sort = sort
     }
 }
 
@@ -957,6 +976,8 @@ public struct Batch: Codable, Sendable {
 }
 
 public struct BrowserOptions: Codable, Sendable {
+    public var albumOrder: AlbumPhotoOrder?
+    public var conditions: PhotoConditions?
     public var destination: GalleryDestinationKey?
     public var filter: PhotoFilter
     public var originalMatch: OriginalMatchFilter?
@@ -967,7 +988,9 @@ public struct BrowserOptions: Codable, Sendable {
     public var sort: PhotoSort
     public var source: WindowSource?
     public var timeZone: String?
-    public init(destination: GalleryDestinationKey? = nil, filter: PhotoFilter, originalMatch: OriginalMatchFilter? = nil, presence: Presence? = nil, provider: Provider? = nil, query: String, referenceDay: Int64? = nil, sort: PhotoSort, source: WindowSource? = nil, timeZone: String? = nil) {
+    public init(albumOrder: AlbumPhotoOrder? = nil, conditions: PhotoConditions? = nil, destination: GalleryDestinationKey? = nil, filter: PhotoFilter, originalMatch: OriginalMatchFilter? = nil, presence: Presence? = nil, provider: Provider? = nil, query: String, referenceDay: Int64? = nil, sort: PhotoSort, source: WindowSource? = nil, timeZone: String? = nil) {
+        self.albumOrder = albumOrder
+        self.conditions = conditions
         self.destination = destination
         self.filter = filter
         self.originalMatch = originalMatch
@@ -1028,6 +1051,13 @@ public enum CollectionKind: String, Codable, CaseIterable, Sendable {
     case `folder`
     case `shared`
     case `smart`
+}
+
+public struct CollectionLookup: Codable, Sendable {
+    public var keys: [AlbumKey]
+    public init(keys: [AlbumKey] = []) {
+        self.keys = keys
+    }
 }
 
 public struct CollectionPage: Codable, Sendable {
@@ -3433,6 +3463,31 @@ public enum MediaKind: String, Codable, CaseIterable, Sendable {
     case `looping`
 }
 
+public struct MediaKindCount: Codable, Sendable {
+    public var count: Int64
+    public var kind: MediaKind
+    public init(count: Int64, kind: MediaKind) {
+        self.count = count
+        self.kind = kind
+    }
+}
+
+public struct MediaKindReply: Codable, Sendable {
+    public var kinds: [MediaKindCount]
+    public var seq: Int64
+    public init(kinds: [MediaKindCount] = [], seq: Int64) {
+        self.kinds = kinds
+        self.seq = seq
+    }
+}
+
+public struct MediaKindTally: Codable, Sendable {
+    public var spec: BrowserOptions
+    public init(spec: BrowserOptions) {
+        self.spec = spec
+    }
+}
+
 public struct MemberObservation: Codable, Sendable {
     public var key: AssetKey
     public var state: ObservedState
@@ -4209,6 +4264,40 @@ public struct PendingUpload: Codable, Sendable {
     }
 }
 
+public struct PersonKey: Codable, Sendable {
+    public var id: String
+    public var scope: String
+    public init(id: String, scope: String) {
+        self.id = id
+        self.scope = scope
+    }
+}
+
+public struct PhotoConditions: Codable, Sendable {
+    public var edited: Bool?
+    public var favorite: Bool?
+    public var hideScreenshots: Bool?
+    public var keywords: [String]
+    public var kinds: [MediaKind]
+    public var labels: [SceneLabel]
+    public var minimumRating: Int64?
+    public var people: [PersonKey]
+    public var ratings: [Int64]
+    public var withoutAlbum: Bool?
+    public init(edited: Bool? = nil, favorite: Bool? = nil, hideScreenshots: Bool? = nil, keywords: [String] = [], kinds: [MediaKind] = [], labels: [SceneLabel] = [], minimumRating: Int64? = nil, people: [PersonKey] = [], ratings: [Int64] = [], withoutAlbum: Bool? = nil) {
+        self.edited = edited
+        self.favorite = favorite
+        self.hideScreenshots = hideScreenshots
+        self.keywords = keywords
+        self.kinds = kinds
+        self.labels = labels
+        self.minimumRating = minimumRating
+        self.people = people
+        self.ratings = ratings
+        self.withoutAlbum = withoutAlbum
+    }
+}
+
 public struct PhotoDetail: Codable, Sendable {
     public var id: Int64
     public init(id: Int64) {
@@ -4286,6 +4375,8 @@ public enum PhotoSort: String, Codable, CaseIterable, Sendable {
     case `newest`
     case `oldest`
     case `name`
+    case `addedNewest`
+    case `addedOldest`
 }
 
 public struct PhotoTile: Codable, Sendable {
@@ -4878,6 +4969,14 @@ public enum ScanAccess: String, Codable, CaseIterable, Sendable {
     case `full`
     case `limited`
     case `unavailable`
+}
+
+public enum SceneLabel: String, Codable, CaseIterable, Sendable {
+    case `documents`
+    case `receipts`
+    case `qrCodes`
+    case `handwriting`
+    case `illustrations`
 }
 
 public enum SceneSubsystem: String, Codable, CaseIterable, Sendable {

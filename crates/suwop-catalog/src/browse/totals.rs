@@ -1,6 +1,7 @@
 use super::{AlbumWindow, Browse, candidates};
 use crate::Result;
-use rusqlite::params_from_iter;
+use rusqlite::{params_from_iter, types::Value};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Nothing here can answer while only a check of each row tells which photos match.
 impl Browse<'_> {
@@ -32,16 +33,57 @@ impl Browse<'_> {
         ))
     }
 
+    /// The photos of this window as a condition on `photo`.
+    fn population(&self) -> Result<(String, Vec<Value>)> {
+        if self.criteria.album.is_none() && self.is_decided_by_sql() {
+            return Ok((self.predicate.clone(), self.args.clone()));
+        }
+        let ids = serde_json::to_string(&self.visited()?)?;
+        Ok((LISTED.into(), vec![Value::Text(ids)]))
+    }
+
+    fn visited(&self) -> Result<BTreeSet<i64>> {
+        let mut ids = BTreeSet::new();
+        self.visit(None, true, |_, seek| {
+            ids.insert(seek.id);
+            true
+        })?;
+        Ok(ids)
+    }
+
+    fn flags_column(&self) -> &'static str {
+        if self.criteria.apple_ok {
+            "flags"
+        } else {
+            "ungated_flags"
+        }
+    }
+
+    /// How many photos share each combination of flags.
+    pub fn flag_tally(&self) -> Result<Vec<(i64, u32)>> {
+        if self.scanning {
+            let mut tally = BTreeMap::new();
+            for id in self.visited()? {
+                let flags = self.projected(id)?.map_or(0, |photo| photo.flags);
+                *tally.entry(flags).or_default() += 1;
+            }
+            return Ok(tally.into_iter().collect());
+        }
+        let (population, args) = self.population()?;
+        let flags = self.flags_column();
+        let mut stmt = self.tx.db.prepare_cached(&format!(
+            "SELECT {flags},count(*) FROM photo WHERE {population} GROUP BY {flags}"
+        ))?;
+        let rows = stmt.query_map(params_from_iter(args), |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Counts all photos and each kind, and passes the dated ones from the newest.
     pub fn kinds(&self, mut dated: impl FnMut(i32, i64)) -> Result<Option<[u32; 5]>> {
         if self.criteria.album.is_some() || !self.is_decided_by_sql() {
             return Ok(None);
         }
-        let flags = if self.criteria.apple_ok {
-            "flags"
-        } else {
-            "ungated_flags"
-        };
+        let flags = self.flags_column();
         let mut counts = [0; 5];
         for part in [
             "sort_instant IS NOT NULL ORDER BY sort_instant DESC,id DESC",
@@ -67,3 +109,5 @@ impl Browse<'_> {
         Ok(Some(counts))
     }
 }
+
+const LISTED: &str = "photo.id IN (SELECT value FROM json_each(?))";

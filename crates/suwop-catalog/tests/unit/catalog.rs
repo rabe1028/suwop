@@ -982,7 +982,7 @@ fn timeline_anchors_match_ordered_iteration_across_undated_boundary() -> Test {
                 },
                 Criteria {
                     apple_ok: true,
-                    by_name: true,
+                    order: crate::browse::Order::Name,
                     ..Criteria::default()
                 },
             ] {

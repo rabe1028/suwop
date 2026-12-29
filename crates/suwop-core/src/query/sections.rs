@@ -254,13 +254,18 @@ impl PositionOf {
     fn before(&self, a: &Cursor) -> bool {
         use crate::browser::PhotoSort;
         let b = &self.cursor;
-        if matches!(self.spec.source, Some(super::WindowSource::Album(_))) {
-            return a.ordinal <= b.ordinal;
-        }
-        match self.spec.sort {
+        let sort = match super::conditions::album_newest_first(&self.spec) {
+            Some(true) => PhotoSort::Newest,
+            Some(false) => PhotoSort::Oldest,
+            None if matches!(self.spec.source, Some(super::WindowSource::Album(_))) => {
+                return a.ordinal <= b.ordinal;
+            }
+            None => self.spec.sort,
+        };
+        match sort {
             PhotoSort::Name => (&a.name, a.id) <= (&b.name, b.id),
-            PhotoSort::Newest => (a.instant, a.id) >= (b.instant, b.id),
-            PhotoSort::Oldest => {
+            PhotoSort::Newest | PhotoSort::AddedNewest => (a.instant, a.id) >= (b.instant, b.id),
+            PhotoSort::Oldest | PhotoSort::AddedOldest => {
                 (a.instant.is_none(), a.instant, a.id) <= (b.instant.is_none(), b.instant, b.id)
             }
         }

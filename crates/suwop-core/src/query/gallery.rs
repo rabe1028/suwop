@@ -10,7 +10,7 @@ use crate::{
 use sha2::{Digest, Sha256};
 use suwop_catalog::{
     ReadTx,
-    browse::{Browse, Criteria, Seek, Tile},
+    browse::{Browse, Criteria, Order, Seek, Tile},
     search::Term,
 };
 
@@ -108,6 +108,10 @@ pub(super) fn browse_terms<'a>(
         PhotoFilter::Live => (4, 0),
         PhotoFilter::Raw => (8, 0),
     };
+    let choices = match &spec.conditions {
+        Some(conditions) => conditions.choices(tx)?,
+        None => vec![],
+    };
     let (current, full) = super::masks(tx, session)?;
     let album = super::albums::resolve(tx, spec.source.as_ref(), session)?;
     tx.browse(Criteria {
@@ -124,8 +128,14 @@ pub(super) fn browse_terms<'a>(
             .as_ref()
             .map(|d| (d.provider, d.scope.clone())),
         terms,
-        descending: matches!(spec.sort, PhotoSort::Newest),
-        by_name: matches!(spec.sort, PhotoSort::Name),
+        choices,
+        descending: matches!(spec.sort, PhotoSort::Newest | PhotoSort::AddedNewest),
+        order: match spec.sort {
+            PhotoSort::Newest | PhotoSort::Oldest => Order::Taken,
+            PhotoSort::AddedNewest | PhotoSort::AddedOldest => Order::Added,
+            PhotoSort::Name => Order::Name,
+        },
+        album_newest_first: super::conditions::album_newest_first(spec),
         divisor: grouping.divisor(),
     })
 }

@@ -131,6 +131,14 @@ public final class LibraryQuery: WindowReading {
         try await read(32, request)
     }
 
+    public func mediaKinds(_ request: MediaKindTally) async throws -> MediaKindReply {
+        try await read(34, request)
+    }
+
+    public func collections(_ request: CollectionLookup) async throws -> [StoredCollection] {
+        try await read(35, request)
+    }
+
     public func selectionSummary() async throws -> SelectionCounts {
         try await read(11, [String: String]())
     }

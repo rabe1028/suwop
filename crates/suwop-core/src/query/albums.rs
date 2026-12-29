@@ -9,6 +9,15 @@ pub struct Albums {
     pub key: Option<AlbumKey>,
     pub after: Option<AlbumCursor>,
     pub limit: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<AlbumListOrder>,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum AlbumListOrder {
+    Original,
+    Name,
 }
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
@@ -16,6 +25,11 @@ pub struct Albums {
 pub struct AlbumCursor {
     pub scope: i64,
     pub ordinal: i64,
+    /// The normalized title and the row that continue a list in the order of names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<i64>,
 }
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
@@ -28,6 +42,9 @@ pub struct AlbumSummary {
     pub visible_count: u32,
     pub full_access: bool,
     pub cover: Option<PreviewRef>,
+    /// Absent if the provider did not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<crate::albums::CollectionKind>,
 }
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
@@ -103,6 +120,16 @@ impl Albums {
         _seq: u64,
     ) -> Result<Vec<AlbumSummary>> {
         bounded(self.limit, 200)?;
+        if self.sort == Some(AlbumListOrder::Name) && self.key.is_none() {
+            let after = self.after.as_ref().map_or(("", 0), |cursor| {
+                (
+                    cursor.name.as_deref().unwrap_or_default(),
+                    cursor.id.unwrap_or_default(),
+                )
+            });
+            let rows = tx.albums_by_name(s.apple_ok, access(tx, s)?, after, self.limit)?;
+            return summaries(tx, s, rows);
+        }
         let after = self.after.as_ref().map_or((0, 0), |v| (v.scope, v.ordinal));
         let rows = tx.albums_page(
             s.apple_ok,
@@ -135,12 +162,18 @@ fn summaries(
                 .tiles(id.as_slice())?
                 .pop()
                 .map(|t| PhotoTile::from(t).preview);
+            let kind = row
+                .kind
+                .clone()
+                .and_then(|kind| serde_json::from_value(kind.into()).ok());
             Ok(AlbumSummary {
+                key: key(&row),
                 cursor: AlbumCursor {
                     scope: row.scope,
                     ordinal: row.ordinal,
+                    name: Some(row.title_key),
+                    id: Some(row.id),
                 },
-                key: key(&row),
                 title: row.title,
                 permissions: if row.editable {
                     serde_json::from_str(&row.permissions)?
@@ -150,6 +183,7 @@ fn summaries(
                 visible_count,
                 full_access: row.full,
                 cover,
+                kind,
             })
         })
         .collect()

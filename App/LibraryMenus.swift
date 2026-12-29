@@ -71,7 +71,7 @@ struct LibraryOptionsMenu: View {
                 .menu(
                     "並べ替え",
                     symbol: "arrow.up.arrow.down",
-                    PhotoSort.allCases.map { .choice($0.title, $0, in: $sort) }
+                    PhotoSort.offered.map { .choice($0.title, $0, in: $sort) }
                 ),
                 .menu("写真の大きさ", symbol: "square.grid.3x3", [
                     .choice("大きく表示", 2, in: $density),

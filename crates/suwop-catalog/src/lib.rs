@@ -9,6 +9,7 @@ pub mod unify;
 
 mod assets;
 mod changes;
+pub mod choice;
 mod copy;
 mod epoch;
 pub mod facets;

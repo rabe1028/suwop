@@ -2,6 +2,7 @@ mod anchors;
 pub mod shared_index;
 pub use anchors::*;
 mod changes;
+mod conditions;
 mod gallery;
 mod sections;
 use crate::{
@@ -9,6 +10,7 @@ use crate::{
     domain::{AssetKey, Presence},
     media::PlaybackKind,
 };
+pub use conditions::*;
 pub use sections::SectionHint;
 use serde::{Deserialize, Serialize};
 pub use suwop_catalog::{Catalog, ReadTx, StoreError};
@@ -113,6 +115,7 @@ pub struct Cursor {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ordinal: Option<i64>,
     pub id: i64,
+    /// The date of the photo, or of its addition when the photos are sorted by that.
     pub instant: Option<f64>,
     pub name: Option<String>,
 }

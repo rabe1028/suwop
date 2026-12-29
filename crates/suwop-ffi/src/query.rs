@@ -135,6 +135,8 @@ impl Reader {
                 32 => read!(SearchOutline),
                 31 => read!(suwop_core::query::shared_index::IndexExport),
                 30 => read!(suwop_core::query::RawGapSearch),
+                34 => read!(suwop_core::query::MediaKindTally),
+                35 => read!(suwop_core::query::CollectionLookup),
                 23 => read!(AssetRecord),
                 24 => read!(CollectionPage),
                 25 => read!(AlbumMembers),
@@ -256,7 +258,7 @@ pub unsafe extern "C" fn suwop_query(
     #[cfg(feature = "perf")]
     if let Ok(mut calls) = crate::CALL_BYTES.lock() {
         calls
-            .entry(1000 + kind.min(32))
+            .entry(1000 + kind.min(63))
             .or_default()
             .push([len, bytes.len()]);
     }
@@ -874,8 +876,8 @@ mod gallery_tests {
                 Grouping::Years => Some(day / 10000),
             };
             expected.sort_by(|(i, d, a), (j, e, b)| match sort {
-                PhotoSort::Newest => (e, j).cmp(&(d, i)),
-                PhotoSort::Oldest => (d, i).cmp(&(e, j)),
+                PhotoSort::Newest | PhotoSort::AddedNewest => (e, j).cmp(&(d, i)),
+                PhotoSort::Oldest | PhotoSort::AddedOldest => (d, i).cmp(&(e, j)),
                 PhotoSort::Name => key(*e)
                     .cmp(&key(*d))
                     .then_with(|| (&a.name, i).cmp(&(&b.name, j))),
