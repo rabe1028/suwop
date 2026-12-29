@@ -18,7 +18,6 @@ struct InteractiveGallery: View {
     @State private var viewer: ViewerRequest?
     @State private var navigation = GalleryNavigation()
     @State private var confirmIndex = false
-    @AppStorage("galleryDensity") private var density = 3
 
     init(model: LibraryModel, sceneID: String = UUID().uuidString) {
         self.model = model
@@ -81,15 +80,13 @@ struct InteractiveGallery: View {
                 model: ObjectIdentifier(model),
                 window: model.gallery.map(ObjectIdentifier.init),
                 destinations: model.galleryStorageChoices,
-                pending: model.pendingAppleCount,
                 loadingEmpty: model.browser?.total == 0 && model.isBusy,
                 tab: tab,
                 empty: model.browser?.total == 0,
                 noMatches: model.gallery?.layout?.total == 0,
                 showOrganization: showOrganization,
                 selecting: selecting.wrappedValue,
-                browse: browse,
-                density: density
+                browse: browse
             )
         ) { browsingTabs }.equatable()
             .sheet(item: $sheet) { GallerySheetContent(model: model, sheet: $0, sceneID: sceneID) }
@@ -106,7 +103,12 @@ struct InteractiveGallery: View {
             .libraryErrorAlert(model)
             .confirmationDialog("原本をダウンロードして照合しますか？", isPresented: $confirmIndex, titleVisibility: .visible) {
                 Button("原本を照合") { model.indexOriginals() }
-            } message: { Text("iCloud・Amazon Photos 上の原本を取得する場合があります。元の写真は変更しません。") }
+            } message: {
+                Text("""
+                未照合の原本は \(model.pendingAppleCount.formatted()) 件です。\
+                iCloud・Amazon Photos 上の原本を取得する場合があります。元の写真は変更しません。
+                """)
+            }
     }
 
     private var library: some View {
@@ -154,11 +156,26 @@ struct InteractiveGallery: View {
                 if browse.grouping.showsPhotos {
                     GallerySelectionToolbar(model: model, window: { model.gallery }, selecting: selecting)
                 }
+                if !isEmpty {
+                    ToolbarItem(placement: .primaryAction) {
+                        LibraryFilterMenu(model: model, destinations: model.galleryStorageChoices, browse: $browse)
+                    }
+                }
                 ToolbarItem(placement: .primaryAction) {
-                    optionsMenu
+                    LibraryOptionsMenu(
+                        model: model,
+                        isAlone: isEmpty,
+                        sort: $browse.sort,
+                        sheet: $sheet,
+                        confirmsIndexing: $confirmIndex
+                    )
                 }
             }
         }
+    }
+
+    private var isEmpty: Bool {
+        model.browser?.total == 0 && !model.isBusy
     }
 
     private var emptyLibrary: some View {
@@ -180,72 +197,12 @@ struct InteractiveGallery: View {
 
 private extension InteractiveGallery {
     var controls: some View {
-        HStack {
-            Menu {
-                Menu("保存先") {
-                    if model.galleryStorageChoices.isEmpty {
-                        Button("接続設定を開く") { model.showSettings = true }
-                    } else {
-                        Picker("保存先", selection: $browse.destination) {
-                            Text("すべての保存先").tag(GalleryDestinationKey?.none)
-                            ForEach(model.galleryStorageChoices) { Text($0.title).tag(Optional($0.id)) }
-                        }
-                    }
-                }
-                Picker("表示", selection: $browse.filter) {
-                    ForEach(PhotoFilter.allCases, id: \.self) { Label($0.title, systemImage: $0.symbol).tag($0) }
-                }
-                Menu("原本の照合状態") {
-                    Picker("原本の照合状態", selection: $browse.originalMatch) {
-                        Text("すべての照合状態").tag(OriginalMatchFilter?.none)
-                        ForEach(OriginalMatchFilter.allCases, id: \.self) { Text($0.title).tag(Optional($0)) }
-                    }
-                }
-            } label: {
-                Label(filterTitle, systemImage: "line.3.horizontal.decrease")
-            }
-            .accessibilityIdentifier("galleryFilter")
-            Spacer()
-            Picker("日付別表示", selection: $browse.grouping) {
-                ForEach(Grouping.allCases, id: \.self) { Text($0.title).tag($0) }
-            }.pickerStyle(.segmented).frame(maxWidth: 230).disabled(browse.sort == .name)
-        }.font(.subheadline).padding(.horizontal).padding(.bottom, 10)
-    }
-
-    var optionsMenu: some View {
-        Menu {
-            Picker("並べ替え", selection: $browse.sort) {
-                ForEach(PhotoSort.allCases, id: \.self) { Text($0.title).tag($0) }
-            }
-            Picker("グリッド", selection: $density) {
-                Text("大きく表示").tag(2)
-                Text("標準").tag(3)
-                Text("多く表示").tag(5)
-            }
-            Divider()
-            Button("ファイルを取り込む…", systemImage: "square.and.arrow.down") { sheet = .importFiles }
-                .modifier(DisabledWhileBusy(model: model))
-            Button("一覧を更新", systemImage: "arrow.clockwise") { model.refresh(requestPermission: true) }
-                .modifier(DisabledWhileBusy(model: model))
-            Button("照合索引を共有…") { sheet = .sharedIndex }
-                .disabled(model.libraryInfo?.appleAccess != .full)
-                .modifier(DisabledWhileBusy(model: model))
-            AutomaticIndexControls(index: model.automaticIndex, pending: model.pendingAppleCount)
-            #if os(macOS)
-                MacHintControls(model: model)
-            #endif
-            Button("未照合の原本を照合（\(model.pendingAppleCount) 件）") { confirmIndex = true }
-                .disabled(model.pendingAppleCount == 0).modifier(DisabledWhileBusy(model: model))
-            Button("転送履歴・移動確認", systemImage: "arrow.left.arrow.right") { model.showTransfers = true }
-            recordsMenu
-            Button("接続設定", systemImage: "gearshape") { model.showSettings = true }
-                .modifier(DisabledWhileBusy(model: model))
-        } label: { Label("表示と操作", systemImage: "ellipsis.circle") }
-            .accessibilityIdentifier("galleryOptions")
-        #if os(macOS)
-            // Preserve the toolbar hit area without resolving the automatic menu style on first display.
-            .menuStyle(.button)
-        #endif
+        Picker("日付別表示", selection: $browse.grouping) {
+            ForEach(Grouping.timeline, id: \.self) { Text($0.title).tag($0) }
+        }
+        .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 360)
+        .disabled(browse.sort == .name)
+        .padding(.horizontal).padding(.bottom, 10)
     }
 }
 
@@ -258,37 +215,6 @@ extension InteractiveGallery {
                 Text(count).font(.caption).foregroundStyle(.secondary)
             }
         }
-    }
-}
-
-private extension InteractiveGallery {
-    var filterTitle: String {
-        if let selected = model.galleryStorageChoices.first(where: { $0.id == browse.destination }) {
-            return selected.title
-        }
-        return browse.originalMatch?.title ?? "絞り込み"
-    }
-
-    private var recordsMenu: some View {
-        Menu("記録と案内", systemImage: "clock.arrow.circlepath") {
-            Button("取り込み・複製の記録", systemImage: "clock") { sheet = .importHistory }
-            Button("Apple Photos の削除と復元案内", systemImage: "trash") { model.showAppleTrash = true }
-                .modifier(DisabledWhileBusy(model: model))
-            Button("Apple Photos の非表示変更と再表示案内", systemImage: "eye.slash") {
-                model.showAppleVisibility = true
-            }.accessibilityIdentifier("appleVisibilityHistory")
-            Button("このアプリで保護した写真", systemImage: "lock") { sheet = .protected }
-                .accessibilityIdentifier("protectedPhotosHistory")
-            Button("Immich のアーカイブ変更記録", systemImage: "archivebox") { sheet = .immichArchive }
-                .accessibilityIdentifier("immichArchiveHistory")
-            Button("Live Photo の通常再生", systemImage: "livephoto") { sheet = .liveReads }
-                .accessibilityIdentifier("ordinaryLivePairHistory")
-            Button("Immich のロック写真", systemImage: "lock.rectangle") { sheet = .immichLocked }
-                .accessibilityIdentifier("immichLockedPhotosHistory")
-            Button("Immich の最近削除した項目", systemImage: "trash") { model.showTrash = true }
-                .modifier(DisabledWhileBusy(model: model))
-            Button("編集のコピーと貼り付け結果", systemImage: "doc.on.clipboard") { model.showEditPasteRecords = true }
-        }.accessibilityIdentifier("recordsMenu")
     }
 }
 

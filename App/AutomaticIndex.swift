@@ -301,33 +301,3 @@ private extension LibraryModel {
         return advanced
     }
 }
-
-struct AutomaticIndexControls: View {
-    let index: AutomaticIndex
-    let pending: Int64
-    @AppStorage("autoIndexApple") private var enabled = true
-    @AppStorage("autoIndexCloud") private var network = false
-
-    var body: some View {
-        Toggle("Appleの原本を自動照合", isOn: $enabled)
-        #if os(macOS)
-            if index.hintLibrary != nil {
-                Text("指紋の確認モード・iCloudの自動取得は停止中")
-            } else if ScopedCloudLaunch.through != nil {
-                Text("指定範囲の再照合にのみiCloudを使用（今回の起動中）")
-            } else {
-                cloudToggle
-            }
-        #else
-            cloudToggle
-        #endif
-        if enabled, pending > 0, let status = index.status {
-            Text("\(status)・未照合 \(pending) 件")
-        }
-    }
-
-    private var cloudToggle: some View {
-        Toggle("自動照合でiCloudからの取得を許可", isOn: $network)
-            .disabled(!enabled)
-    }
-}

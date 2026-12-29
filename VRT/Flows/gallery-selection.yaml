@@ -172,6 +172,7 @@ transitions:
       - {tap: {role: button, label: すべて}}
       - {wait: {role: button, id: photo-b}}
       - {tap: {role: button, id: galleryOptions}}
+      - {tap: {role: button, label: {prefix: 並べ替え}}}
       - {tap: {role: button, label: 名前順}}
       - {wait: {role: staticText, id: gallerySelectionCount, label: 1 件を選択}}
       - {wait: {role: button, id: photo-a, selected: true}}

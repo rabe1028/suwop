@@ -12,7 +12,6 @@ struct GalleryTabs<Content: View>: View, Equatable {
         let model: ObjectIdentifier
         let window: ObjectIdentifier?
         let destinations: [GalleryStorageChoice]
-        let pending: Int64
         let loadingEmpty: Bool
         let tab: Int
         let empty: Bool
@@ -20,7 +19,6 @@ struct GalleryTabs<Content: View>: View, Equatable {
         let showOrganization: Bool
         let selecting: Bool
         let browse: LibraryBrowse
-        let density: Int
     }
 
     let state: State
@@ -40,6 +38,31 @@ struct DisabledWhileBusy: ViewModifier {
 
     func body(content: Content) -> some View {
         content.disabled(model.isBusy)
+    }
+}
+
+/// Evaluates its content when one value changes rather than for every published snapshot.
+/// `equatable()` would not do: SwiftUI prepares that comparison in the background
+/// and builds everything again until it is ready, which is while the library opens.
+struct LibraryFollower<Value: Equatable, Content: View>: View {
+    let model: LibraryModel
+    let value: (LibraryModel) -> Value
+    @ViewBuilder let content: (Value) -> Content
+    @State private var followed: Value?
+
+    var body: some View {
+        content(followed ?? value(model))
+            .modifier(LibraryFollowing(model: model, value: value, followed: $followed))
+    }
+}
+
+private struct LibraryFollowing<Value: Equatable>: ViewModifier {
+    @ObservedObject var model: LibraryModel
+    let value: (LibraryModel) -> Value
+    @Binding var followed: Value?
+
+    func body(content: Content) -> some View {
+        content.onChange(of: value(model)) { _, next in followed = next }
     }
 }
 
