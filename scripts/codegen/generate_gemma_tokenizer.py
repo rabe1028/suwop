@@ -6,25 +6,30 @@ Usage (from the checkout root):
 
 Binary format (all integers little-endian):
     magic        4 bytes  b"SWGT"
-    version      u32      1
+    version      u32      2
     source_sha   32 bytes SHA-256 of the source tokenizer.json
+    char_count   u32
     vocab_count  u32
     merge_count  u32
-    vocab        vocab_count x (u16 byte length, UTF-8 bytes), in token id order
-    merges       merge_count x (u32 left id, u32 right id), in rank order
+    bytes        256 x u32 id of the byte fallback token
+    chars        char_count x u64 (code point << 32 | id), by code point
+    starts       (vocab_count + 1) x u32, the merges of a left id are starts[id]..starts[id + 1]
+    merges       merge_count x u64 (right id << 40 | rank << 20 | result id), by left and right id
 
-The merge result id is the vocab id of the concatenation of both token strings; this script
-validates that it exists, and the Rust loader recomputes it the same way.
+Every table is sorted, so Rust searches it in the file instead of loading the vocabulary.
+Tokens of several characters are only ever reached by a merge, which names the result.
 """
 
 import hashlib
 import json
 import struct
 import sys
+from itertools import accumulate
 from pathlib import Path
 
 MAGIC = b"SWGT"
-VERSION = 1
+VERSION = 2
+LIMIT = 1 << 20
 
 
 def convert(source: bytes) -> bytes:
@@ -34,31 +39,43 @@ def convert(source: bytes) -> bytes:
         raise SystemExit("unsupported model configuration")
     vocab = model["vocab"]
     count = len(vocab)
-    tokens: list[str | None] = [None] * count
+    tokens = [""] * count
     for token, token_id in vocab.items():
-        if token_id >= count or tokens[token_id] is not None:
+        if token_id >= count or tokens[token_id]:
             raise SystemExit(f"vocab ids are not dense and unique at {token_id}")
         tokens[token_id] = token
-    out = bytearray(MAGIC)
-    out += struct.pack("<I", VERSION)
-    out += hashlib.sha256(source).digest()
-    merges = model["merges"]
-    out += struct.pack("<II", count, len(merges))
-    for token in tokens:
-        raw = token.encode("utf-8") if token is not None else b""
-        out += struct.pack("<H", len(raw)) + raw
-    seen: set[tuple[int, int]] = set()
-    for left, right in merges:
+    return pack(hashlib.sha256(source).digest(), tokens, model["merges"])
+
+
+def pack(source_sha: bytes, tokens: list[str], merges: list[tuple[str, str]]) -> bytes:
+    if len(tokens) > LIMIT or len(merges) > LIMIT:
+        raise SystemExit("token ids and ranks must fit 20 bits")
+    vocab = {token: token_id for token_id, token in enumerate(tokens)}
+    chars = sorted((ord(token), token_id) for token, token_id in vocab.items() if len(token) == 1)
+    results: dict[tuple[int, int], tuple[int, int]] = {}
+    for rank, (left, right) in enumerate(merges):
         if left not in vocab or right not in vocab or left + right not in vocab:
             raise SystemExit(f"merge {left!r} + {right!r} has a missing token")
         pair = (vocab[left], vocab[right])
-        if pair in seen:
+        if pair in results:
             raise SystemExit(f"duplicate merge {left!r} + {right!r}")
-        seen.add(pair)
-        out += struct.pack("<II", *pair)
+        results[pair] = (rank, vocab[left + right])
+    starts = [0] * (len(tokens) + 1)
+    for left, _ in results:
+        starts[left + 1] += 1
+    out = bytearray(MAGIC)
+    out += struct.pack("<I", VERSION) + source_sha
+    out += struct.pack("<III", len(chars), len(tokens), len(results))
     for byte in range(256):
         if f"<0x{byte:02X}>" not in vocab:
             raise SystemExit(f"missing byte fallback token {byte:#04x}")
+        out += struct.pack("<I", vocab[f"<0x{byte:02X}>"])
+    for char, token_id in chars:
+        out += struct.pack("<Q", char << 32 | token_id)
+    for start in accumulate(starts):
+        out += struct.pack("<I", start)
+    for (_, right), (rank, result) in sorted(results.items()):
+        out += struct.pack("<Q", right << 40 | rank << 20 | result)
     return bytes(out)
 
 
