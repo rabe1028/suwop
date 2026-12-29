@@ -82,7 +82,9 @@ extension AppleShell {
             guard let providerFixtureThumbnailCredential else { throw PreviewLoadError.missingConnection }
             let credential = try providerFixtureThumbnailCredential(connection)
         #else
-            let credential = try Credentials.read(connection.credentialID)
+            let account = connection.credentialID
+            let credential = try await NativeKeychainRead.run { try Credentials.read(account) }
+            _ = try await ordinaryContent.validate(keys: [key], context: context, expectedRevision: revision)
         #endif
         var fields: [String: JSONValue] = try [
             "address": .string(connection.address),
