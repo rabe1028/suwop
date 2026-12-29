@@ -231,6 +231,7 @@ fn refresh(host: &mut Shell<'_>, core: &Core<TestApp>) -> Result<(), String> {
         Event::Refresh {
             permission: false,
             now: crate::visibility::scan_now()?,
+            time_zone: None,
         },
     )
 }

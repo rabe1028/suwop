@@ -419,16 +419,50 @@ pub(crate) struct Photo {
     pub(crate) text: String,
     pub(crate) ungated_text: Option<String>,
 }
+/// Absent until the photos of a library have been dated in the zone of the device.
+pub(crate) const ZONE: &str = "timeline.zone";
 pub(crate) fn zone(db: &Connection) -> Result<Tz> {
     let name: Option<String> = db
-        .prepare_cached("SELECT json_extract(body,'$') FROM kv WHERE key='timeline.zone'")?
-        .query_row([], |r| r.get(0))
+        .prepare_cached("SELECT json_extract(body,'$') FROM kv WHERE key=?")?
+        .query_row([ZONE], |r| r.get(0))
         .optional()?;
     name.map_or(Ok(chrono_tz::UTC), |s| {
         s.parse().map_err(|_| StoreError::Invalid)
     })
 }
 impl WriteTx<'_> {
+    pub(crate) fn date_photos(&mut self, zone: Tz) -> Result<()> {
+        const PAGE: usize = 4096;
+        self.db
+            .prepare_cached("INSERT OR REPLACE INTO kv(key,body) VALUES(?,?)")?
+            .execute(params![ZONE, serde_json::to_string(zone.name())?])?;
+        let mut after = 0;
+        loop {
+            let photos = self
+                .db
+                .prepare_cached(
+                    "SELECT id,sort_instant,local_day FROM photo WHERE id>? ORDER BY id LIMIT ?",
+                )?
+                .query_map(params![after, PAGE.cast_signed()], |r| {
+                    Ok((r.get(0)?, r.get::<_, Option<f64>>(1)?, r.get(2)?))
+                })?
+                .collect::<rusqlite::Result<Vec<(i64, _, Option<i64>)>>>()?;
+            let mut update = self
+                .db
+                .prepare_cached("UPDATE photo SET local_day=? WHERE id=?")?;
+            for &(id, instant, previous) in &photos {
+                let day = instant.and_then(|instant| day(instant, zone));
+                if day != previous {
+                    self.changes.layout = true;
+                    update.execute(params![day, id])?;
+                }
+            }
+            match photos.last() {
+                Some(&(id, ..)) => after = id,
+                None => return Ok(()),
+            }
+        }
+    }
     pub(crate) fn touch_old(&mut self, pk: i64) -> Result<()> {
         self.changes.existing_assets = crate::ExistingAssets::Modified;
         self.dirty.touched.insert(pk);

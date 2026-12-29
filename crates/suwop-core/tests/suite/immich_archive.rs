@@ -663,6 +663,7 @@ fn revision_race_disables_archive_until_explicit_fresh_scan_without_replay() -> 
         Event::Refresh {
             permission: false,
             now: 1_800_000_000.0,
+            time_zone: None,
         },
     )?;
     let hint = c
@@ -683,6 +684,7 @@ fn revision_race_disables_archive_until_explicit_fresh_scan_without_replay() -> 
         Event::Refresh {
             permission: false,
             now: 1_800_000_000.0,
+            time_zone: None,
         },
     )?;
     let hint = c
@@ -751,6 +753,7 @@ fn indeterminate_intent_disables_hint_until_exact_state_recovery() -> Result<(),
         Event::Refresh {
             permission: false,
             now: 1_800_000_000.0,
+            time_zone: None,
         },
     )?;
     let hint = c
@@ -1220,6 +1223,7 @@ fn selected_live_parent_changes_only_itself_and_keeps_incomplete_inventory() -> 
         Event::Refresh {
             permission: false,
             now: 1_800_000_000.0,
+            time_zone: None,
         },
     )?;
     let hint = c

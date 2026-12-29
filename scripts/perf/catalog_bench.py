@@ -119,6 +119,7 @@ def main():
         for key in (
             "photo_detail_p95_ms",
             "viewer_page_p95_ms",
+            "viewer_place_p95_ms",
             "albums_p95_ms",
             "picker_layout_p95_ms",
             "text_layout_p95_ms",
@@ -127,6 +128,7 @@ def main():
             "receipts_p95_ms",
             "stage_p95_ms",
             "recover_open_ms",
+            "zone_change_ms",
             "generation_s",
             "ingest_s",
             "reingest_s",

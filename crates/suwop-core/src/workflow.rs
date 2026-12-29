@@ -341,6 +341,9 @@ impl Runtime<'_> {
                 }
             };
         }
+        if let Event::Refresh { time_zone, .. } = &event {
+            self.date_photos(time_zone.as_deref())?;
+        }
         self.revisions
             .load_event(&self.catalog, &mut self.records, &event)
             .map_err(|_| crate::journal_store::ERROR)?;
@@ -611,7 +614,9 @@ impl Runtime<'_> {
             event @ (Event::HideApple { .. }
             | Event::UnhideApple { .. }
             | Event::InspectAppleVisibility { .. }) => self.execute_visibility_event(event),
-            Event::Refresh { permission, now } => Box::pin(async move {
+            Event::Refresh {
+                permission, now, ..
+            } => Box::pin(async move {
                 self.refresh(permission, now).await?;
                 Ok("一覧を更新しました。".into())
             }),
@@ -878,6 +883,15 @@ impl Runtime<'_> {
             self.workspace.as_deref().ok_or("作業領域がありません。")?
         ))
     }
+    fn date_photos(&self, zone: Option<&str>) -> Result<(), String> {
+        let Some(zone) = zone else {
+            return Ok(());
+        };
+        self.catalog
+            .set_timeline_zone(zone)
+            .map_err(|e| crate::journal_store::failure(&self.access, e))
+    }
+
     async fn refresh(&mut self, permission: bool, now: f64) -> Result<(), String> {
         self.check_content_generation(&[])?;
         self.begin_refresh()?;

@@ -1273,6 +1273,7 @@ fn ambiguous_actual_protect_write_cannot_be_overwritten_by_unrelated_work_before
         Event::Refresh {
             permission: false,
             now: 2.0,
+            time_zone: None,
         },
         Event::SetFavorite {
             keys: vec![unrelated_key.clone()],

@@ -1,5 +1,5 @@
 use crate::{fixture::CatalogFixture, model::*, *};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::Arc};
 type Test = std::result::Result<(), Box<dyn std::error::Error>>;
 
 fn asset(p: Provider, id: usize) -> StoredAsset {
@@ -1215,5 +1215,66 @@ fn album_refresh_retains_unchanged_members_but_replaces_order_and_removals() -> 
         assert_eq!(tx.read().members(id, 0)?, Vec::<String>::new());
         Ok(())
     })?;
+    Ok(())
+}
+
+/// 08:30 on 1 June in Tokyo, while it is still 31 May in UTC.
+const EARLY_JUNE: f64 = 1_780_270_200.;
+
+fn days(c: &Catalog) -> Result<BTreeSet<Option<i64>>> {
+    c.read(|tx| {
+        Ok(tx
+            .db
+            .prepare("SELECT local_day FROM photo")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    })
+}
+
+fn is_consistent(c: &Catalog) -> Result<bool> {
+    c.read(|tx| Ok(tx.integrity_check()? && tx.matches_rebuild()?))
+}
+
+fn library_of_one_morning(count: usize) -> std::result::Result<Arc<Catalog>, CommitError> {
+    let c = Catalog::open_temp()?;
+    c.write(|tx| {
+        for id in 0..count {
+            let mut photo = asset(Provider::Immich, id);
+            photo.captured_at = Some(EARLY_JUNE);
+            put(tx, &photo)?;
+        }
+        Ok(())
+    })?;
+    Ok(c)
+}
+
+#[test]
+fn days_begin_at_midnight_where_the_device_is() -> Test {
+    let c = library_of_one_morning(1)?;
+    assert_eq!(days(&c)?, BTreeSet::from([Some(20_260_531)]));
+    c.set_timeline_zone("Asia/Tokyo")?;
+    assert_eq!(days(&c)?, BTreeSet::from([Some(20_260_601)]));
+    assert!(is_consistent(&c)?);
+
+    let dated = c.seq();
+    c.set_timeline_zone("Asia/Tokyo")?;
+    assert_eq!(c.seq(), dated);
+    c.set_timeline_zone("Mars/Olympus")?;
+    assert_eq!(c.seq(), dated);
+    Ok(())
+}
+
+#[test]
+fn one_commit_dates_the_whole_library() -> Test {
+    let c = library_of_one_morning(600)?;
+    let before = c.seq();
+    c.fail_commit(1, CommitError::Rejected(StoreError::Storage))?;
+    assert!(c.set_timeline_zone("Asia/Tokyo").is_err());
+    assert_eq!(days(&c)?, BTreeSet::from([Some(20_260_531)]));
+
+    c.set_timeline_zone("Asia/Tokyo")?;
+    assert_eq!(c.seq().0, before.0 + 1);
+    assert_eq!(days(&c)?, BTreeSet::from([Some(20_260_601)]));
+    assert!(is_consistent(&c)?);
     Ok(())
 }

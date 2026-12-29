@@ -1,6 +1,6 @@
 use super::{
     Cursor, DateSection, DateSections, GalleryLayout, Grouping, LibraryCounts, PhotoPosition,
-    PositionOf, Result, SectionPage, StoreError, WindowLayout, gallery::browse,
+    PositionOf, Result, SectionPage, StoreError, WindowLayout, WindowSource, gallery::browse,
 };
 use crate::session::SessionSnapshot;
 use suwop_catalog::{ReadTx, browse::Seek};
@@ -38,8 +38,12 @@ impl GalleryLayout {
     ) -> Result<WindowLayout> {
         let b = browse(tx, session, &self.spec, self.grouping)?;
         let counts = LibraryCounts::from(b.counts()?);
-        let total = counts.total;
-        if b.whole_timeline() {
+        let total = if b.whole_timeline() {
+            Some(counts.total)
+        } else {
+            b.flat_total()?
+        };
+        if let Some(total) = total {
             return Ok(WindowLayout {
                 seq,
                 total,
@@ -68,8 +72,9 @@ impl GalleryLayout {
 }
 impl DateSections {
     /// First viewport only. The unfiltered timeline already knows its
-    /// population. Defer the O(N) walk for distant seeks until a later
-    /// page or viewer return actually needs a second anchor.
+    /// population, and photos for an album are counted without their order.
+    /// Defer the O(N) walk for distant seeks until a later page or viewer
+    /// return actually needs a second anchor.
     pub fn opening(
         &self,
         tx: &ReadTx<'_>,
@@ -80,10 +85,16 @@ impl DateSections {
             return Err(StoreError::Invalid);
         }
         let b = browse(tx, session, &self.spec, self.grouping)?;
-        if !b.whole_timeline() {
+        let count = if b.whole_timeline() {
+            Some(b.counts()?[0])
+        } else if matches!(self.spec.source, Some(WindowSource::AlbumCandidates(_))) {
+            b.flat_total()?
+        } else {
+            None
+        };
+        let Some(count) = count else {
             return self.read(tx, session, seq);
-        }
-        let count = b.counts()?[0];
+        };
         let mut sections = vec![];
         b.visit(None, true, |_, start| {
             sections.push(DateSection {

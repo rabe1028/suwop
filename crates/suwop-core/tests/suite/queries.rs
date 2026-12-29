@@ -1,8 +1,8 @@
 use suwop_catalog::{CommitError, Upsert, fixture::CatalogFixture};
 use suwop_core::{
     albums::{AlbumKey, AlbumPermissions},
-    browser::{BrowserOptions, GalleryDestinationKey, PhotoFilter},
-    domain::{Provider, ScanAccess},
+    browser::{BrowserOptions, GalleryDestinationKey, PhotoFilter, PhotoSort},
+    domain::{Presence, Provider, ScanAccess},
     query::*,
     session::SessionSnapshot,
     synthetic,
@@ -1129,5 +1129,145 @@ fn apple_metadata_readback_preserves_competing_write_and_privacy_fences() -> Tes
     assert!(!c.read(|tx| tx.can_present(key, true))?);
     c.write(|tx| tx.release_metadata_hold(&op.id, rev))?;
     assert!(!c.read(|tx| tx.can_present(key, true))?);
+    Ok(())
+}
+
+fn library_with_ties_and_undated_photos() -> Result<std::sync::Arc<Catalog>, CommitError> {
+    let mut data = synthetic::generate(246, 200);
+    data.snapshots.truncate(2);
+    for snapshot in &mut data.snapshots {
+        for (asset, order) in snapshot.assets.iter_mut().zip(0_u32..) {
+            asset.captured_at =
+                (order % 7 != 0).then(|| 1_700_000_000. + f64::from(order / 3) * 40_000.);
+        }
+    }
+    let members: Vec<_> = data.snapshots[0]
+        .assets
+        .iter()
+        .step_by(5)
+        .map(|asset| asset.key.asset_id.clone())
+        .collect();
+    let mut fixture = CatalogFixture::new();
+    for snapshot in data.snapshots {
+        fixture = fixture.snapshot(snapshot);
+    }
+    let catalog = fixture.build()?;
+    catalog.write(|tx| {
+        let scope = tx.scope(Provider::Apple, "apple")?;
+        tx.put_album_scope(scope, ScanAccess::Full, &Vec::<String>::new())?;
+        let add = AlbumPermissions {
+            add: true,
+            ..Default::default()
+        };
+        let album = tx.put_album(scope, "a", 0, "One", &add)?;
+        tx.put_members(album, 0, &members)
+    })?;
+    Ok(catalog)
+}
+
+fn every_window() -> Vec<BrowserOptions> {
+    let filters = [
+        PhotoFilter::All,
+        PhotoFilter::Favorites,
+        PhotoFilter::Photos,
+        PhotoFilter::Raw,
+    ];
+    let mut windows = vec![album_spec(true), album_spec(false)];
+    for sort in [PhotoSort::Newest, PhotoSort::Oldest, PhotoSort::Name] {
+        for filter in filters {
+            for query in ["", "IMG", "2023年", "11月", "RAW", "immich", "One"] {
+                windows.push(BrowserOptions {
+                    sort,
+                    filter,
+                    query: query.into(),
+                    ..Default::default()
+                });
+            }
+        }
+        windows.push(BrowserOptions {
+            sort,
+            query: "2023年".into(),
+            ..album_spec(true)
+        });
+        windows.push(BrowserOptions {
+            sort,
+            presence: Some(Presence::AppleOnly),
+            ..Default::default()
+        });
+    }
+    windows
+}
+
+#[test]
+fn a_window_opens_with_the_photos_that_a_walk_finds() -> Test {
+    let catalog = library_with_ties_and_undated_photos()?;
+    for apple_ok in [true, false] {
+        let session = SessionSnapshot {
+            apple_ok,
+            ..session()
+        };
+        let mut found = 0;
+        for spec in every_window() {
+            let grouping = Grouping::All;
+            let sections = DateSections {
+                after: None,
+                grouping,
+                limit: 16,
+                spec: spec.clone(),
+            };
+            catalog.snapshot(|tx, seq| {
+                let start = |page: SectionPage| {
+                    let first = page.sections.into_iter().next();
+                    first.map(|section| (section.count, section.start.id, section.start.ordinal))
+                };
+                let walked = start(sections.read(tx, &session, seq.0)?);
+                let opened = start(sections.opening(tx, &session, seq.0)?);
+                let layout = GalleryLayout {
+                    grouping,
+                    spec: spec.clone(),
+                }
+                .read(tx, &session, seq.0)?;
+                assert_eq!(opened, walked, "{spec:?}");
+                assert_eq!(
+                    layout.total,
+                    walked.map_or(0, |(count, ..)| count),
+                    "{spec:?}"
+                );
+                assert_eq!(layout.sections, u32::from(walked.is_some()), "{spec:?}");
+                found += usize::from(walked.is_some());
+                Ok(())
+            })?;
+        }
+        assert!(found > 40, "{apple_ok} {found}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_viewer_finds_the_place_of_every_photo() -> Test {
+    let catalog = library_with_ties_and_undated_photos()?;
+    for sort in [PhotoSort::Newest, PhotoSort::Oldest, PhotoSort::Name] {
+        let spec = BrowserOptions {
+            sort,
+            ..Default::default()
+        };
+        let tiles = page(&catalog, &session(), spec.clone())?.tiles;
+        assert!(tiles.iter().any(|tile| tile.cursor.instant.is_none()));
+        for (tile, index) in tiles.into_iter().zip(0..) {
+            let anchor = ViewerAnchor {
+                key: tile.preview.key,
+                spec: spec.clone(),
+                grouping: Grouping::All,
+            };
+            let found = catalog.snapshot(|tx, seq| anchor.read(tx, &session(), seq.0))?;
+            let place = found
+                .position
+                .map(|position| (position.section, position.index));
+            assert_eq!(place, Some((None, index)), "{sort:?}");
+            let cursor = found.cursor.ok_or("no cursor")?;
+            assert_eq!(cursor.id, tile.id);
+            assert_eq!(cursor.instant, tile.cursor.instant);
+        }
+    }
     Ok(())
 }

@@ -49,6 +49,7 @@ fn real_exact_release_native_image_write_gate_preserves_related_resources() -> R
         Event::Refresh {
             permission: false,
             now: scan_now()?,
+            time_zone: None,
         },
     )?;
     let supported = match (

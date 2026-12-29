@@ -1,3 +1,5 @@
+mod totals;
+
 use crate::{
     PresenceClass, ReadTx, Result, ScopeFlags, StoreError, WriteTx, assets,
     model::{AssetKey, Presence, Provider},
@@ -58,12 +60,18 @@ pub struct Tile {
 }
 
 impl crate::Catalog {
+    /// Days begin at midnight in this zone. One commit dates every photo, so readers
+    /// keep the previous days until all of the new ones are there.
+    /// A zone the device knows but this build does not leaves the days as they are.
     pub fn set_timeline_zone(&self, zone: &str) -> std::result::Result<(), crate::CommitError> {
-        let mut after = 0;
-        if self.write(|tx| tx.timeline_zone(zone))?.value {
-            while let Some(pk) = self.write(|tx| tx.refresh_dates(after))?.value {
-                after = pk;
-            }
+        let current = self.read(|tx| tx.kv::<String>(crate::materialize::ZONE))?;
+        let zone = match zone.parse::<chrono_tz::Tz>() {
+            Ok(zone) => zone,
+            Err(_) if current.is_some() => return Ok(()),
+            Err(_) => chrono_tz::UTC,
+        };
+        if current.is_none_or(|current| current.value != zone.name()) {
+            self.write(|tx| tx.date_photos(zone))?;
         }
         Ok(())
     }
@@ -77,29 +85,6 @@ impl WriteTx<'_> {
             params![text, pk],
         )?;
         Ok(())
-    }
-    fn timeline_zone(&mut self, zone: &str) -> Result<bool> {
-        let tz: chrono_tz::Tz = zone.parse().map_err(|_| StoreError::Invalid)?;
-        if crate::materialize::zone(self.db)? != tz {
-            self.db.execute(
-                "INSERT OR REPLACE INTO kv(key,body) VALUES('timeline.zone',?)",
-                [serde_json::to_string(zone)?],
-            )?;
-            self.changes.layout = true;
-            return Ok(true);
-        }
-        Ok(false)
-    }
-    fn refresh_dates(&mut self, after: i64) -> Result<Option<i64>> {
-        let ids = self
-            .db
-            .prepare_cached("SELECT pk FROM asset WHERE pk>? ORDER BY pk LIMIT 256")?
-            .query_map([after], |r| r.get::<_, i64>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        for &pk in &ids {
-            self.touch_old(pk)?;
-        }
-        Ok(ids.last().copied())
     }
 }
 
@@ -323,6 +308,36 @@ impl Browse<'_> {
         Ok((count, anchors))
     }
 
+    /// None where a walk has to look for the photo.
+    pub fn timeline_position(&self, id: i64) -> Result<Option<(Seek, u32)>> {
+        if !self.whole_timeline() {
+            return Ok(None);
+        }
+        let instant: Option<f64> = self
+            .tx
+            .db
+            .prepare_cached("SELECT sort_instant FROM photo WHERE id=?")?
+            .query_row([id], |row| row.get(0))?;
+        let Some(instant) = instant else {
+            return Ok(None);
+        };
+        let earlier = if self.criteria.descending { ">" } else { "<" };
+        let index = self
+            .tx
+            .db
+            .prepare_cached(&format!(
+                "SELECT count(*) FROM photo WHERE sort_instant IS NOT NULL
+                 AND (sort_instant,id) {earlier} (?,?)"
+            ))?
+            .query_row(params![instant, id], |row| row.get(0))?;
+        let seek = Seek {
+            id,
+            instant: Some(instant),
+            ..Seek::default()
+        };
+        Ok(Some((seek, index)))
+    }
+
     pub fn counts(&self) -> Result<[u32; 5]> {
         let project = self.scanning && !self.whole_timeline();
         let mut counts: [u32; 5] = self.tx.db.query_row(
@@ -539,8 +554,8 @@ impl Browse<'_> {
             let sql = if let Some(AlbumWindow::Candidates { album, scope }) = c.album {
                 let member_order = if reverse { "DESC" } else { "ASC" };
                 format!("SELECT {columns},id,scope_mask,presence_class,a.pk FROM photo CROSS JOIN asset a INDEXED BY asset_photo ON a.photo_id=photo.id
-                    WHERE {filter} AND a.scope_id={scope} AND a.eligible AND NOT EXISTS(SELECT 1 FROM album_member m WHERE m.album_id={album} AND m.native_id=a.native_id)
-                    ORDER BY {sort} {order},a.pk {member_order}")
+                    WHERE {filter} AND {}
+                    ORDER BY {sort} {order},a.pk {member_order}", candidates(album, scope))
             } else {
                 format!(
                     "SELECT {columns},id,scope_mask,presence_class,NULL FROM photo WHERE {filter} ORDER BY {sort} {order}"
@@ -696,6 +711,13 @@ impl Browse<'_> {
 
 use crate::model::StoredAsset;
 use rusqlite::params;
+
+fn candidates(album: i64, scope: i64) -> String {
+    format!(
+        "a.scope_id={scope} AND a.eligible AND NOT EXISTS(SELECT 1 FROM album_member m
+         WHERE m.album_id={album} AND m.native_id=a.native_id)"
+    )
+}
 
 #[derive(Debug, Clone, Copy)]
 pub enum AlbumWindow {

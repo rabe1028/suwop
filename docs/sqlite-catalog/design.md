@@ -314,7 +314,7 @@ Incremental cost per kind of change:
 | Conditional fence recomputed (§2.4) | Assets whose `satisfied` flips | O(fenced keys) |
 | Preview preference | The photo's members, derived columns only | O(members) |
 | Scope availability flip | None. Availability is a query-time gate | O(1) |
-| Time zone change | No regroup. Batched `UPDATE` of `local_day` and the date terms in `photo_text` | O(N), 5,000 rows per transaction |
+| Time zone change | No regroup. One `UPDATE` of `local_day`, so that readers never see two zones | O(N), one transaction |
 
 ### 2.4 Eligibility, fences and the session gate
 
@@ -878,7 +878,7 @@ All target numbers are estimates for 100,000 assets on an iPhone 14 Pro with iOS
 | Full provider refresh | None | Writes only for changed, new and removed rows | Listing. Per record: decode, `scan_hash`, one key probe, one `scan_seen` insert | 2 s of Rust CPU plus provider time. Peak memory one batch | Whole snapshot in memory, cloned per 512 records |
 | Move of k assets | Receipt reads and writes by ID | Four commits, closures of k assets | None | k = 1: 60 ms of storage time, excluding export and network | Four whole-library persists |
 | Text search | None | None | `instr` over `photo_text`, about 8 MiB | 150 ms p95, debounced | Full scan per publish |
-| Time zone change | None | None | Batched `UPDATE` of `local_day` | 2 s, rare | Recomputed per publish |
+| Time zone change | None | None | One `UPDATE` of `local_day` | 2 s, rare | Recomputed per publish |
 | Native PhotoKit memory | None in steady state | None | One lazy `PHFetchResult` only while a full scan runs | Measured in PR 1 at 10k and 100k (open) | The observer retains a fetch result of every asset for the process lifetime |
 
 Memory at any time: 20 MiB of SQLite page cache, of which the writer returns its 8 MiB when a scan ends, one ingest batch or closure, a ring of 64 change sets, at most 10,000 Apple change identifiers during a delta, and in Swift at most 16 pages per open window. None of these grows with the library. PhotoKit's own allocations are part of the measured footprint, not an excluded category.
