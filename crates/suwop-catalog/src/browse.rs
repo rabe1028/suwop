@@ -1104,7 +1104,7 @@ impl ReadTx<'_> {
             }
         }
         let mut out = vec![];
-        let mut lookup=self.db.prepare_cached("SELECT s.provider,s.name,a.native_id,a.photo_id FROM jobs j JOIN shards h ON h.id=j.shard CROSS JOIN asset a INDEXED BY asset_analysis ON a.analysis_id=j.asset AND a.revision=j.revision JOIN scope s ON a.scope_id=s.id WHERE j.id=? AND h.state='ready' AND a.eligible AND a.photo_id IS NOT NULL AND (? OR s.provider<>0 OR EXISTS(SELECT 1 FROM scan_seen WHERE scope_id=a.scope_id AND asset_pk=a.pk))")?;
+        let mut lookup=self.db.prepare_cached("SELECT s.provider,s.name,a.native_id,a.photo_id FROM jobs j JOIN shards h ON h.id=j.shard CROSS JOIN asset a INDEXED BY asset_analysis ON a.analysis_id=j.asset AND a.analysis_revision=j.revision JOIN scope s ON a.scope_id=s.id WHERE j.id=? AND h.state='ready' AND a.analysis_ready AND a.photo_id IS NOT NULL AND (? OR s.provider<>0 OR EXISTS(SELECT 1 FROM scan_seen WHERE scope_id=a.scope_id AND asset_pk=a.pk))")?;
         for (distance, job) in best {
             let mut rows = lookup.query(params![job, open])?;
             if let Some(r) = rows.next()? {
@@ -1131,8 +1131,8 @@ impl WriteTx<'_> {
  INSERT INTO shards VALUES(1,1,'ready');",
         )?;
         self.db.execute(
-            "INSERT INTO jobs SELECT pk,1,analysis_id,revision,'done',1,NULL FROM asset
-             WHERE analysis_id IS NOT NULL ORDER BY pk LIMIT ?",
+            "INSERT INTO jobs SELECT pk,1,scope_id,analysis_id,analysis_revision,'done',1,NULL FROM asset
+             WHERE analysis_ready ORDER BY pk LIMIT ?",
             [limit],
         )?;
         self.db.execute(

@@ -108,6 +108,7 @@ impl WriteTx<'_> {
                 self.remove(pk)?;
             }
         }
+        self.detach_forgotten(scope)?;
         self.db.execute("DELETE FROM scope WHERE id=?", [scope])?;
         self.changes.scopes_changed = true;
         Ok(())

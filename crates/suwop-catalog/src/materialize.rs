@@ -307,10 +307,12 @@ impl Inventory {
         let snapshots = std::mem::take(&mut self.snapshots)
             .into_values()
             .collect::<Vec<_>>();
-        unify::grouped(&snapshots, &self.receipts)
+        let mut photos = unify::grouped(&snapshots, &self.receipts)
             .into_iter()
             .map(|(g, merged)| self.photo(&g.assets, merged, zone))
-            .collect()
+            .collect::<Vec<_>>();
+        photos.sort_unstable_by_key(|photo| photo.id);
+        photos
     }
     pub(crate) fn photo(&self, group: &[StoredAsset], merged: bool, zone: Tz) -> Photo {
         let preview = group

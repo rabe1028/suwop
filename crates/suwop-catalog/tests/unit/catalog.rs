@@ -756,14 +756,18 @@ fn analysis_jobs_and_revisions_rollback_together() -> Test {
     c.read(|tx| {
         assert_eq!(
             tx.db
-                .query_row("SELECT state FROM jobs WHERE revision='1'", [], |r| r
-                    .get::<_, String>(0))?,
+                .query_row("SELECT state FROM jobs ORDER BY id LIMIT 1", [], |r| r
+                    .get::<_, String>(
+                    0
+                ))?,
             "obsolete"
         );
         assert_eq!(
-            tx.db
-                .query_row("SELECT state FROM jobs WHERE revision='2'", [], |r| r
-                    .get::<_, String>(0))?,
+            tx.db.query_row(
+                "SELECT state FROM jobs WHERE revision=(SELECT analysis_revision FROM asset)",
+                [],
+                |r| r.get::<_, String>(0)
+            )?,
             "awaiting"
         );
         assert_eq!(
@@ -888,29 +892,29 @@ fn retained_analysis_jobs_never_attach_to_a_replacement_asset() -> Test {
             "INSERT INTO models VALUES('m','{}',NULL,1);
             INSERT INTO generations VALUES(1,'m','{}',1,'ready',NULL);
             INSERT INTO shards VALUES(1,1,'ready');
-            INSERT INTO jobs SELECT 1,1,analysis_id,revision,'done',1,NULL FROM asset;",
+            INSERT INTO jobs SELECT 1,1,scope_id,analysis_id,analysis_revision,'done',1,NULL FROM asset;",
         )?;
         tx.remove_assets(&[a.key])?;
         put(tx, &b)?;
-        let keys = tx
-            .db
-            .query_row("SELECT count(*) FROM analysis_asset_keys", [], |r| {
-                r.get::<_, i64>(0)
-            })?;
-        assert_eq!(keys, 2);
         let stale = tx
             .db
             .query_row("SELECT state FROM jobs WHERE id=1", [], |r| {
                 r.get::<_, String>(0)
             })?;
         assert_eq!(stale, "obsolete");
-        tx.db.execute("UPDATE jobs SET shard=NULL WHERE id=1", [])?;
-        let key: String = tx
-            .db
-            .query_row("SELECT json FROM analysis_asset_keys", [], |r| r.get(0))?;
-        assert_eq!(serde_json::from_str::<AssetKey>(&key)?, b.key);
+        let attached: i64 = tx.db.query_row(
+            "SELECT count(*) FROM jobs WHERE asset=(SELECT analysis_id FROM asset)",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(attached, 1);
         Ok(())
     })?;
+    let pending = c.read(|tx| tx.pending_embeddings("m", 2))?;
+    let [(_, _, waiting)] = pending.as_slice() else {
+        return Err("one asset waits for its analysis".into());
+    };
+    assert_eq!(waiting.key, b.key);
     Ok(())
 }
 

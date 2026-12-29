@@ -118,7 +118,9 @@ CREATE TABLE asset (
 	operate_blocks INTEGER NOT NULL DEFAULT 0,
 	eligible INTEGER NOT NULL,                -- grouping and gallery input (§2.4)
 	photo_id INTEGER,                         -- NULL when not eligible
-	analysis_id TEXT,                         -- catalog::asset_id digest when the asset is in the analysis projection
+	analysis_id INTEGER,                      -- first 8 bytes of SHA-256 over the AssetKey JSON, NULL for Amazon
+	analysis_revision INTEGER,                -- first 8 bytes of SHA-256 over revision, NULL for Amazon
+	analysis_ready INTEGER NOT NULL DEFAULT 0, -- 1 while the asset is in the analysis projection
 	UNIQUE(scope_id, native_id)
 );
 CREATE INDEX asset_photo ON asset(photo_id) WHERE photo_id IS NOT NULL;
@@ -126,8 +128,8 @@ CREATE INDEX asset_stack ON asset(scope_id, stack_id) WHERE stack_id IS NOT NULL
 CREATE INDEX asset_unindexed ON asset(scope_id, pk) WHERE fingerprints_complete = 0;
 CREATE INDEX asset_signature ON asset(content_signature) WHERE content_signature IS NOT NULL;
 CREATE INDEX asset_geo ON asset(geo_cell) WHERE geo_cell IS NOT NULL;
-CREATE INDEX asset_captured ON asset(captured_at) WHERE captured_at IS NOT NULL;
-CREATE UNIQUE INDEX asset_analysis ON asset(analysis_id) WHERE analysis_id IS NOT NULL;
+CREATE INDEX asset_captured ON asset(captured_at DESC) WHERE captured_at IS NOT NULL;
+CREATE INDEX asset_analysis ON asset(analysis_id) WHERE analysis_id IS NOT NULL;
 
 CREATE TABLE asset_resource (
 	asset_pk INTEGER NOT NULL REFERENCES asset(pk) ON DELETE CASCADE,
@@ -139,7 +141,7 @@ CREATE TABLE asset_resource (
 	PRIMARY KEY(asset_pk, ordinal)
 ) WITHOUT ROWID;
 CREATE INDEX resource_sha1 ON asset_resource(sha1, asset_pk) WHERE sha1 IS NOT NULL AND role <> 4;
-CREATE INDEX resource_name ON asset_resource(name_key, instant_bits, asset_pk) WHERE name_key IS NOT NULL;
+CREATE INDEX resource_name ON asset_resource(name_key DESC, instant_bits DESC, asset_pk DESC) WHERE name_key IS NOT NULL;
 
 CREATE TABLE photo (
 	id INTEGER PRIMARY KEY,                   -- MIN(member asset.pk)
@@ -155,11 +157,11 @@ CREATE TABLE photo (
 	ungated_flags INTEGER NOT NULL,           -- the same bits over non-Apple members only (§2.4)
 	playback INTEGER NOT NULL                 -- 0 none, 1 video, 2 live (media::kind)
 );
-CREATE INDEX photo_by_time ON photo(sort_instant, id, local_day, flags, ungated_flags, scope_mask, ungated_members, presence_class)
+CREATE INDEX photo_by_time ON photo(sort_instant DESC, id DESC, local_day, flags, ungated_flags, scope_mask, ungated_members, presence_class)
 	WHERE sort_instant IS NOT NULL;
 CREATE INDEX photo_undated ON photo(id, flags, ungated_flags, scope_mask, ungated_members, presence_class)
 	WHERE sort_instant IS NULL;
-CREATE INDEX photo_by_name ON photo(sort_name, id, local_day, flags, ungated_flags, scope_mask, ungated_members, presence_class);
+CREATE INDEX photo_by_name ON photo(sort_name DESC, id DESC, local_day, flags, ungated_flags, scope_mask, ungated_members, presence_class);
 
 CREATE TABLE photo_text (photo_id INTEGER PRIMARY KEY REFERENCES photo(id) ON DELETE CASCADE,
 	text TEXT NOT NULL,                       -- names, resource names and description of every member; dates are searched through local_day
@@ -249,9 +251,11 @@ CREATE TABLE preview_preference (asset_pk INTEGER PRIMARY KEY REFERENCES asset(p
 CREATE TABLE presentation_grant (asset_pk INTEGER PRIMARY KEY REFERENCES asset(pk) ON DELETE CASCADE);
 CREATE TABLE scan_seen (scope_id INTEGER NOT NULL, asset_pk INTEGER NOT NULL, PRIMARY KEY(scope_id, asset_pk)) WITHOUT ROWID;
 
--- Analysis tables (models, generations, jobs, shards, index_vectors, embedding_vectors, analysis_asset_keys,
--- inference tables) keep today's final DDL. Nothing references the dropped `assets` projection.
+-- Analysis tables (models, generations, jobs, shards, index_vectors, embedding_vectors, inference tables) are
+-- in schema.sql. jobs holds scope_id, asset and revision as integers, equal to asset.analysis_id and analysis_revision.
 ```
+
+Apple scans arrive newest first. The indexes on time and name are descending so that such a scan appends to them; ascending ones were left with half-empty pages. SQLite reads an index in both directions, so every query keeps its plan.
 
 Access patterns and the index that serves each:
 
@@ -386,7 +390,7 @@ JSON stays where a row is an evidence document that one module reads and writes 
 
 Assets are not JSON. The 316-byte asset JSON stored twice is the largest table today, and every hot query filters on its fields.
 
-The analysis projection keeps no separate copy. The `assets(id, revision, json)` table is dropped. `asset.analysis_id` is non-NULL exactly when the asset is in the projection that `analysis::visible_assets` defines, and its value is the existing `catalog::asset_id` digest, so `jobs.asset` and `analysis_asset_keys` keep their values. Analysis SQL that joins `assets` joins `asset a ON a.analysis_id = j.asset AND a.revision = j.revision`. The outbox statements (`obsolete_changed`, `enqueue_changed`, `reopen_ready_generations`, `detach_confirmed_removed`) move into `suwop-catalog/src/outbox.rs` and run inside the asset's write transaction, so metadata and the outbox still commit together as `docs/local-analysis-store.md` requires.
+The analysis projection keeps no separate copy. The `assets(id, revision, json)` table is dropped. `asset.analysis_ready` is 1 exactly when the asset is in the projection that `analysis::visible_assets` defines. `analysis_id` depends only on the asset key, so an asset that leaves a limited scan and returns meets its old jobs. Analysis SQL joins `asset a ON a.analysis_id = j.asset AND a.analysis_revision = j.revision` and requires `analysis_ready`. The identity and the revision are eight-byte digests because both appear in every job and its index: as text they took about 1,060 of the 2,423 bytes that an analyzed photo used. The outbox statements (`obsolete_changed`, `enqueue_changed`, `reopen_ready_generations`, `detach_confirmed_removed`) move into `suwop-catalog/src/outbox.rs` and run inside the asset's write transaction, so metadata and the outbox still commit together as `docs/local-analysis-store.md` requires.
 
 ## 3. Rust architecture
 
@@ -407,7 +411,7 @@ suwop-ffi          C ABI: suwop_open, suwop_call, suwop_query
 
 `suwop-catalog` depends on `serde`, `serde_json`, `sha2`, `chrono`, `chrono-tz` and `rusqlite =0.40.1` (bundled). All are in the workspace today, so the crate adds no transitive crate. PR 2 reports `cargo tree -e normal` before and after, as AGENTS.md requires. `suwop-core` must not name `rusqlite`, and `suwop-catalog` exports no `rusqlite` type. A rule in `scripts/repo/check_architecture.py` asserts both. Core therefore cannot write SQL or hold a raw connection. That boundary is why this is a crate and not a module.
 
-`suwop-local-store` keeps its analysis engine and SQL. It opens its own connection to `catalog.sqlite3` after `Catalog::open`, writes only analysis tables, and reads only `asset(pk, analysis_id, revision)`. Its tests prepare every statement against the real `schema.sql`, so a schema change that breaks them fails `make check`. Its catalog half (`catalog.rs`, `catalog_rows.rs`, `catalog_assets.rs`, the `Read`/`Persist` commands in `api.rs`, `migration-v1.sql` to `migration-v6.sql`) is deleted.
+`suwop-local-store` keeps its analysis engine and SQL. It opens its own connection to `catalog.sqlite3` after `Catalog::open`, writes only analysis tables, and reads only the analysis columns of `asset`, plus the key and revision of the assets a search found. Its tests prepare every statement against the real `schema.sql`, so a schema change that breaks them fails `make check`. Its catalog half (`catalog.rs`, `catalog_rows.rs`, `catalog_assets.rs`, the `Read`/`Persist` commands in `api.rs`, `migration-v1.sql` to `migration-v6.sql`) is deleted.
 
 ### 3.2 Connections and concurrency
 
@@ -877,9 +881,11 @@ All target numbers are estimates for 100,000 assets on an iPhone 14 Pro with iOS
 | Time zone change | None | None | Batched `UPDATE` of `local_day` | 2 s, rare | Recomputed per publish |
 | Native PhotoKit memory | None in steady state | None | One lazy `PHFetchResult` only while a full scan runs | Measured in PR 1 at 10k and 100k (open) | The observer retains a fetch result of every asset for the process lifetime |
 
-Memory at any time: 20 MiB of SQLite page cache, one ingest batch or closure, a ring of 64 change sets, at most 10,000 Apple change identifiers during a delta, and in Swift at most 16 pages per open window. None of these grows with the library. PhotoKit's own allocations are part of the measured footprint, not an excluded category.
+Memory at any time: 20 MiB of SQLite page cache, of which the writer returns its 8 MiB when a scan ends, one ingest batch or closure, a ring of 64 change sets, at most 10,000 Apple change identifiers during a delta, and in Swift at most 16 pages per open window. None of these grows with the library. PhotoKit's own allocations are part of the measured footprint, not an excluded category.
 
 Disk (estimate): the catalog part shrinks from about 105 MiB to about 75 MiB, because the asset JSON and its copy disappear and covering indexes arrive. The analysis tables keep their 50 MiB.
+
+Disk (measured at epoch 11 with 10,000 Apple assets, realistic names and revisions, 256 dimensions): 827 bytes per photo, or 1,234 with analysis. Epoch 10 took 1,337 and 2,423.
 
 ## 8. Catalog lifecycle and delivery
 
@@ -891,6 +897,7 @@ The catalog carries one constant, `CATALOG_EPOCH`, stored in `PRAGMA user_versio
 - A higher stored value fails with `UNSUPPORTED_CATALOG_VERSION`, so an older binary never erases a newer catalog.
 - Changes to the encoding of persisted identifiers also bump the epoch.
   Epoch 10 retires the previous analysis key format with no DDL change.
+  Epoch 11 stores analysis identities and revisions as integers.
 - Every change to `schema.sql` bumps the constant. `crates/suwop-catalog/schema.lock` records `<epoch> <sha256 of schema.sql>`, and a test fails when the hash changes and the epoch does not.
 
 No step transforms rows, and no backup of the old file is kept. The reset drops these, which the owner accepts by rule:
