@@ -60,3 +60,5 @@ mod photo_facts;
 mod queries;
 #[cfg(feature = "test-support")]
 mod search;
+#[cfg(feature = "test-support")]
+mod search_facts;

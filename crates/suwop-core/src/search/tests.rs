@@ -1,5 +1,9 @@
 use super::{Phrase, content, day, fold, interpret, same_kana, titles};
-use suwop_catalog::{model::Provider, search::Term};
+use suwop_catalog::{
+    metadata::{EDITED, MediaKind, rated},
+    model::Provider,
+    search::Term,
+};
 
 const WEDNESDAY: i32 = 20_261_223;
 const SUNDAY: i32 = 20_261_227;
@@ -19,6 +23,7 @@ fn is_text(term: &Term, text: &str) -> bool {
     *term
         == Term {
             text: Some(same_kana(text)),
+            contents: true,
             ..Term::default()
         }
 }
@@ -302,6 +307,95 @@ fn media_and_storage_names_are_conditions() {
         ("amazon", Provider::Amazon),
     ] {
         assert_eq!(terms(query)[0].provider, Some(provider), "{query}");
+    }
+}
+
+#[test]
+fn kinds_are_conditions_that_a_name_can_also_meet() {
+    for (query, kind) in [
+        ("スクリーンショット", MediaKind::Screenshots),
+        ("すくしょ", MediaKind::Screenshots),
+        ("Screenshots", MediaKind::Screenshots),
+        ("去年のスクリーンショット", MediaKind::Screenshots),
+        ("海のパノラマ写真", MediaKind::Panoramas),
+        ("ﾎﾟｰﾄﾚｰﾄ", MediaKind::Portraits),
+        ("スローモーション", MediaKind::SlowMotion),
+        ("slo-mo", MediaKind::SlowMotion),
+        ("HDR", MediaKind::Hdr),
+        ("GIF", MediaKind::Animated),
+        ("自撮り", MediaKind::Selfies),
+        ("画面収録", MediaKind::ScreenRecordings),
+        ("ループ", MediaKind::Looping),
+    ] {
+        let found = interpret(query, day(WEDNESDAY));
+        let last = &found[found.len() - 1];
+        assert_eq!(last.term.flags, kind.flag(), "{query}");
+        assert!(last.term.contents && last.album_words().is_some());
+    }
+    for query in ["screenshot_1", "gift", "自撮り棒", "loops1", "バースト10連"] {
+        let found = terms(query);
+        assert_eq!(found.len(), 1, "{query}");
+        assert!(is_text(&found[0], query), "{query}");
+    }
+    let edited = &terms("編集済みの動画");
+    assert_eq!((edited[0].flags, edited[1].flags), (EDITED, 2));
+}
+
+#[test]
+fn only_what_a_picture_can_show_is_compared_with_pictures() {
+    for (query, text, title) in [
+        ("海 パノラマ", "海", "海"),
+        ("去年のパノラマ", "パノラマ", "ぱのらま"),
+        ("星4以上", "", "星4以上"),
+        ("海 星4以上", "海", "海"),
+        ("編集済み", "", "編集済み"),
+        ("編集済みのパノラマ", "パノラマ", "ぱのらま"),
+    ] {
+        let phrases = interpret(query, day(WEDNESDAY));
+        assert_eq!(titles(&phrases), [title], "{query}");
+        assert_eq!(content(phrases).text, text, "{query}");
+    }
+}
+
+#[test]
+fn stars_can_be_written_or_drawn() {
+    for (query, accepted) in [
+        ("星4以上", 4..=5),
+        ("星４つ以上", 4..=5),
+        ("四つ星以上", 4..=5),
+        ("★4以上", 4..=5),
+        ("★★★★以上", 4..=5),
+        ("星3以下", 1..=3),
+        ("★5", 5..=5),
+        ("星5", 5..=5),
+        ("★☆☆☆☆", 1..=1),
+        ("★★★☆☆", 3..=3),
+        ("3つ星", 3..=3),
+        ("星一つ", 1..=1),
+    ] {
+        let found = terms(query);
+        assert_eq!(found.len(), 1, "{query}");
+        let flags = accepted.fold(0, |all, stars| all | rated(stars));
+        assert_eq!(found[0].flags, flags, "{query}");
+        assert_eq!(found[0].text, Some(same_kana(query)), "{query}");
+    }
+    let found = terms("去年の星4以上の写真");
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[1].flags, rated(4) | rated(5));
+    for query in [
+        "星6",
+        "星0",
+        "星10",
+        "星空",
+        "★",
+        "☆",
+        "三つ星レストラン",
+        "★★★★★★",
+        "4つ",
+    ] {
+        let found = terms(query);
+        assert_eq!(found.len(), 1, "{query}");
+        assert!(is_text(&found[0], query), "{query}");
     }
 }
 

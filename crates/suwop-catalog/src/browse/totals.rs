@@ -1,6 +1,9 @@
 use super::{AlbumWindow, Browse, candidates};
-use crate::Result;
-use rusqlite::{params_from_iter, types::Value};
+use crate::{
+    Result, StoreError,
+    search::{FIELDS, fields_with},
+};
+use rusqlite::{Row, params_from_iter, types::Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Nothing here can answer while only a check of each row tells which photos match.
@@ -78,36 +81,66 @@ impl Browse<'_> {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Counts all photos and each kind, and passes the dated ones from the newest.
-    pub fn kinds(&self, mut dated: impl FnMut(i32, i64)) -> Result<Option<[u32; 5]>> {
-        if self.criteria.album.is_some() || !self.is_decided_by_sql() {
+    /// Reads the window once, and passes the dated photos from the newest.
+    /// A running scan would have to put every photo together again, so it gets nothing.
+    pub fn survey(&self, mut dated: impl FnMut(i32, i64)) -> Result<Option<Survey>> {
+        if self.scanning {
             return Ok(None);
         }
-        let flags = self.flags_column();
-        let mut counts = [0; 5];
+        let words = self.criteria.terms.iter().filter(|term| term.has_text());
+        let words = words.collect::<Vec<_>>();
+        let (text, texts) = if words.is_empty() {
+            ("NULL,NULL", "")
+        } else if self.criteria.apple_ok {
+            ("words.text,words.contents", TEXTS)
+        } else {
+            (
+                "coalesce(words.ungated_text,words.text),
+                 coalesce(words.ungated_contents,words.contents)",
+                TEXTS,
+            )
+        };
+        let (population, args) = self.population()?;
+        let mut flags = BTreeMap::new();
+        let mut fields = [0; FIELDS];
         for part in [
             "sort_instant IS NOT NULL ORDER BY sort_instant DESC,id DESC",
             "sort_instant IS NULL",
         ] {
-            let sql = format!(
-                "SELECT local_day,id,{flags} FROM photo WHERE {} AND {part}",
-                self.predicate
-            );
-            let mut stmt = self.tx.db.prepare_cached(&sql)?;
-            let mut rows = stmt.query(params_from_iter(&self.args))?;
+            let mut stmt = self.tx.db.prepare_cached(&format!(
+                "SELECT local_day,id,{},{text} FROM photo{texts} WHERE {population} AND {part}",
+                self.flags_column()
+            ))?;
+            let mut rows = stmt.query(params_from_iter(&args))?;
             while let Some(row) = rows.next()? {
                 if let Some(day) = row.get(0)? {
                     dated(day, row.get(1)?);
                 }
-                let flags: i64 = row.get(2)?;
-                counts[0] += 1;
-                for (count, bit) in counts[1..].iter_mut().zip([1, 2, 4, 8]) {
-                    *count += u32::from(flags & bit != 0);
+                *flags.entry(row.get(2)?).or_default() += 1;
+                let found = fields_with(&words, line(row, 3)?, line(row, 4)?);
+                for (count, found) in fields.iter_mut().zip(found) {
+                    *count += u32::from(found);
                 }
             }
         }
-        Ok(Some(counts))
+        Ok(Some(Survey {
+            flags: flags.into_iter().collect(),
+            fields,
+        }))
     }
 }
 
+fn line<'a>(row: &'a Row<'_>, column: usize) -> Result<&'a str> {
+    let text = row.get_ref(column)?.as_str_or_null();
+    Ok(text.map_err(|_| StoreError::Storage)?.unwrap_or_default())
+}
+
 const LISTED: &str = "photo.id IN (SELECT value FROM json_each(?))";
+const TEXTS: &str = " LEFT JOIN photo_text words ON words.photo_id=photo.id";
+
+#[derive(Debug)]
+pub struct Survey {
+    pub flags: Vec<(i64, u32)>,
+    /// How many photos have a searched word in each field, in the order of `TextField`.
+    pub fields: [u32; FIELDS],
+}

@@ -5235,6 +5235,26 @@ public struct ScopeCount: Codable, Sendable {
     }
 }
 
+public enum SearchField: String, Codable, CaseIterable, Sendable {
+    case `name`
+    case `description`
+    case `keyword`
+    case `person`
+    case `place`
+    case `recognizedText`
+    case `scene`
+    case `camera`
+}
+
+public struct SearchFieldCount: Codable, Sendable {
+    public var count: Int64
+    public var field: SearchField
+    public init(count: Int64, field: SearchField) {
+        self.count = count
+        self.field = field
+    }
+}
+
 public struct SearchKind: Codable, Sendable {
     public var count: Int64
     public var filter: PhotoFilter
@@ -5254,13 +5274,17 @@ public struct SearchOutline: Codable, Sendable {
 public struct SearchOutlineReply: Codable, Sendable {
     public var albums: [AlbumSummary]
     public var content: String
+    public var fields: [SearchFieldCount]?
     public var kinds: [SearchKind]
+    public var media: [MediaKindCount]?
     public var periods: [SearchPeriod]
     public var seq: Int64
-    public init(albums: [AlbumSummary] = [], content: String, kinds: [SearchKind] = [], periods: [SearchPeriod] = [], seq: Int64) {
+    public init(albums: [AlbumSummary] = [], content: String, fields: [SearchFieldCount]? = nil, kinds: [SearchKind] = [], media: [MediaKindCount]? = nil, periods: [SearchPeriod] = [], seq: Int64) {
         self.albums = albums
         self.content = content
+        self.fields = fields
         self.kinds = kinds
+        self.media = media
         self.periods = periods
         self.seq = seq
     }

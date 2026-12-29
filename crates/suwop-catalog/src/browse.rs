@@ -1,6 +1,7 @@
 mod names;
 mod nearest;
 mod totals;
+pub use totals::Survey;
 
 use crate::{
     PresenceClass, ReadTx, Result, ScopeFlags, StoreError, WriteTx, assets,

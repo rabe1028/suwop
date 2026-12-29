@@ -268,6 +268,11 @@ impl PhotoConditions {
         choices
     }
 
+    /// Counting kinds then has to look beyond the photos that meet these conditions.
+    pub(super) fn chooses_kinds(&self) -> bool {
+        !self.kinds.is_empty() || self.hides_screenshots()
+    }
+
     fn hides_screenshots(&self) -> bool {
         self.hide_screenshots == Some(true) && !self.kinds.contains(&MediaKind::Screenshots)
     }

@@ -50,7 +50,7 @@ fn digits(word: &str) -> Option<(i32, &str)> {
     Some((word[..end].parse().ok()?, &word[end..]))
 }
 
-fn small_number(word: &str) -> Option<(i32, &str)> {
+pub(super) fn small_number(word: &str) -> Option<(i32, &str)> {
     if let Some(found) = digits(word) {
         return Some(found);
     }

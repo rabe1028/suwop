@@ -1,4 +1,6 @@
 mod dates;
+pub(crate) mod names;
+mod stars;
 mod words;
 
 use chrono::NaiveDate;
@@ -15,6 +17,8 @@ enum Kind {
     Words,
     Condition,
     Pictured,
+    /// Nothing that a picture shows, but an album can be called so.
+    Named,
     /// "写真" adds nothing beside another phrase.
     Filler,
 }
@@ -32,6 +36,7 @@ impl Phrase {
             text: text.to_owned(),
             term: Term {
                 text: Some(same_kana(text)),
+                contents: true,
                 ..Term::default()
             },
             kind: Kind::Words,
@@ -44,6 +49,13 @@ impl Phrase {
             term,
             kind: Kind::Condition,
         }
+    }
+
+    /// Whatever the word would find without a meaning of its own.
+    fn or_searched(mut self, text: &str) -> Self {
+        self.term.contents = true;
+        self.kind = Kind::Named;
+        self.or_named(text)
     }
 
     fn or_named(mut self, text: &str) -> Self {
@@ -63,7 +75,7 @@ impl Phrase {
     }
 
     pub(crate) fn album_words(&self) -> Option<&str> {
-        matches!(self.kind, Kind::Words | Kind::Pictured)
+        matches!(self.kind, Kind::Words | Kind::Pictured | Kind::Named)
             .then_some(self.term.text.as_deref())
             .flatten()
     }
@@ -79,7 +91,11 @@ impl Phrase {
 
 pub(crate) fn interpret(query: &str, today: Option<NaiveDate>) -> Vec<Phrase> {
     let mut phrases = vec![];
-    let mut typed = query.split_whitespace().peekable();
+    let between = |c: char| c.is_whitespace() || c.is_control();
+    let mut typed = query
+        .split(between)
+        .filter(|word| !word.is_empty())
+        .peekable();
     while let Some(original) = typed.next() {
         let mut word = fold(original);
         if word == "live"
@@ -143,12 +159,16 @@ pub(crate) fn can_be_narrowed(phrases: &[Phrase]) -> bool {
 }
 
 pub(crate) fn titles(phrases: &[Phrase]) -> Vec<String> {
-    let subject = subject(phrases, |_| true);
-    phrases
-        .iter()
-        .filter(|phrase| phrase.kind == subject)
-        .filter_map(|phrase| phrase.term.text.clone())
-        .collect()
+    let of = |kind| {
+        let phrases = phrases.iter().filter(move |phrase| phrase.kind == kind);
+        phrases.filter_map(|phrase| phrase.term.text.clone())
+    };
+    let titles: Vec<_> = of(subject(phrases, |_| true)).collect();
+    if titles.is_empty() {
+        of(Kind::Named).collect()
+    } else {
+        titles
+    }
 }
 
 pub(crate) fn content(phrases: Vec<Phrase>) -> Content {
@@ -206,7 +226,9 @@ fn leading(word: &str, today: Option<NaiveDate>) -> (Vec<Phrase>, &str) {
 }
 
 fn known(word: &str, today: Option<NaiveDate>) -> Option<(Phrase, &str)> {
-    dates::read(word, today).or_else(|| words::read(word))
+    dates::read(word, today)
+        .or_else(|| stars::read(word))
+        .or_else(|| words::read(word))
 }
 
 /// "くりすます" is typed before it is converted to "クリスマス".
