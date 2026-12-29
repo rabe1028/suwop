@@ -1,4 +1,5 @@
 use suwop_domain::{
+    journal::{JournalFamily, RefKind},
     model::{
         AppleVisibility, ImmichStackState, ImmichVisibility, Provider, ResourceRole, ScanAccess,
         TransferIntent, TransferPhase,
@@ -72,5 +73,30 @@ fn stored_fence_codes_never_change() {
         UncertainSource = 6,
         DeletingSource = 7,
         MetadataInFlight = 8,
+    });
+}
+
+#[test]
+fn stored_journal_codes_never_change() {
+    assert_codes!(JournalFamily {
+        Import = 0,
+        Metadata = 1,
+        Live = 2,
+        Closure = 3,
+        Amazon = 5,
+        ImmichVisibility = 6,
+        Protection = 7,
+        AppleVisibility = 8,
+        EditPaste = 9,
+        PendingUpload = 10,
+        UploadIntent = 11,
+        Trash = 12,
+        AppleTrash = 13,
+    });
+    assert_codes!(RefKind {
+        Discharge = 0,
+        Retire = 1,
+        Restore = 3,
+        Asset = 4,
     });
 }
