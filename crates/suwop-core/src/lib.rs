@@ -21,6 +21,7 @@ pub mod presentation;
 pub mod privacy;
 pub mod protection;
 pub mod query;
+mod search;
 pub mod session;
 pub mod sharing;
 pub mod staged_image;

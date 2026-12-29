@@ -65,9 +65,9 @@ impl WindowDelta {
             PhotoFilter::Live => 4,
             PhotoFilter::Raw => 8,
         };
-        let filtered = self.spec.presence.is_some()
-            || self.spec.original_match.is_some()
-            || !self.spec.query.trim().is_empty();
+        let searched = !self.spec.query.trim().is_empty();
+        let filtered =
+            self.spec.presence.is_some() || self.spec.original_match.is_some() || searched;
         sets.iter().any(|s| {
             (matches!(
                 self.spec.source,
@@ -78,6 +78,7 @@ impl WindowDelta {
                 || s.overflow
                 || s.flags_changed & flags != 0
                 || filtered && !s.photos.is_empty()
+                || searched && s.album_writes != 0
         })
     }
 }

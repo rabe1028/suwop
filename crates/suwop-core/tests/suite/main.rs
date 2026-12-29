@@ -52,3 +52,5 @@ mod collections;
 mod library;
 #[cfg(feature = "test-support")]
 mod queries;
+#[cfg(feature = "test-support")]
+mod search;

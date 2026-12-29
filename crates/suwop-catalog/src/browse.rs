@@ -2,6 +2,7 @@ use crate::{
     PresenceClass, ReadTx, Result, ScopeFlags, StoreError, WriteTx, assets,
     model::{AssetKey, Presence, Provider},
     presence,
+    search::{self, Columns, Term},
 };
 use rusqlite::{OptionalExtension, params_from_iter, types::Value};
 use std::fmt::Write;
@@ -19,7 +20,7 @@ pub struct Criteria {
     pub exclude: u8,
     pub provider: Option<Provider>,
     pub destination: Option<(Provider, String)>,
-    pub tokens: Vec<String>,
+    pub terms: Vec<Term>,
     pub allowed: Option<Vec<Presence>>,
 }
 
@@ -30,7 +31,7 @@ impl Criteria {
             && self.exclude == 0
             && self.provider.is_none()
             && self.destination.is_none()
-            && self.tokens.is_empty()
+            && self.terms.is_empty()
             && self.allowed.is_none()
     }
 }
@@ -206,19 +207,11 @@ impl ReadTx<'_> {
             };
             let _ = write!(predicate, " AND (scope_mask&{mask})<>0");
         }
-        if !criteria.tokens.is_empty() {
-            predicate.push_str(" AND EXISTS(SELECT 1 FROM photo_text WHERE photo_id=photo.id");
-            let text = if criteria.apple_ok {
-                "text"
-            } else {
-                "coalesce(ungated_text,text)"
-            };
-            for token in &criteria.tokens {
-                let _ = write!(predicate, " AND instr({text},?)>0");
-                args.push(Value::Text(token.clone()));
-            }
-            predicate.push(')');
-        }
+        let columns = Columns {
+            open: criteria.apple_ok,
+            scopes: &flags,
+        };
+        predicate.push_str(&search::predicate(&criteria.terms, &columns, &mut args));
         let scanning=!criteria.apple_ok && self.db.query_row("SELECT EXISTS(SELECT 1 FROM scan_seen x JOIN scope s ON s.id=x.scope_id WHERE s.provider=0)",[],|r|r.get::<_,bool>(0))?;
         if scanning && self.fresh_apple_scan && criteria.unfiltered() && !criteria.by_name {
             // Seeking past a page must not probe scan_seen for every skipped row.
@@ -405,7 +398,11 @@ impl Browse<'_> {
         {
             return Ok(false);
         }
-        Ok(c.tokens.iter().all(|v| p.text.contains(v)))
+        let columns = Columns {
+            open: c.apple_ok,
+            scopes: &self.flags,
+        };
+        self.tx.matches_terms(id, &p, &c.terms, &columns)
     }
 
     /// Skip directly inside the covering time index. Fall back to the

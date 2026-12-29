@@ -4,12 +4,14 @@ use super::{
 };
 use crate::{
     browser::{OriginalMatchFilter, PhotoFilter, PhotoSort},
+    search::Phrase,
     session::SessionSnapshot,
 };
 use sha2::{Digest, Sha256};
 use suwop_catalog::{
     ReadTx,
     browse::{Browse, Criteria, Seek, Tile},
+    search::Term,
 };
 
 impl From<Seek> for Cursor {
@@ -65,6 +67,20 @@ pub(super) fn browse<'a>(
     spec: &BrowserOptions,
     grouping: Grouping,
 ) -> Result<Browse<'a>> {
+    let terms = super::search::phrases(tx, session, spec)?
+        .into_iter()
+        .map(Phrase::into_term)
+        .collect();
+    browse_terms(tx, session, spec, grouping, terms)
+}
+
+pub(super) fn browse_terms<'a>(
+    tx: &'a ReadTx<'a>,
+    session: &SessionSnapshot,
+    spec: &BrowserOptions,
+    grouping: Grouping,
+    terms: Vec<Term>,
+) -> Result<Browse<'a>> {
     use Presence::{Amazon, AppleOnly, Both, ImmichOnly, Multiple, Partial, Unverified};
     let allowed = (spec.original_match.is_some() || spec.presence.is_some()).then(|| {
         [
@@ -92,14 +108,6 @@ pub(super) fn browse<'a>(
         PhotoFilter::Live => (4, 0),
         PhotoFilter::Raw => (8, 0),
     };
-    let tokens: Vec<_> = spec
-        .query
-        .split_whitespace()
-        .map(str::to_lowercase)
-        .collect();
-    if tokens.len() > 64 {
-        return Err(StoreError::Invalid);
-    }
     let (current, full) = super::masks(tx, session)?;
     let album = super::albums::resolve(tx, spec.source.as_ref(), session)?;
     tx.browse(Criteria {
@@ -115,7 +123,7 @@ pub(super) fn browse<'a>(
             .destination
             .as_ref()
             .map(|d| (d.provider, d.scope.clone())),
-        tokens,
+        terms,
         descending: matches!(spec.sort, PhotoSort::Newest),
         by_name: matches!(spec.sort, PhotoSort::Name),
         divisor: grouping.divisor(),
