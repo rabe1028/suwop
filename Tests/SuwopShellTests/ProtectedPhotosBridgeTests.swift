@@ -66,7 +66,7 @@ import Testing
         INSERT INTO models VALUES('fixture','{"dimensions":2}',1,1);
         INSERT INTO generations VALUES(1,'fixture','{}',100,'ready',NULL);
         INSERT INTO shards VALUES(1,1,'ready');
-        INSERT INTO jobs SELECT pk,1,analysis_id,revision,'done',1,NULL FROM asset WHERE analysis_id IS NOT NULL;
+        INSERT INTO jobs SELECT pk,1,scope_id,analysis_id,analysis_revision,'done',1,NULL FROM asset WHERE analysis_ready;
         INSERT INTO index_vectors SELECT id,1,1.0,X'0100' FROM jobs WHERE generation=1;
         """#)
         let hits = try await query.semanticHits(.init(limit: 10, modelKey: "fixture", vector: [1, 0]))

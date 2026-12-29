@@ -9,7 +9,7 @@ use std::{
 use suwop_core::{
     analysis::{AnalysisBudget, EmbeddingInput},
     app::CatalogFixture,
-    domain::{AssetKey, Provider, ScanAccess},
+    domain::{AppleVisibility, AssetKey, Provider, ScanAccess},
 };
 use suwop_local_store::{Command, Request, Store, dispatch, wake};
 type Result = std::result::Result<(), Box<dyn std::error::Error>>;
@@ -73,7 +73,7 @@ fn analysis_identity_survives_a_limited_scan_and_reinsertion() -> Result {
     let db = rusqlite::Connection::open(root.path().join("catalog.sqlite3"))?;
     let identity = || {
         db.query_row("SELECT pk, analysis_id FROM asset", [], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
         })
     };
     let (pk, id) = identity()?;
@@ -1209,11 +1209,6 @@ fn confirmed_removal_detaches_shards_after_unavailable_and_limited_scans() -> Re
         0
     );
     assert_eq!(
-        db.query_row("SELECT count(*) FROM analysis_asset_keys", [], |r| r
-            .get::<_, i64>(0))?,
-        0
-    );
-    assert_eq!(
         db.query_row(
             "SELECT count(*) FROM jobs WHERE shard IS NOT NULL",
             [],
@@ -1222,6 +1217,88 @@ fn confirmed_removal_detaches_shards_after_unavailable_and_limited_scans() -> Re
         0
     );
     assert!(store.search(&key, &[1.0, 0.1, 0.2, 0.3], 10)?.is_empty());
+    Ok(())
+}
+
+fn kept(root: &Path, table: &str) -> rusqlite::Result<i64> {
+    let db = rusqlite::Connection::open(root.join("catalog.sqlite3"))?;
+    db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+}
+
+#[test]
+fn a_changed_photo_leaves_one_vector_in_a_shared_shard() -> Result {
+    let root = tempfile::tempdir()?;
+    let mut store = Store::open(root.path())?;
+    let mut library = state(2);
+    seed(root.path(), &library)?;
+    let key = store.register(&model(), &AnalysisBudget::default())?;
+    supply(&mut store, &key)?;
+    while store.step()? {}
+
+    library.snapshots[0].assets[0].revision = "changed".into();
+    seed(root.path(), &library)?;
+    supply(&mut store, &key)?;
+    while store.step()? {}
+    assert_eq!(kept(root.path(), "index_vectors")?, 2);
+    assert_eq!(kept(root.path(), "jobs")?, 2);
+    assert_eq!(store.search(&key, &[1.0, 0.1, 0.2, 0.3], 10)?.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn a_forgotten_connection_takes_its_analysis_with_it() -> Result {
+    let root = tempfile::tempdir()?;
+    let mut store = Store::open(root.path())?;
+    let mut library = state(3);
+    let snapshot = &mut library.snapshots[0];
+    snapshot.provider = Provider::Immich;
+    for asset in &mut snapshot.assets {
+        asset.key.provider = Provider::Immich;
+    }
+    let scope = snapshot.scope.clone();
+    seed(root.path(), &library)?;
+    let key = store.register(&model(), &AnalysisBudget::default())?;
+    supply(&mut store, &key)?;
+    while store.step()? {}
+    assert_eq!(kept(root.path(), "index_vectors")?, 3);
+
+    suwop_catalog::Catalog::open(root.path())?
+        .write(|tx| tx.forget_inventory(Provider::Immich, &scope))?;
+    while store.step()? {}
+    for table in ["index_vectors", "shards", "jobs"] {
+        assert_eq!(kept(root.path(), table)?, 0, "{table}");
+    }
+    Ok(())
+}
+
+#[test]
+fn hidden_photos_leave_the_search_and_keep_their_vectors() -> Result {
+    let root = tempfile::tempdir()?;
+    let mut store = Store::open(root.path())?;
+    let library = state(2);
+    seed(root.path(), &library)?;
+    let key = store.register(&model(), &AnalysisBudget::default())?;
+    supply(&mut store, &key)?;
+    while store.step()? {}
+    let found = store.search(&key, &[1.0, 0.1, 0.2, 0.3], 10)?;
+    assert_eq!(found.len(), 2);
+    for hit in found {
+        let source = library.snapshots[0]
+            .assets
+            .iter()
+            .find(|asset| asset.key == hit.asset)
+            .ok_or("the search names a photo of the library")?;
+        assert_eq!(hit.revision, source.revision);
+    }
+
+    let mut hidden = library.clone();
+    for asset in &mut hidden.snapshots[0].assets {
+        asset.apple_visibility = AppleVisibility::Hidden;
+    }
+    seed(root.path(), &hidden)?;
+    assert!(store.search(&key, &[1.0, 0.1, 0.2, 0.3], 10)?.is_empty());
+    assert!(store.pending(&key, 32)?.is_empty());
+    assert_eq!(store.prune()?, 0);
     Ok(())
 }
 
@@ -1306,5 +1383,64 @@ fn live_held_immich_original_never_enters_analysis() -> Result {
     assert!(with_journal.contains(&"0000ffff-0000-4000-8000-000000000000".to_string()));
     // Control: the same original is analysed once no Live record holds it.
     assert!(analysed(false)?.contains(&held.asset_id));
+    Ok(())
+}
+
+fn immich_photo() -> CatalogFixture {
+    let mut library = state(1);
+    let snapshot = &mut library.snapshots[0];
+    snapshot.provider = Provider::Immich;
+    snapshot.assets[0].key.provider = Provider::Immich;
+    library
+}
+
+#[test]
+fn a_connection_that_returned_takes_its_analysis_with_it() -> Result {
+    let root = tempfile::tempdir()?;
+    let mut store = Store::open(root.path())?;
+    let mut library = immich_photo();
+    library.snapshots.push(state(0).snapshots.remove(0));
+    let scope = &library.snapshots[0].scope;
+    seed(root.path(), &library)?;
+    let key = store.register(&model(), &AnalysisBudget::default())?;
+    supply(&mut store, &key)?;
+    while store.step()? {}
+    let catalog = suwop_catalog::Catalog::open(root.path())?;
+    catalog.write(|tx| tx.forget_inventory(Provider::Immich, scope))?;
+    seed(root.path(), &library)?;
+    supply(&mut store, &key)?;
+    while store.step()? {}
+    assert_eq!(store.search(&key, &[1.0, 0.1, 0.2, 0.3], 10)?.len(), 1);
+    catalog.write(|tx| tx.forget_inventory(Provider::Immich, scope))?;
+    while store.step()? {}
+    assert_eq!(kept(root.path(), "index_vectors")?, 0);
+    Ok(())
+}
+
+#[test]
+fn a_photo_that_returns_before_its_vector_is_indexed_is_analyzed_again() -> Result {
+    let root = tempfile::tempdir()?;
+    let mut store = Store::open(root.path())?;
+    let library = state(2);
+    seed(root.path(), &library)?;
+    let key = store.register(&model(), &AnalysisBudget::default())?;
+    let job = store.pending(&key, 1)?.remove(0);
+    store.submit(
+        &key,
+        &[EmbeddingInput {
+            job_id: job.id,
+            vector: vec![1.0, 0.1, 0.2, 0.3],
+        }],
+    )?;
+    while store.step()? {}
+    assert_eq!(kept(root.path(), "embedding_vectors")?, 1);
+    let mut limited = state(0);
+    limited.snapshots[0].access = ScanAccess::Limited;
+    seed(root.path(), &limited)?;
+    seed(root.path(), &library)?;
+    while store.step()? {}
+    supply(&mut store, &key)?;
+    while store.step()? {}
+    assert_eq!(store.status()?[0].indexed, 2);
     Ok(())
 }

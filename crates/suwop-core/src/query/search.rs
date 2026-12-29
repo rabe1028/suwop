@@ -26,7 +26,7 @@ pub(super) fn phrases(
     session: &SessionSnapshot,
     spec: &BrowserOptions,
 ) -> Result<Vec<Phrase>> {
-    let mut phrases = search::interpret(&spec.query);
+    let mut phrases = search::interpret(&spec.query, spec.reference_day.and_then(search::day));
     if phrases.len() > search::MOST_PHRASES {
         return Err(StoreError::Invalid);
     }

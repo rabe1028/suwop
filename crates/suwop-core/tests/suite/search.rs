@@ -13,6 +13,8 @@ use suwop_core::{
 type Test = Result<(), Box<dyn std::error::Error>>;
 type Day = (i32, u32, u32);
 
+const SUNDAY: i32 = 20_261_227;
+
 fn noon((year, month, day): Day) -> Option<f64> {
     let noon = chrono::NaiveDate::from_ymd_opt(year, month, day)?.and_hms_opt(12, 0, 0)?;
     Some(f64::from(u32::try_from(noon.and_utc().timestamp()).ok()?))
@@ -98,6 +100,7 @@ impl Library {
 fn search(query: &str) -> BrowserOptions {
     BrowserOptions {
         query: query.into(),
+        reference_day: Some(SUNDAY),
         ..Default::default()
     }
 }
@@ -133,6 +136,7 @@ fn a_word_finds_names_in_either_kana_and_any_width() -> Test {
         ("ｻｸﾗ", vec![0, 1, 2]),
         ("usj", vec![6]),
         ("ＵＳＪ", vec![6]),
+        ("2025年夏のＵＳＪ", vec![6]),
         ("そーすカツ", vec![7]),
         ("がっき", vec![3, 4]),
         ("カ\u{3099}ッキ", vec![3, 4]),
@@ -145,15 +149,24 @@ fn a_word_finds_names_in_either_kana_and_any_width() -> Test {
 }
 
 #[test]
-fn media_types_and_words_narrow_one_search() -> Test {
+fn dates_media_types_and_words_narrow_one_search() -> Test {
     let library = Library::new(seaside())?;
     for (query, expected) in [
         ("", vec![0, 1, 2, 3, 4]),
-        ("海の動画", vec![1]),
+        ("2025年", vec![0, 1, 3]),
+        ("2025年7月", vec![0, 1, 3]),
+        ("7/10", vec![0, 2, 3]),
+        ("7月", vec![0, 1, 2, 3]),
+        ("昨日", vec![4]),
+        ("今週", vec![4]),
+        ("去年の夏の海", vec![0, 1]),
+        ("去年の海の動画", vec![1]),
+        ("海 2024", vec![2]),
         ("お気に入り", vec![3]),
         ("icloud", vec![0, 1, 2, 3, 4]),
         ("immich", vec![]),
         ("海の写真", vec![0, 1, 2]),
+        ("冬", vec![4]),
         ("雪", vec![4]),
     ] {
         assert_eq!(library.find(query)?, expected, "{query}");
@@ -168,11 +181,38 @@ fn media_types_and_words_narrow_one_search() -> Test {
 }
 
 #[test]
+fn a_date_is_not_found_inside_a_longer_number() -> Test {
+    let library = Library::new(assets(&[
+        ("a.jpg", (2025, 1, 5)),
+        ("b.jpg", (2025, 10, 5)),
+        ("c.jpg", (2025, 7, 1)),
+        ("d.jpg", (2025, 7, 10)),
+        ("scan 2025-1.jpg", (2026, 8, 1)),
+        ("11月の紅葉.jpg", (2026, 8, 1)),
+        ("アルバム1月.jpg", (2026, 8, 1)),
+        ("昭和60年 家族.jpg", (2026, 8, 1)),
+    ]))?;
+    for (query, expected) in [
+        ("2025-1", vec![0, 4]),
+        ("2025-07-1", vec![2]),
+        ("2025年1月", vec![0]),
+        ("1月", vec![0, 6]),
+        ("11月", vec![5]),
+        ("昭和60年", vec![7]),
+        ("20250710", vec![3]),
+        ("2025", vec![0, 1, 2, 3, 4]),
+    ] {
+        assert_eq!(library.find(query)?, expected, "{query}");
+    }
+    Ok(())
+}
+
+#[test]
 fn an_album_name_finds_its_photos_while_the_album_is_readable() -> Test {
     let mut library = Library::new(seaside())?;
     library.album("trip", "キョウト旅行", &[2, 3])?;
     assert_eq!(library.find("きょうと")?, [2, 3]);
-    assert_eq!(library.find("お気に入り キョウト")?, [3]);
+    assert_eq!(library.find("2025年 キョウト")?, [3]);
     assert_eq!(library.find("京都")?, [] as [usize; 0]);
 
     let readable = library.session.albums.clone();
@@ -229,10 +269,15 @@ fn a_search_during_the_first_scan_uses_only_seen_photos() -> Test {
         session: SessionSnapshot::default(),
     };
     for (query, expected) in [
+        ("2025年", vec![0]),
+        ("2025-7", vec![0]),
+        ("2025-1", vec![]),
+        ("7月", vec![0]),
         ("お気に入り", vec![0]),
         ("icloud", vec![0]),
         ("jpg", vec![0]),
         ("second", vec![]),
+        ("2024年", vec![]),
         ("動画", vec![]),
         ("immich", vec![]),
     ] {
@@ -336,5 +381,45 @@ fn a_kind_is_not_found_in_a_name() -> Test {
     assert_eq!(library.find("RAW")?, [0]);
     assert_eq!(library.find("動画")?, [] as [usize; 0]);
     assert_eq!(library.find("表紙")?, [2]);
+    Ok(())
+}
+
+#[test]
+fn a_date_finds_a_photo_in_the_section_that_shows_it() -> Test {
+    let mut data = synthetic::generate(246, 20);
+    let mut apple = data.snapshots.remove(0);
+    let mut remote = data.snapshots.remove(0);
+    apple.assets.truncate(2);
+    remote.assets.truncate(1);
+    apple.assets[0].captured_at = noon((2024, 1, 1));
+    apple.assets[1].captured_at = noon((2026, 1, 1));
+    remote.assets[0].captured_at = noon((2025, 1, 1));
+    let seen = apple.assets[1].clone();
+    let shown = remote.assets[0].key.clone();
+    let catalog = CatalogFixture::new()
+        .snapshot(apple)
+        .snapshot(remote)
+        .build()?;
+    let session = SessionSnapshot {
+        current: 2,
+        full: 2,
+        ready: true,
+        ..Default::default()
+    };
+    let finds = |query: &str| -> Result<bool, StoreError> {
+        let tiles = page(&catalog, &session, search(query))?.tiles;
+        Ok(tiles.iter().any(|tile| tile.preview.key == shown))
+    };
+    let years = || Ok::<_, StoreError>((finds("2024年")?, finds("2025年")?));
+    assert_eq!(years()?, (true, false));
+    catalog.write(|tx| {
+        tx.set_apple_gate(false)?;
+        let scope = tx.scope(Provider::Apple, "apple")?;
+        let scan = tx.begin_apple_full_scan(scope)?;
+        tx.scan_batch(scan, &[seen], &[])?;
+        Ok(())
+    })?;
+    assert!(finds("immich")?);
+    assert_eq!(years()?, (true, false));
     Ok(())
 }

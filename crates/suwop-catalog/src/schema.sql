@@ -36,7 +36,8 @@ CREATE TABLE asset (
 	operate_blocks INTEGER NOT NULL DEFAULT 0,
 	eligible INTEGER NOT NULL,
 	photo_id INTEGER,
-	analysis_id TEXT,
+	analysis_id INTEGER, analysis_revision INTEGER,
+	analysis_ready INTEGER NOT NULL DEFAULT 0,
 	UNIQUE(scope_id, native_id)
 );
 CREATE INDEX asset_scope ON asset(scope_id, pk);
@@ -44,8 +45,8 @@ CREATE INDEX asset_photo ON asset(photo_id) WHERE photo_id IS NOT NULL;
 CREATE INDEX asset_stack ON asset(scope_id, stack_id) WHERE stack_id IS NOT NULL;
 CREATE INDEX asset_signature ON asset(content_signature) WHERE content_signature IS NOT NULL;
 CREATE INDEX asset_geo ON asset(geo_cell) WHERE geo_cell IS NOT NULL;
-CREATE INDEX asset_captured ON asset(captured_at) WHERE captured_at IS NOT NULL;
-CREATE UNIQUE INDEX asset_analysis ON asset(analysis_id) WHERE analysis_id IS NOT NULL;
+CREATE INDEX asset_captured ON asset(captured_at DESC) WHERE captured_at IS NOT NULL;
+CREATE INDEX asset_analysis ON asset(analysis_id) WHERE analysis_id IS NOT NULL;
 
 CREATE TABLE asset_resource (
 	asset_pk INTEGER NOT NULL REFERENCES asset(pk) ON DELETE CASCADE,
@@ -57,7 +58,7 @@ CREATE TABLE asset_resource (
 	PRIMARY KEY(asset_pk, ordinal)
 ) WITHOUT ROWID;
 CREATE INDEX resource_sha1 ON asset_resource(sha1, asset_pk) WHERE sha1 IS NOT NULL AND role <> 4;
-CREATE INDEX resource_name ON asset_resource(name_key, instant_bits, asset_pk) WHERE name_key IS NOT NULL;
+CREATE INDEX resource_name ON asset_resource(name_key DESC, instant_bits DESC, asset_pk DESC) WHERE name_key IS NOT NULL;
 
 CREATE TABLE photo (
 	id INTEGER PRIMARY KEY,
@@ -73,11 +74,11 @@ CREATE TABLE photo (
 	ungated_flags INTEGER NOT NULL,
 	playback INTEGER NOT NULL
 );
-CREATE INDEX photo_by_time ON photo(sort_instant, id, local_day, flags, ungated_flags, scope_mask, ungated_members, presence_class)
+CREATE INDEX photo_by_time ON photo(sort_instant DESC, id DESC, local_day, flags, ungated_flags, scope_mask, ungated_members, presence_class)
 	WHERE sort_instant IS NOT NULL;
 CREATE INDEX photo_undated ON photo(id, flags, ungated_flags, scope_mask, ungated_members, presence_class)
 	WHERE sort_instant IS NULL;
-CREATE INDEX photo_by_name ON photo(sort_name, id, local_day, flags, ungated_flags, scope_mask, ungated_members, presence_class);
+CREATE INDEX photo_by_name ON photo(sort_name DESC, id DESC, local_day, flags, ungated_flags, scope_mask, ungated_members, presence_class);
 
 CREATE TABLE photo_text (photo_id INTEGER PRIMARY KEY REFERENCES photo(id) ON DELETE CASCADE,
 	text TEXT NOT NULL,
@@ -174,9 +175,10 @@ CREATE TABLE generations (
 );
 CREATE TABLE jobs (
  id INTEGER PRIMARY KEY AUTOINCREMENT, generation INTEGER NOT NULL REFERENCES generations(id),
- asset TEXT NOT NULL, revision TEXT NOT NULL, state TEXT NOT NULL, shard INTEGER, reason TEXT,
- UNIQUE(generation, asset, revision)
+ scope_id INTEGER NOT NULL, asset INTEGER NOT NULL, revision INTEGER NOT NULL,
+ state TEXT NOT NULL, shard INTEGER, reason TEXT
 );
+CREATE UNIQUE INDEX jobs_asset ON jobs(asset,revision,generation);
 CREATE INDEX jobs_work ON jobs(generation,state);
 CREATE TABLE shards (
  id INTEGER PRIMARY KEY AUTOINCREMENT, generation INTEGER NOT NULL REFERENCES generations(id),
@@ -188,27 +190,15 @@ CREATE TABLE embedding_vectors (
 CREATE INDEX jobs_shard ON jobs(shard,state);
 CREATE TABLE inference_runs (model TEXT PRIMARY KEY REFERENCES models(id), state TEXT NOT NULL, budget INTEGER NOT NULL, error TEXT);
 CREATE TABLE inference_selection (id INTEGER PRIMARY KEY CHECK(id=1), model TEXT NOT NULL);
-CREATE TABLE analysis_asset_keys (id TEXT PRIMARY KEY, json TEXT NOT NULL) WITHOUT ROWID;
-CREATE INDEX jobs_asset_revision ON jobs(asset,revision);
 CREATE TABLE index_vectors (
  job INTEGER PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
  shard INTEGER NOT NULL REFERENCES shards(id), scale REAL NOT NULL, codes BLOB NOT NULL
 );
 CREATE INDEX index_vectors_shard ON index_vectors(shard);
-CREATE INDEX jobs_retained_obsolete ON jobs(asset,revision)
+CREATE INDEX jobs_retained_obsolete ON jobs(scope_id)
  WHERE state='obsolete' AND shard IS NOT NULL;
-CREATE TRIGGER retire_detached_analysis_key AFTER UPDATE OF shard ON jobs
- WHEN OLD.shard IS NOT NULL AND NEW.shard IS NULL BEGIN
- DELETE FROM analysis_asset_keys WHERE id=OLD.asset
- AND NOT EXISTS (SELECT 1 FROM asset WHERE analysis_id=OLD.asset)
- AND NOT EXISTS (SELECT 1 FROM jobs WHERE asset=OLD.asset AND shard IS NOT NULL);
-END;
-CREATE TRIGGER retire_deleted_analysis_key AFTER DELETE ON jobs
- WHEN OLD.shard IS NOT NULL BEGIN
- DELETE FROM analysis_asset_keys WHERE id=OLD.asset
- AND NOT EXISTS (SELECT 1 FROM asset WHERE analysis_id=OLD.asset)
- AND NOT EXISTS (SELECT 1 FROM jobs WHERE asset=OLD.asset AND shard IS NOT NULL);
-END;
+CREATE INDEX jobs_detached_obsolete ON jobs(id)
+ WHERE state='obsolete' AND shard IS NULL;
 INSERT INTO photo_stat VALUES(0,0,0,0,0,0),(1,0,0,0,0,0);
 CREATE TRIGGER count_photo_insert AFTER INSERT ON photo BEGIN
  UPDATE photo_stat SET total=total+1,

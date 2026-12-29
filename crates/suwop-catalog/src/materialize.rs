@@ -307,10 +307,12 @@ impl Inventory {
         let snapshots = std::mem::take(&mut self.snapshots)
             .into_values()
             .collect::<Vec<_>>();
-        unify::grouped(&snapshots, &self.receipts)
+        let mut photos = unify::grouped(&snapshots, &self.receipts)
             .into_iter()
             .map(|(g, merged)| self.photo(&g.assets, merged, zone))
-            .collect()
+            .collect::<Vec<_>>();
+        photos.sort_unstable_by_key(|photo| photo.id);
+        photos
     }
     pub(crate) fn photo(&self, group: &[StoredAsset], merged: bool, zone: Tz) -> Photo {
         let preview = group
@@ -352,18 +354,16 @@ impl Inventory {
             let (flags, playback) = media(a);
             photo.flags |= flags;
             photo.playback = photo.playback.max(playback);
-            let mut terms = vec![a.name.clone()];
-            terms.extend(a.resources.iter().map(|r| r.name.clone()));
-            if let Some(d) = description {
-                terms.push(d.clone());
-            }
-            if let Some(date) = a.captured_at.and_then(|s| day(s, zone)) {
-                terms.push(format!(
-                    "{date} {:04}-{:02}-{:02}",
-                    date / 10000,
-                    date / 100 % 100,
-                    date % 100
-                ));
+            let mut terms = vec![a.name.as_str()];
+            for name in a
+                .resources
+                .iter()
+                .map(|r| r.name.as_str())
+                .chain(description.as_deref())
+            {
+                if !terms.contains(&name) {
+                    terms.push(name);
+                }
             }
             let text = same_kana(&terms.join(" ")) + "\n";
             photo.text.push_str(&text);

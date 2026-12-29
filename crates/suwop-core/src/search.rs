@@ -1,5 +1,7 @@
+mod dates;
 mod words;
 
+use chrono::NaiveDate;
 use suwop_catalog::folding::hiragana;
 pub(crate) use suwop_catalog::folding::{fold, same_kana};
 use suwop_catalog::search::Term;
@@ -46,6 +48,11 @@ impl Phrase {
         self
     }
 
+    fn or_written(mut self, text: &str) -> Self {
+        self.term.whole_numbers = true;
+        self.or_named(text)
+    }
+
     fn pictured(mut self) -> Self {
         self.kind = Kind::Pictured;
         self
@@ -66,7 +73,7 @@ impl Phrase {
     }
 }
 
-pub(crate) fn interpret(query: &str) -> Vec<Phrase> {
+pub(crate) fn interpret(query: &str, today: Option<NaiveDate>) -> Vec<Phrase> {
     let mut phrases = vec![];
     let mut typed = query.split_whitespace().peekable();
     while let Some(original) = typed.next() {
@@ -76,7 +83,7 @@ pub(crate) fn interpret(query: &str) -> Vec<Phrase> {
         {
             word.push_str(&fold(photos));
         }
-        phrases.append(&mut phrases_of(&word));
+        phrases.append(&mut phrases_of(&word, today));
     }
     if phrases.iter().any(|phrase| phrase.kind != Kind::Filler) {
         phrases.retain(|phrase| phrase.kind != Kind::Filler);
@@ -92,21 +99,29 @@ fn is_photos(word: &str) -> bool {
     matches!(word, "photo" | "photos")
 }
 
-fn phrases_of(word: &str) -> Vec<Phrase> {
+fn phrases_of(word: &str, today: Option<NaiveDate>) -> Vec<Phrase> {
     if word.chars().count() > LONGEST_WORD {
         vec![Phrase::words(word)]
     } else {
-        read(word)
+        read(word, today)
     }
 }
 
-fn read(word: &str) -> Vec<Phrase> {
-    let (mut phrases, rest) = leading(word);
+pub(crate) fn day(value: i32) -> Option<NaiveDate> {
+    NaiveDate::from_ymd_opt(
+        value / 10000,
+        u32::try_from(value / 100 % 100).ok()?,
+        u32::try_from(value % 100).ok()?,
+    )
+}
+
+fn read(word: &str, today: Option<NaiveDate>) -> Vec<Phrase> {
+    let (mut phrases, rest) = leading(word, today);
     if rest.is_empty() {
         return phrases;
     }
     for (at, marker) in rest.match_indices('の') {
-        let (trailing, end) = leading(&rest[at + marker.len()..]);
+        let (trailing, end) = leading(&rest[at + marker.len()..], today);
         if at > 0 && !trailing.is_empty() && end.is_empty() {
             phrases.push(Phrase::words(&rest[..at]));
             phrases.extend(trailing);
@@ -117,11 +132,11 @@ fn read(word: &str) -> Vec<Phrase> {
     phrases
 }
 
-fn leading(word: &str) -> (Vec<Phrase>, &str) {
+fn leading(word: &str, today: Option<NaiveDate>) -> (Vec<Phrase>, &str) {
     let mut phrases = vec![];
     let mut rest = word;
-    while let Some((phrase, tail)) = words::read(rest) {
-        let Some(next) = after_boundary(tail) else {
+    while let Some((phrase, tail)) = known(rest, today) {
+        let Some(next) = after_boundary(tail, today) else {
             break;
         };
         phrases.push(phrase);
@@ -130,7 +145,11 @@ fn leading(word: &str) -> (Vec<Phrase>, &str) {
     (phrases, rest)
 }
 
-/// "びでお" is typed before it is converted to "ビデオ".
+fn known(word: &str, today: Option<NaiveDate>) -> Option<(Phrase, &str)> {
+    dates::read(word, today).or_else(|| words::read(word))
+}
+
+/// "くりすます" is typed before it is converted to "クリスマス".
 fn after<'a>(word: &'a str, name: &str) -> Option<&'a str> {
     let mut rest = word.chars();
     name.chars()
@@ -141,21 +160,39 @@ fn after<'a>(word: &'a str, name: &str) -> Option<&'a str> {
         .then_some(rest.as_str())
 }
 
-/// "動画編集" is one word, while "動画の海" and "お気に入り動画" continue after a boundary.
-fn after_boundary(tail: &str) -> Option<&str> {
+/// "夏祭り" is one word, while "夏の海" and "去年夏" continue after a boundary.
+fn after_boundary(tail: &str, today: Option<NaiveDate>) -> Option<&str> {
     if tail.is_empty() {
         return Some(tail);
     }
     after_connector(tail).or_else(|| {
-        let (_, rest) = words::read(tail)?;
-        after_boundary(rest).map(|_| tail)
+        let (_, rest) = known(tail, today)?;
+        after_boundary(rest, today).map(|_| tail)
     })
 }
 
+/// "夏ごろに撮った写真" continues at "写真", but "夏ののれん" at "のれん".
 fn after_connector(tail: &str) -> Option<&str> {
-    ["の", "に", "、"]
-        .iter()
-        .find_map(|word| tail.strip_prefix(word))
+    const ABOUT: [&str; 3] = ["の頃", "頃", "ごろ"];
+    const LINKS: [&str; 11] = [
+        "に撮影した",
+        "に撮った",
+        "で撮影した",
+        "で撮った",
+        "撮影した",
+        "撮った",
+        "撮影の",
+        "撮影",
+        "の",
+        "に",
+        "、",
+    ];
+    let about = after_any(tail, &ABOUT);
+    after_any(about.unwrap_or(tail), &LINKS).or(about)
+}
+
+fn after_any<'a>(tail: &'a str, words: &[&str]) -> Option<&'a str> {
+    words.iter().find_map(|word| tail.strip_prefix(word))
 }
 
 #[cfg(test)]
