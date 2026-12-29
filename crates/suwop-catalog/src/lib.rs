@@ -1,7 +1,7 @@
 pub mod browse;
-pub mod model;
 pub mod organization;
-pub mod unify;
+pub use suwop_domain::model;
+pub use suwop_domain::unify;
 
 mod assets;
 mod changes;
@@ -18,9 +18,9 @@ mod tx;
 pub use assets::{AssetPk, ScopeId, Upsert, UpsertReport};
 pub use changes::{ChangeSeq, ChangeSet, Changes, ExistingAssets, PhotoId};
 pub use epoch::CATALOG_EPOCH;
-pub use materialize::{PresenceClass, ScopeFlags, presence};
 pub use pool::Catalog;
 pub use scan::{ChangeToken, ScanEnd, ScanId, ScanReport};
+pub use suwop_domain::presence::{PresenceClass, ScopeFlags, presence};
 pub use tx::{CommitError, Committed, ReadTx, WriteTx};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,6 +67,9 @@ mod recover;
 pub mod session;
 pub mod settings;
 pub mod stage;
+#[cfg(test)]
+#[path = "../tests/unit/stored_codes.rs"]
+mod stored_codes;
 #[cfg(test)]
 #[path = "../tests/unit/catalog.rs"]
 mod tests;

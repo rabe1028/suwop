@@ -1,9 +1,18 @@
 """Keep domain and Immich policy in Rust, with native I/O and presentation in Swift."""
 
 import re
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+CRATE_LAYERS = {
+    "suwop-domain": set(),
+    "suwop-catalog": {"suwop-domain"},
+    "suwop-core": {"suwop-catalog"},
+    "suwop-local-store": {"suwop-catalog", "suwop-core"},
+    "suwop-ffi": {"suwop-catalog", "suwop-core", "suwop-local-store"},
+}
+DOMAIN_LIBRARIES = {"base64", "chrono", "chrono-tz", "schemars", "serde", "serde_json", "sha2"}
 FORBIDDEN = {
     "domain orchestration": r"\b(?:Catalog|TransferCoordinator|ImmichClient|SHA1Value)\b",
     "hash algorithms": r"\b(?:CryptoKit|Insecure\.SHA1|SHA256\.hash)\b",
@@ -57,8 +66,41 @@ def exposes_rusqlite(source: str) -> bool:
     return any(sqlite.search(declaration) for declaration in declarations)
 
 
-def violations(root: Path) -> list[str]:
+def shipped_dependencies(manifest: dict) -> set[str]:
+    tables = [manifest, *manifest.get("target", {}).values()]
+    return {
+        spec.get("package", name) if isinstance(spec, dict) else name
+        for table in tables
+        for kind in ("dependencies", "build-dependencies")
+        for name, spec in table.get(kind, {}).items()
+    }
+
+
+def layer_violations(root: Path) -> list[str]:
     errors = []
+    for path in sorted((root / "crates").glob("*/Cargo.toml")):
+        manifest = tomllib.loads(path.read_text())
+        crate = manifest["package"]["name"]
+        relative = path.relative_to(root)
+        if crate not in CRATE_LAYERS:
+            errors.append(f"{relative}: declare the layer of {crate} in CRATE_LAYERS")
+            continue
+        dependencies = shipped_dependencies(manifest)
+        internal = {name for name in dependencies if name.startswith("suwop-")}
+        errors.extend(
+            f"{relative}: {crate} must not depend on {name}"
+            for name in sorted(internal - CRATE_LAYERS[crate])
+        )
+        if crate == "suwop-domain":
+            errors.extend(
+                f"{relative}: domain must stay free of I/O libraries, found {name}"
+                for name in sorted(dependencies - internal - DOMAIN_LIBRARIES)
+            )
+    return errors
+
+
+def violations(root: Path) -> list[str]:
+    errors = layer_violations(root)
     manifest = root / "crates/suwop-core/Cargo.toml"
     if manifest.exists() and re.search(r"\brusqlite\b", manifest.read_text()):
         errors.append(f"{manifest.relative_to(root)}: core must not depend on rusqlite")

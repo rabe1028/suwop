@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/suwop-catalog", "crates/suwop-core", "crates/suwop-ffi", "crates/suwop-local-store"]
+members = ["crates/suwop-catalog", "crates/suwop-core", "crates/suwop-domain", "crates/suwop-ffi", "crates/suwop-local-store"]
 resolver = "3"
 
 [workspace.package]

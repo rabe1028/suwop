@@ -16,7 +16,7 @@ fn join(parent: &mut [usize], a: usize, b: usize) {
     let y = root(parent, b);
     parent[x.max(y)] = x.min(y);
 }
-pub(crate) fn group_presence(group: &[StoredAsset], snapshots: &[LibrarySnapshot]) -> Presence {
+pub fn group_presence(group: &[StoredAsset], snapshots: &[LibrarySnapshot]) -> Presence {
     let current = |p| snapshot_current(snapshots, p);
     let indexed = |p| snapshot_indexed(snapshots, p);
     let apple = group.iter().any(|a| a.key.provider == Provider::Apple);
@@ -245,7 +245,7 @@ pub fn photos(snapshots: &[LibrarySnapshot], receipts: &[TransferReceipt]) -> Ve
         .collect()
 }
 
-pub(crate) fn grouped(
+pub fn grouped(
     snapshots: &[LibrarySnapshot],
     receipts: &[TransferReceipt],
 ) -> Vec<(UnifiedPhoto, bool)> {
