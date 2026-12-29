@@ -4,6 +4,7 @@ import SwiftUI
 struct PhotoViewer: View {
     @ObservedObject var model: LibraryModel
     @State private var cursor: PhotoViewerCursor
+    @State private var described: ViewerPhotos
     @State private var showInfo = false
     @State private var showingTransferHistory = false
     @State private var chrome = true
@@ -47,11 +48,11 @@ struct PhotoViewer: View {
         self.sceneID = sceneID
         self.organizationReview = organizationReview
         _cursor = State(initialValue: PhotoViewerCursor(anchor: key))
+        _described = State(initialValue: ViewerPhotos(ViewerRequest(key: key)))
     }
 
     private var photo: UnifiedPhoto? {
-        guard let detail = model.detail, detail.id == seek?.id else { return nil }
-        return UnifiedPhoto(assets: detail.members, presence: detail.presence)
+        model.details[described].flatMap { $0.id == seek?.id ? $0.photo : nil }
     }
 
     private var position: Int {
@@ -85,7 +86,7 @@ private extension PhotoViewer {
         do {
             let anchor = try await locate(query, spec: spec)
             try Task.checkCancellation()
-            guard let point = anchor.cursor else { model.detail = nil
+            guard let point = anchor.cursor else { model.details[described] = nil
                 neighbors = []
                 return
             }
@@ -112,7 +113,7 @@ private extension PhotoViewer {
                 request = UUID()
                 return
             }
-            model.detail = detail
+            model.details[described] = detail
             sourceRecord = record
             seek = point
             neighbors = page.items
@@ -124,7 +125,7 @@ private extension PhotoViewer {
             }
         } catch {
             if !Task.isCancelled {
-                model.detail = nil
+                model.details[described] = nil
                 model.errorMessage = error.userFacingMessage
             }
         }
@@ -168,9 +169,12 @@ extension PhotoViewer {
                 Button("非表示変更と再表示案内") { showVisibility = true }
             }
         }.background(.black).foregroundStyle(.white).preferredColorScheme(.dark)
-            .task(id: "\(model.catalogSeq)|\(model.thumbnailGeneration)|\(cursor.anchor.id)|\(request)") { await load()
-            }
+            .task(id: [
+                "\(model.catalogSeq)", "\(model.thumbnailGeneration)", "\(model.details.checks)", cursor.anchor.id,
+                "\(request)",
+            ]) { await load() }
             .onDisappear {
+                model.details[described] = nil
                 if collection == nil, !organizationReview {
                     model.galleryNavigation.returnCursor = seek
                 }

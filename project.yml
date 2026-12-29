@@ -208,6 +208,7 @@ targets:
       - path: VRT/Tests/BridgeJSONValueTests.swift
       - path: VRT/Tests/CollectionSubmissionTests.swift
       - path: VRT/Tests/ConnectionTitleTests.swift
+      - path: VRT/Tests/DatedLibrary.swift
       - path: VRT/Tests/EffectBatchTests.swift
       - path: VRT/Tests/ImportCaptureDateTests.swift
       - path: VRT/Tests/ImportObserverOrderingTests.swift
@@ -241,6 +242,7 @@ targets:
       - path: VRT/Tests/SemanticSearchSchedulingTests.swift
       - path: VRT/Tests/StagedRasterAuthorityTests.swift
       - path: VRT/Tests/TransferSubmissionTests.swift
+      - path: VRT/Tests/ViewerPhotosTests.swift
     dependencies:
       - target: SuwopHostLogicSupport
       - package: SuwopShell

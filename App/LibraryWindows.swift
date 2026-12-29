@@ -40,7 +40,7 @@ extension LibraryModel {
         selection = SelectionCounts(assets: 0, photos: 0)
         libraryInfo = nil
         albums = []
-        detail = nil
+        details.withdraw()
         transferTargets = []
         history = LibraryHistory()
         historyRequests = [:]

@@ -50,10 +50,14 @@ extension LibraryModel {
     }
 
     func retireAppleDetail() {
-        if detail?.members.contains(where: { $0.key.provider == .apple }) == true {
-            detail = nil
-        }
+        details.withdrawApple()
         objectWillChange.send()
+    }
+
+    func describeAgain() {
+        if view?.busy == false, details.awaitsAppleCheck {
+            details.appleWasChecked()
+        }
     }
 
     func invalidateThumbnails() {

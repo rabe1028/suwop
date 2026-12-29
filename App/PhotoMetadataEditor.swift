@@ -83,8 +83,8 @@ struct PhotoMetadataEditor: View {
                     }, searchPlaces: placeSearch)
                 }
                 .onChange(of: model.thumbnailGeneration) {
-                    let visible = Set(model.detail?.members.map(\.key) ?? [])
-                    if target.keys.contains(where: { !visible.contains($0) }) {
+                    let keys = Set(target.keys)
+                    if model.details.first(where: { keys.isSubset(of: $0.members.map(\.key)) }) == nil {
                         descriptionText = ""
                         localDate = ""
                         latitude = ""

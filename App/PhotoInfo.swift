@@ -27,8 +27,7 @@ struct PhotoInfo: View {
     }
 
     private var currentPhoto: UnifiedPhoto? {
-        guard let detail = model.detail, !referenceKeys.isDisjoint(with: detail.members.map(\.key)) else { return nil }
-        return UnifiedPhoto(assets: detail.members, presence: detail.presence)
+        model.details.first { $0.shares(referenceKeys) }?.photo
     }
 
     private var photo: UnifiedPhoto {
