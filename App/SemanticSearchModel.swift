@@ -10,14 +10,11 @@ import SwiftUI
             selectionRevision += 1
             status = nil
             inference = nil
-            hits = []
         }
     }
 
     @Published var budgetMiB = 1536
     weak var library: LibraryModel?
-    @Published var query = ""
-    @Published private(set) var hits: [SemanticHit] = []
     @Published private(set) var status: AnalysisStatus?
     @Published private(set) var inference: InferenceStatus?
     @Published private(set) var busy = false
@@ -31,6 +28,7 @@ import SwiftUI
     private let image: @MainActor (EmbeddingJob) async throws -> EmbeddingPatches
     private var task: Task<Void, Never>?
     private var idleRelease: Task<Void, Never>?
+    private var waitingSearch: ContentSearch?
     private var searchScenes: Set<String> = []
     private var warmupRequested = false
     private enum Operation { case analysis, query, warmup }
@@ -160,6 +158,7 @@ import SwiftUI
         defer {
             pausing = false
             busy = false
+            answerWaitingSearch()
         }
         needsWork = false
         task?.cancel()
@@ -194,6 +193,7 @@ import SwiftUI
         if suspended {
             task?.cancel()
         } else {
+            answerWaitingSearch()
             wake()
             prepareSearchIfNeeded()
         }
@@ -240,49 +240,6 @@ import SwiftUI
         }
     }
 
-    func search() {
-        guard task == nil, selectionTask == nil, !pausing, !suspended, status?.model.dimensions == Int64(dimensions),
-              let key = status?.modelKey else { return }
-        hits = []
-        let submittedQuery = query
-        let submittedDimensions = dimensions
-        startOperation(.query)
-        task = Task { [weak self] in
-            guard let self else { return }
-            defer { finishOperation() }
-            let tokens: [Int32]
-            do { tokens = try await store.queryTokens(submittedQuery) } catch {
-                if !Task.isCancelled {
-                    message = error.userFacingMessage
-                }
-                return
-            }
-            do {
-                try await store.setInferenceBudget(key: key, budget: UInt64(budgetMiB) << 20)
-                try await loadIfAdmitted(.text, key: key, query: true)
-                let vector = try await models.embed(tokens: tokens)
-                try Task.checkCancellation()
-                guard try await store.admitInference(key: key, memory: models.memory, loaded: true, query: true) else {
-                    await unload()
-                    throw SuwopError("メモリ予算に達しました。")
-                }
-                let projected = try await store.projectEmbedding(vector, dimensions: submittedDimensions)
-                let results = try await semanticHits(key, vector: projected)
-                try Task.checkCancellation()
-                hits = results
-                message = hits.isEmpty ? "該当する写真がありません。索引の進捗を確認してください。" : "\(hits.count) 件の候補"
-            } catch {
-                // Query failures do not change the photo journal. Rust admission
-                // already persists a pause if the shared memory budget is exceeded.
-                if !Task.isCancelled, !(error is CancellationError) {
-                    message = error.userFacingMessage
-                }
-            }
-            await releaseUnlessRetained()
-            await refresh()
-        }
-    }
-
     func selectDimensions() async {
         guard task == nil, !pausing else { return }
         selectionRevision += 1
@@ -304,10 +261,10 @@ import SwiftUI
             selectionTask = nil
             status = selected.analysis
             inference = selected.inference
-            hits = []
             if let inference {
                 budgetMiB = Int(inference.budgetBytes >> 20)
             }
+            answerWaitingSearch()
             prepareSearchIfNeeded()
         } catch {
             guard revision == selectionRevision, task == nil, !pausing else { return }
@@ -315,7 +272,91 @@ import SwiftUI
             if !(error is CancellationError) {
                 message = error.userFacingMessage
             }
+            answerWaitingSearch()
         }
+    }
+}
+
+/// Only the latest search is answered. Analysis yields to it between photos.
+extension SemanticSearchModel {
+    var canSearch: Bool {
+        unavailable == nil && searchableKey != nil && status?.activeGeneration != nil
+    }
+
+    private var searchableKey: String? {
+        status?.model.dimensions == Int64(dimensions) ? status?.modelKey : nil
+    }
+
+    func similar(to text: String, within spec: BrowserOptions? = nil) async throws -> [SemanticHit] {
+        let id = UUID()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { reply in
+                dropWaitingSearch()
+                waitingSearch = ContentSearch(id: id, text: text, spec: spec, reply: reply)
+                answerWaitingSearch()
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                if self?.waitingSearch?.id == id {
+                    self?.dropWaitingSearch()
+                }
+            }
+        }
+    }
+
+    private func dropWaitingSearch() {
+        waitingSearch?.reply.resume(throwing: CancellationError())
+        waitingSearch = nil
+    }
+
+    private func answerWaitingSearch() {
+        guard waitingSearch != nil, task == nil, selectionTask == nil, !pausing, !suspended else { return }
+        guard let key = searchableKey else {
+            dropWaitingSearch()
+            return
+        }
+        startOperation(.query)
+        task = Task { [weak self] in
+            guard let self else { return }
+            defer { finishOperation() }
+            await answerSearch(key: key)
+            await releaseUnlessRetained()
+            await refresh()
+        }
+    }
+
+    /// Query failures do not change the photo journal. Rust admission already
+    /// persists a pause if the shared memory budget is exceeded.
+    private func answerSearch(key: String) async {
+        guard let search = waitingSearch else { return }
+        waitingSearch = nil
+        do {
+            try await search.reply.resume(returning: compare(search, key: key))
+        } catch {
+            search.reply.resume(throwing: error)
+        }
+    }
+
+    private func compare(_ search: ContentSearch, key: String) async throws -> [SemanticHit] {
+        let tokens = try await store.queryTokens(search.text)
+        let selectedDimensions = dimensions
+        let vector: [Float]
+        if let remembered = models.rememberedVector(tokens: tokens) {
+            vector = remembered
+        } else {
+            try await store.setInferenceBudget(key: key, budget: UInt64(budgetMiB) << 20)
+            try await loadIfAdmitted(.text, key: key, query: true)
+            vector = try await models.embed(tokens: tokens)
+            try Task.checkCancellation()
+            guard try await store.admitInference(key: key, memory: models.memory, loaded: true, query: true) else {
+                await unload()
+                throw SuwopError("メモリ予算に達しました。")
+            }
+        }
+        let projected = try await store.projectEmbedding(vector, dimensions: selectedDimensions)
+        let found = try await semanticHits(key, vector: projected, within: search.spec)
+        try Task.checkCancellation()
+        return found
     }
 }
 
@@ -335,6 +376,7 @@ extension SemanticSearchModel {
         preparingSearch = false
         task = nil
         operation = nil
+        answerWaitingSearch()
         if needsWork, !suspended {
             wake()
         }
@@ -366,6 +408,7 @@ extension SemanticSearchModel {
             prepareSearchIfNeeded()
         } else {
             warmupRequested = false
+            dropWaitingSearch()
             if operation == .query || operation == .warmup {
                 task?.cancel()
             }
@@ -462,6 +505,7 @@ extension SemanticSearchModel {
         try await store.setInferenceBudget(key: key, budget: UInt64(budgetMiB) << 20)
         while !suspended {
             try Task.checkCancellation()
+            await answerSearch(key: key)
             guard let job = try await store.pending(modelKey: key, limit: 1).first else { break }
             try await loadIfAdmitted(.vision, key: key)
             message = "写真を1枚ずつ解析しています…"
@@ -490,6 +534,7 @@ extension SemanticSearchModel {
         await refresh()
         // Wait for durable vector publication without keeping buffers solely for indexing.
         try await Self.waitForPublication(snapshot: {
+            await self.answerSearch(key: key)
             await self.refresh()
             return self.status
         }, suspended: { self.suspended })

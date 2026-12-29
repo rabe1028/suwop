@@ -48,12 +48,19 @@ extension SemanticSearchModel {
 extension SemanticSearchModel {
     static let unavailableMessage = "この端末またはビルドでは写真の内容検索を利用できません。Neural Engine と同梱モデルが必要です。"
 
+    struct ContentSearch {
+        let id: UUID
+        let text: String
+        let spec: BrowserOptions?
+        let reply: CheckedContinuation<[SemanticHit], any Error>
+    }
+
     func semanticHits(
-        _ key: String, vector: [Float]
+        _ key: String, vector: [Float], within spec: BrowserOptions?
     ) async throws -> [SemanticHit] {
         guard let query = library?.query else { throw CancellationError() }
         return try await query.semanticHits(.init(
-            limit: 20, modelKey: key, vector: vector.map(Double.init)
+            limit: 100, modelKey: key, spec: spec, vector: vector.map(Double.init)
         ))
     }
 

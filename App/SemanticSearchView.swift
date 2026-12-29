@@ -5,16 +5,41 @@ struct SemanticSearchView: View {
     @ObservedObject var search: SemanticSearchModel
     @ObservedObject var library: LibraryModel
     let open: (AssetKey) -> Void
+    @State private var text = ""
+    @State private var hits: [SemanticHit] = []
+    @State private var outcome: String?
+    @State private var question: Task<Void, Never>?
+
+    private func ask() {
+        question?.cancel()
+        hits = []
+        question = Task {
+            do {
+                hits = try await search.similar(to: text)
+                outcome = hits.isEmpty ? "該当する写真がありません。索引の進捗を確認してください。" : "\(hits.count) 件の候補"
+            } catch {
+                if !Task.isCancelled, !(error is CancellationError) {
+                    outcome = error.userFacingMessage
+                }
+            }
+        }
+    }
+
+    private func forget() {
+        question?.cancel()
+        hits = []
+        outcome = nil
+    }
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    TextField("例：海辺で遊ぶ犬", text: $search.query)
+                    TextField("例：海辺で遊ぶ犬", text: $text)
                         .accessibilityIdentifier("semanticQuery")
-                        .onSubmit { search.search() }
-                    Button("写真の内容から検索") { search.search() }
-                        .disabled(search.busy || search.query.isEmpty || search.status?.activeGeneration == nil)
+                        .onSubmit { ask() }
+                    Button("写真の内容から検索") { ask() }
+                        .disabled(search.busy || text.isEmpty || !search.canSearch)
                         .accessibilityIdentifier("semanticSearch")
                     if search.preparingSearch {
                         ProgressView("写真の内容検索を準備中…")
@@ -45,7 +70,7 @@ struct SemanticSearchView: View {
                                 .accessibilityIdentifier("skippedInferenceCount")
                         }
                     }
-                    Text(search.message).font(.caption).foregroundStyle(.secondary)
+                    Text(outcome ?? search.message).font(.caption).foregroundStyle(.secondary)
                     if search.analyzing {
                         Button("解析を中断") { Task { await search.pause() } }
                             .accessibilityIdentifier("pauseInference")
@@ -71,14 +96,18 @@ struct SemanticSearchView: View {
                     .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("候補") {
-                    ForEach(search.hits, id: \.asset) { hit in
+                    ForEach(hits, id: \.asset) { hit in
                         SemanticResultRow(library: library, photo: hit.tile) { open(hit.asset) }
                     }
                 }
             }
             .navigationTitle("内容から検索")
         }
-        .onChange(of: search.dimensions) { _, _ in Task { await search.selectDimensions() } }
+        .onChange(of: search.dimensions) { _, _ in
+            forget()
+            Task { await search.selectDimensions() }
+        }
+        .onDisappear { question?.cancel() }
     }
 }
 

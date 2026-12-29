@@ -173,6 +173,7 @@ targets:
       - path: VRT/Host/FixtureCatalog.swift
       - path: VRT/Host/FixtureQueries.swift
       - path: VRT/Host/InteractiveSemanticHost.swift
+      - path: VRT/Host/SyntheticContent.swift
       - path: VRT/Host/VRTLaunch.swift
       - path: VRT/Host/ImmichLockedFixtureData.swift
       - path: VRT/Host/ImmichLockedTimerBarrier.swift
@@ -224,6 +225,7 @@ targets:
       - path: VRT/Tests/NativeSubmissionGateTests.swift
       - path: VRT/Tests/OrdinaryLivePairPlaybackJoinTests.swift
       - path: VRT/Tests/OrganizationPresentationTests.swift
+      - path: VRT/Tests/PhotoSearchTests.swift
       - path: VRT/Tests/PrivateMediaAllocationLedgerTests.swift
       - path: VRT/Tests/PrivateMediaCapturedDrainTests.swift
       - path: VRT/Tests/PrivateMediaConsumerCleanupTests.swift
