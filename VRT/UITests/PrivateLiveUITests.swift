@@ -1,6 +1,14 @@
 import XCTest
 
 final class PrivateLiveUITests: XCTestCase {
+    @MainActor func testActualLiveInspectAuthenticationPlaybackStopAndClose() {
+        exercise(large: false)
+    }
+
+    @MainActor func testActualAX3LiveInspectAuthenticationPlaybackStopAndClose() {
+        exercise(large: true)
+    }
+
     @MainActor func testCancelledActualInspectionCannotResumeFromLateReply() {
         let app = XCUIApplication()
         app.launch(fixture: ["--private-live-fixture", "--hold-live-inspect"])
@@ -53,8 +61,6 @@ final class PrivateLiveUITests: XCTestCase {
         capture(app, name: "private-live-real-policy-failure")
     }
 
-    /// Without callers until #198: on the iOS 27 simulator PHLivePhotoView replay often ends after one
-    /// frame change, and the VRT gate accepts no skipped tests. Not retried: a second replay could pass by chance.
     @MainActor private func exercise(large: Bool) {
         let app = XCUIApplication()
         app.launch(fixture: ["--private-live-fixture"] + (large ? ["--large-text"] : [])

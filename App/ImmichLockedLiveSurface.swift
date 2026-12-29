@@ -10,6 +10,7 @@ import SwiftUI
     @Published var ended = 0
     var replay: (@MainActor () -> Void)?
     var shield: (@MainActor () -> Void)?
+    var appear: (@MainActor () -> Void)?
     private var owner: UUID?
     private var ownerEpoch: UUID?
 
@@ -28,6 +29,7 @@ import SwiftUI
         ownerEpoch = nil
         replay = nil
         shield = nil
+        appear = nil
         playing = false
     }
 }
@@ -53,7 +55,9 @@ struct ImmichLockedLiveSurface: View {
             }
             Text("この認証中だけ再生できます。共有・編集・転送はできません。")
                 .font(.caption).foregroundStyle(.secondary)
-        }.onDisappear { playback.shield?() }
+        }
+        .onAppear { playback.appear?() }
+        .onDisappear { playback.shield?() }
     }
 }
 
@@ -156,6 +160,7 @@ struct ImmichLockedLiveSurface: View {
         state.claim(consumerID, epoch: stateEpoch)
         state.replay = { [weak self] in self?.replayFull() }
         state.shield = { [weak self] in self?.detach() }
+        state.appear = { [weak self] in self?.ownershipChanged() }
         ownershipChanged()
     }
 
