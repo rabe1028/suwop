@@ -10,6 +10,10 @@ extension Grouping {
         case .years: "年"
         }
     }
+
+    var showsPhotos: Bool {
+        self == .all || self == .days
+    }
 }
 
 struct PhotoGridMetrics {

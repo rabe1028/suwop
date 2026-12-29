@@ -65,6 +65,9 @@ struct WindowedPhotoGrid: View {
                     window.approach(row)
                 }
                 .onChange(of: count, initial: true) { _, count in window.resize(count) }
+                .onChange(of: window.visibleTile?.id) { _, _ in
+                    navigation?.passed(current == 0 ? nil : window.visibleTile?.cursor, showsDay: false)
+                }
                 .task(id: PhotoArrival(navigation, window: window)) {
                     guard let navigation, let destination = navigation.destination(for: window),
                           window.layout != nil else { return }
@@ -74,9 +77,11 @@ struct WindowedPhotoGrid: View {
                     if let row {
                         if window.grouping == .all {
                             let top = CGFloat(row - 1) * (edge + 2)
-                            position.scrollTo(y: max(0, top - (geometry.size.height - edge) / 2))
+                            let above = destination.atTop ? 0 : (geometry.size.height - edge) / 2
+                            position.scrollTo(y: max(0, top - above))
                         } else {
-                            reader.scrollTo(row, anchor: .center)
+                            let top = destination.atTop ? window.band(at: row)?.id ?? row : row
+                            reader.scrollTo(top, anchor: destination.atTop ? .top : .center)
                         }
                     }
                     navigation.arrived()
@@ -189,7 +194,7 @@ struct WindowedPhotoGrid: View {
     }
 }
 
-private struct GalleryEmptyResults: View {
+struct GalleryEmptyResults: View {
     @ObservedObject var model: LibraryModel
 
     var body: some View {
