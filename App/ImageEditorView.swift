@@ -11,7 +11,7 @@ struct ImageEditorView: View {
     var body: some View {
         NavigationStack {
             editorContent.scrolledForAccessibility(dynamicTypeSize.isAccessibilitySize)
-                .navigationTitle("写真を編集").navigationBarTitleDisplayModeIfAvailable()
+                .navigationTitle("写真を編集").inlineTitle()
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("キャンセル") { finish(nil) }.accessibilityIdentifier("cancelPhotoEdit")
@@ -185,13 +185,5 @@ private extension View {
         } else {
             self
         }
-    }
-
-    @ViewBuilder func navigationBarTitleDisplayModeIfAvailable() -> some View {
-        #if os(iOS)
-            navigationBarTitleDisplayMode(.inline)
-        #else
-            self
-        #endif
     }
 }

@@ -81,6 +81,9 @@ pub enum SelectionWrite {
         selected: bool,
     },
     ClearSelection,
+    KeepShown {
+        spec: BrowserOptions,
+    },
     SelectAll {
         spec: BrowserOptions,
         seq: u64,
@@ -101,6 +104,9 @@ impl SelectionWrite {
         catalog.write(|tx| match self {
             Self::Select { ids, selected } => tx.select_photos(ids, *selected),
             Self::ClearSelection => tx.clear_selection(),
+            Self::KeepShown { spec } => {
+                tx.keep_selected_in(|read| gallery::browse(read, s, spec, Grouping::All))
+            }
             Self::SelectAll { spec, seq } | Self::SelectRange { spec, seq, .. } => {
                 let delta = WindowDelta {
                     spec: spec.clone(),

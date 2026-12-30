@@ -65,6 +65,9 @@ fn configure(db: Connection, kib: i64) -> Result<Connection> {
     crate::fixture::trace_open(&db);
     Ok(db)
 }
+fn release_scanned_pages(writer: &Connection) {
+    writer.execute_batch("PRAGMA shrink_memory").ok();
+}
 #[cfg(feature = "perf")]
 static COMMIT_MS: Mutex<Vec<f64>> = Mutex::new(Vec::new());
 
@@ -208,6 +211,7 @@ impl Catalog {
                 .map_err(|_| StoreError::Storage)?
                 .fresh_apple_scan,
             apple_ok: w.apple_ok,
+            scan_ended: false,
             live: crate::journal::LiveWrites::default(),
         };
         let value = f(&mut tx)?;
@@ -217,6 +221,7 @@ impl Catalog {
             changes,
             apple_ok,
             fresh_apple_scan,
+            scan_ended,
             ..
         } = tx;
         #[cfg(any(test, feature = "test-support"))]
@@ -264,6 +269,9 @@ impl Catalog {
             samples.push(start.elapsed().as_secs_f64() * 1000.);
         }
         publication.fresh_apple_scan = fresh_apple_scan;
+        if scan_ended {
+            release_scanned_pages(&w.db);
+        }
         // A write that only toggles a favorite cannot change scope counts.
         // Retired snapshots may still populate their own cache after a commit.
         if changes.existing_assets != crate::ExistingAssets::FavoriteOnly {

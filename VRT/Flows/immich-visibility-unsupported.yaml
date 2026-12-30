@@ -32,9 +32,3 @@ transitions:
         expect: [{role: button, id: lockDisplayedImmichPhoto, enabled: false}]
       - wait: {label: このサーバーではロック写真の表示先を変更できません。閲覧や現在の状態の確認は引き続き利用できます。}
         forbid: [{role: textField, id: immichLockedEmail}]
-  - from: menu
-    to: gallery
-    name: Dismiss the menu and close the viewer
-    do:
-      - {back: true}
-      - {tap: {role: button, label: 写真を閉じる}}

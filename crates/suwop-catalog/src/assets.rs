@@ -8,6 +8,7 @@ use crate::{
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use sha2::{Digest, Sha256};
+use suwop_domain::analysis_target::{analysis_id, short_digest};
 pub(crate) use suwop_domain::fingerprint::signature;
 use suwop_domain::{
     fingerprint::preserve,
@@ -31,7 +32,7 @@ pub struct UpsertReport {
 }
 
 pub(crate) fn provider(code: u8) -> rusqlite::Result<Provider> {
-    decode(&[Provider::Apple, Provider::Immich, Provider::Amazon], code)
+    Provider::stored(code).ok_or(rusqlite::Error::InvalidQuery)
 }
 fn decode<T: Clone>(values: &[T], code: u8) -> rusqlite::Result<T> {
     values
@@ -152,7 +153,7 @@ impl ReadTx<'_> {
             "SELECT (SELECT json_extract(body,'$.settings') FROM connection WHERE kind=0 AND id=s.name)
              FROM scope s JOIN asset a ON a.scope_id=s.id
              WHERE s.provider=?1 AND s.name=?2 AND a.native_id=?3 AND a.revision=?4
-               AND a.analysis_id IS NOT NULL"
+               AND a.analysis_ready"
         )?.query_row(params![key.provider as i64, key.scope, key.asset_id, revision], |row| row.get(0))
             .optional()?.ok_or(StoreError::Stale)
     }
@@ -166,7 +167,7 @@ impl ReadTx<'_> {
             return Err(StoreError::Invalid);
         }
         let mut query=self.db.prepare("SELECT j.id,j.generation,a.pk FROM jobs j
-            JOIN asset a ON a.analysis_id=j.asset AND a.revision=j.revision
+            JOIN asset a ON a.analysis_id=j.asset AND a.analysis_revision=j.revision AND a.analysis_ready
             JOIN models m ON m.latest=j.generation JOIN generations g ON g.id=j.generation
             WHERE m.id=?1 AND j.state='awaiting' AND g.state='building'
             ORDER BY j.id LIMIT MIN(?2,(SELECT g.batch_rows FROM models m JOIN generations g ON g.id=m.latest WHERE m.id=?1))")?;
@@ -250,7 +251,7 @@ impl WriteTx<'_> {
                 && d == duplicate
             {
                 if scan && unavailable {
-                    self.project(pk, &a.key)?;
+                    self.project(pk)?;
                 }
                 pk
             } else {
@@ -300,6 +301,7 @@ impl WriteTx<'_> {
         existing: Option<i64>,
     ) -> Result<i64> {
         let stack = a.immich_stack_membership.as_ref();
+        let analysis = analysis_id(&a.key)?;
         self.db
             .prepare_cached(
                 "INSERT INTO asset(scope_id, native_id, revision, name, captured_at, modified_at,
@@ -307,8 +309,8 @@ impl WriteTx<'_> {
                  deletion_blockers, apple_visibility, immich_visibility,
                  immich_parent_revision, immich_stack, stack_id, stack_primary,
                  stack_count, scan_hash, fingerprints_complete,
-                 geo_cell, duplicate_in_scan, eligible)
-             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)
+                 geo_cell, duplicate_in_scan, analysis_id, analysis_revision, eligible)
+             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)
              ON CONFLICT(scope_id, native_id) DO UPDATE SET revision=excluded.revision,
                  name=excluded.name, captured_at=excluded.captured_at,
                  modified_at=excluded.modified_at, is_favorite=excluded.is_favorite,
@@ -324,7 +326,8 @@ impl WriteTx<'_> {
                  stack_count=excluded.stack_count, scan_hash=excluded.scan_hash,
                  fingerprints_complete=excluded.fingerprints_complete,
                  geo_cell=excluded.geo_cell,
-                 duplicate_in_scan=excluded.duplicate_in_scan",
+                 duplicate_in_scan=excluded.duplicate_in_scan,
+                 analysis_revision=excluded.analysis_revision",
             )?
             .execute(params![
                 scope.0,
@@ -349,9 +352,14 @@ impl WriteTx<'_> {
                 hash,
                 a.fingerprints_complete(),
                 cell(a),
-                duplicate
+                duplicate,
+                analysis,
+                analysis.map(|_| short_digest(&a.revision))
             ])?;
         let pk = if let Some(pk) = existing {
+            if !a.content_visible() || a.immich_visibility == Some(ImmichVisibility::Locked) {
+                self.forget_facts(pk)?;
+            }
             self.db
                 .prepare_cached("DELETE FROM asset_resource WHERE asset_pk=?")?
                 .execute([pk])?;
@@ -436,6 +444,7 @@ impl WriteTx<'_> {
     pub(crate) fn remove(&mut self, pk: i64) -> Result<()> {
         self.clear_past(pk)?;
         self.touch_old(pk)?;
+        crate::facets::put(self.db, pk, &[], false)?;
         self.db
             .prepare_cached(
                 "DELETE FROM scan_seen
@@ -448,12 +457,15 @@ impl WriteTx<'_> {
         self.db
             .prepare_cached("DELETE FROM remote_seen WHERE asset_pk=?")?
             .execute([pk])?;
-        let id: Option<String> = self
+        let id: Option<i64> = self
             .db
             .prepare_cached("DELETE FROM asset WHERE pk=? RETURNING analysis_id")?
             .query_row([pk], |r| r.get(0))?;
         if let Some(id) = id {
-            self.obsolete(&id)?;
+            self.db
+                .prepare_cached("DELETE FROM insight WHERE asset=?")?
+                .execute([id])?;
+            self.obsolete(id)?;
         }
         Ok(())
     }

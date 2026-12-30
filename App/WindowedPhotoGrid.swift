@@ -1,477 +1,459 @@
-#if SUWOP_GALLERY_PERFORMANCE
-    import SuwopShell
-    import SwiftUI
+import SuwopShell
+import SwiftUI
 
-    struct PerformancePhotoGrid: View {
-        let window: PhotoWindow
-        let thumbnail: (PreviewRef) -> Image?
-        let favorite: () -> Void
-        let displayed: (Int64, Bool) -> Void
-        @State private var current = 0
-        @State private var visible: [Int] = []
-        private let height: CGFloat = 92
+#if SUWOP_VRT && !SUWOP_GALLERY_PERFORMANCE
+    enum VRTThumbnailEvent {
+        case viewport(CGRect)
+        case tileFrame(String, CGRect)
+        case tileRemoved(String)
+        case raster(String, Bool)
+    }
 
-        var body: some View {
-            ScrollViewReader { reader in
-                VStack {
-                    ScrollView {
-                        LazyVStack(spacing: 0) {
-                            ForEach(0 ..< window.rowCount, id: \.self) { row in
-                                line(row).frame(height: height).id(row)
-                            }
-                        }.scrollTargetLayout()
-                    }
-                    .onScrollGeometryChange(for: Int.self) { geometry in
-                        max(0, Int(geometry.visibleRect.minY / height))
-                    } action: { _, row in
-                        current = row
-                        window.approach(row)
-                    }
-                    .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.01) { rows in
-                        visible = rows
-                        window.show(rows)
-                    }
-                    .onChange(of: window.visibleTile?.id, initial: true) { _, _ in observe() }
-                    .onChange(of: lastVisible) { _, _ in observe() }
-                    HStack {
-                        Button("先頭") { reader.scrollTo(0, anchor: .top) }
-                        Menu(window.band(at: current).map(heading) ?? "年") {
-                            ForEach(window.bands) { band in
-                                Button(heading(band)) { reader.scrollTo(band.id, anchor: .top) }
-                            }
-                        }
-                        Slider(value: Binding(
-                            get: { Double(min(current, max(1, window.rowCount - 1))) },
-                            set: { reader.scrollTo(Int($0), anchor: .top) }
-                        ), in: 0 ... Double(max(1, window.rowCount - 1)))
-                        Button(action: favorite) { Image(systemName: "heart") }.accessibilityLabel("お気に入りを切り替える")
-                    }.padding(.horizontal)
-                    if let failure = window.failure {
-                        Text(failure)
-                    }
-                }
-            }
-        }
+    private struct VRTThumbnailObservationKey: EnvironmentKey {
+        static let defaultValue: (@MainActor @Sendable (VRTThumbnailEvent) -> Void)? = nil
+    }
 
-        private var lastVisible: Bool {
-            let row = window.rowCount - 1
-            return visible.contains(row) && window.tile(row: row, column: 0) != nil
-        }
-
-        private func observe() {
-            if let tile = window.visibleTile {
-                displayed(tile.id, lastVisible)
-            }
-        }
-
-        private func heading(_ band: PhotoWindow.Band) -> String {
-            guard let instant = band.section.start.instant else { return "撮影日不明" }
-            return Date(timeIntervalSince1970: instant).formatted(.dateTime.year())
-        }
-
-        @ViewBuilder private func line(_ row: Int) -> some View {
-            if let band = window.band(at: row), band.id == row {
-                Text(heading(band)).font(.title2.bold()).frame(maxWidth: .infinity, alignment: .leading).padding()
-            } else {
-                HStack(spacing: 2) {
-                    ForEach(0 ..< PhotoWindow.columns, id: \.self) { column in
-                        Rectangle().fill(.secondary.opacity(0.16)).overlay {
-                            if let tile = window.tile(row: row, column: column) {
-                                thumbnail(tile.preview)?.resizable().scaledToFill()
-                                if tile.badges & 1 != 0 {
-                                    Image(systemName: "heart.fill").foregroundStyle(.white)
-                                }
-                            }
-                        }.clipped()
-                    }
-                }.padding(.vertical, 1)
-            }
+    extension EnvironmentValues {
+        var vrtThumbnailObservation: (@MainActor @Sendable (VRTThumbnailEvent) -> Void)? {
+            get { self[VRTThumbnailObservationKey.self] }
+            set { self[VRTThumbnailObservationKey.self] = newValue }
         }
     }
 #endif
-#if !SUWOP_GALLERY_PERFORMANCE || os(iOS)
-    import SuwopShell
-    import SwiftUI
 
+/// Photos continue under the translucent bars, so rows are counted from the top of the screen.
+struct WindowedPhotoGrid<Header: View>: View {
+    private struct Viewport: Equatable {
+        let window: PhotoWindow
+        let rows: Range<Int>
+    }
+
+    private struct Reached {
+        let window: PhotoWindow
+        let row: Int
+    }
+
+    let model: LibraryModel
+    let window: PhotoWindow
+    let selecting: Bool
+    var selected: ((PhotoTile) -> Bool)?
+    var select: (([PhotoTile], Bool) -> Void)?
+    var beginSelection: (() -> Void)?
+    var navigation: GalleryNavigation?
+    var showsEmptyMessage = true
+    let tap: (PhotoTile) -> Void
+    /// Gets a way to bring one of its own rows of photos into sight, counted from the top of the header.
+    @ViewBuilder let header: (PhotoGridMetrics, _ show: @escaping (CGFloat) -> Void) -> Header
+    @AppStorage("galleryDensity") private var density = 3
+    @AppStorage(PhotoFraming.setting) private var framing = PhotoFraming.square
+    @State private var reached: Reached?
+    @State private var headerHeight: CGFloat = 0
+    @State private var position = ScrollPosition(edge: .top)
+    @State private var moving = false
+    @State private var pinched: CGFloat = 1
+    @State private var place = PhotoGridPlace()
     #if SUWOP_VRT && !SUWOP_GALLERY_PERFORMANCE
-        enum VRTThumbnailEvent {
-            case viewport(CGRect)
-            case tileFrame(String, CGRect)
-            case tileRemoved(String)
-            case raster(String, Bool)
-        }
-
-        private struct VRTThumbnailObservationKey: EnvironmentKey {
-            static let defaultValue: (@MainActor @Sendable (VRTThumbnailEvent) -> Void)? = nil
-        }
-
-        extension EnvironmentValues {
-            var vrtThumbnailObservation: (@MainActor @Sendable (VRTThumbnailEvent) -> Void)? {
-                get { self[VRTThumbnailObservationKey.self] }
-                set { self[VRTThumbnailObservationKey.self] = newValue }
-            }
-        }
+        @Environment(\.vrtThumbnailObservation) private var thumbnailObservation
     #endif
 
-    extension Grouping {
-        var title: String {
-            switch self {
-            case .all: "すべて"
-            case .days: "日"
-            case .months: "月"
-            case .years: "年"
+    /// Other photos start from the top at once: SwiftUI drops a second change of the same rows in one frame.
+    private var current: Int {
+        reached.flatMap { $0.window == window ? $0.row : nil } ?? 0
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            if geometry.size.width > 0, geometry.size.height > 0 {
+                grid(PhotoGridScreen(geometry, density: density))
             }
         }
     }
 
-    struct PhotoGridMetrics {
-        let columns: Int
-        let edge: CGFloat
+    private func grid(_ screen: PhotoGridScreen) -> some View {
+        photos(screen)
+            .onChange(of: screen.metrics, initial: true) { previous, next in reflow(from: previous, to: next) }
+            .task(id: PhotoArrival(navigation, window: window)) { await arrive(screen) }
+            .onPhotoSweep(enabled: selecting, pinch: pinch) { place.edge + $0.y >= headerHeight } moved: {
+                sweep(at: $0, screen: screen)
+            }
+            .overlay(alignment: .trailing) {
+                if isLong {
+                    scrubber(screen)
+                }
+            }
+            .overlay { message }
+    }
 
-        init(width: CGFloat, density: Int) {
-            columns = max(1, density, Int(width / (density == 5 ? 85 : 140)))
-            edge = max(1, (width + 2) / CGFloat(columns) - 2)
+    private func photos(_ screen: PhotoGridScreen) -> some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                header(screen.metrics) { show($0, in: screen) }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
+                rows(screen)
+            }
+        }
+        .scrollPosition($position)
+        .scrollIndicators(isLong ? .hidden : .automatic)
+        .coordinateSpace(.named(PhotoGridPlace.space))
+        .onScrollPhaseChange { _, phase in moving = phase.isScrolling }
+        .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.01) { rows in
+            if window.grouping != .all, let first = rows.min() {
+                reached = Reached(window: window, row: first)
+                window.show(rows)
+            }
+        }
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, edge in
+            place.edge = edge
+        }
+        .onScrollGeometryChange(for: Int.self) { scroll in
+            max(0, Int((scroll.contentOffset.y - headerHeight) / screen.metrics.stride))
+        } action: { _, row in
+            if window.grouping == .all {
+                reached = Reached(window: window, row: row)
+                window.approach(row)
+            }
+        }
+        .onAppear { pass(screen) }
+        .onChange(of: current) { _, _ in pass(screen) }
+        .onChange(of: window.visibleTile?.id) { _, _ in pass(screen) }
+        .onChange(of: window) { _, _ in start(screen) }
+        .onChange(of: selecting) { _, _ in place.stopChoosing() }
+        .onDisappear { place.stopChoosing() }
+        #if SUWOP_VRT && !SUWOP_GALLERY_PERFORMANCE
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                thumbnailObservation?(.viewport($0))
+            }
+        #endif
+    }
+
+    @ViewBuilder private var message: some View {
+        if let failure = window.failure {
+            Text(failure)
+        } else if window.layout == nil {
+            ProgressView()
+        } else if showsEmptyMessage, window.layout?.total == 0 {
+            GalleryEmptyResults(model: model, window: window)
         }
     }
 
-    struct WindowedPhotoGrid: View {
-        let model: LibraryModel
-        let window: PhotoWindow
-        var density = 3
-        let selecting: Bool
-        var selected: ((PhotoTile) -> Bool)?
-        var beginSelection: (() -> Void)?
-        let tap: (PhotoTile) -> Void
-        @State private var current = 0
-        @State private var position = ScrollPosition(edge: .top)
-        #if SUWOP_VRT && !SUWOP_GALLERY_PERFORMANCE
-            @Environment(\.vrtThumbnailObservation) private var thumbnailObservation
-        #endif
+    @ViewBuilder private func rows(_ screen: PhotoGridScreen) -> some View {
+        if window.grouping == .all {
+            uniformRows(screen)
+        } else {
+            LazyVStack(spacing: PhotoGridMetrics.spacing) {
+                ForEach(0 ..< window.rowCount, id: \.self) { row in
+                    line(row, edge: screen.metrics.edge).id(row).background {
+                        if selecting {
+                            RowPlace(row: row, place: place)
+                        }
+                    }
+                }
+            }.scrollTargetLayout()
+        }
+    }
 
-        var body: some View {
-            GeometryReader { geometry in
-                let metrics = PhotoGridMetrics(width: geometry.size.width, density: density)
-                let count = metrics.columns
-                let edge = metrics.edge
-                ScrollViewReader { reader in
-                    ScrollView {
-                        if window.grouping == .all {
-                            uniformRows(edge: edge, height: geometry.size.height)
-                        } else {
-                            LazyVStack(spacing: 2) {
-                                ForEach(0 ..< window.rowCount, id: \.self) { row in
-                                    line(row, edge: edge).id(row)
-                                }
-                            }.scrollTargetLayout()
-                        }
-                    }
-                    .scrollPosition($position)
-                    .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.01) { rows in
-                        if window.grouping != .all {
-                            window.show(rows)
-                        }
-                    }
-                    .onScrollGeometryChange(for: Int.self) { max(0, Int($0.visibleRect.minY / (edge + 2)))
-                    } action: { _, row in
-                        current = row
-                        window.approach(row)
-                    }
-                    .onChange(of: count, initial: true) { _, count in window.resize(count) }
-                    .onChange(of: model.galleryNavigation.returnCursor?.id) { _, _ in
-                        guard window === model.gallery,
-                              let cursor = model.galleryNavigation.returnCursor else { return }
-                        Task {
-                            let row = await window.row(for: cursor)
-                            guard window === model.gallery,
-                                  model.galleryNavigation.returnCursor?.id == cursor.id else { return }
-                            if let row {
-                                if window.grouping == .all {
-                                    let top = CGFloat(row - 1) * (edge + 2)
-                                    position.scrollTo(y: max(0, top - (geometry.size.height - edge) / 2))
-                                } else {
-                                    reader.scrollTo(row, anchor: .center)
+    /// Row zero is an empty section header in the ungrouped grid. Represent
+    /// the remaining offscreen rows with space, without a scroll target per row.
+    private func uniformRows(_ screen: PhotoGridScreen) -> some View {
+        let metrics = screen.metrics
+        let total = max(0, window.rowCount - 1)
+        let capacity = metrics.rows(filling: screen.full)
+        let first = min(current, max(0, total - capacity))
+        let end = min(total, first + capacity + 1)
+        let visible = (first + 1) ..< (end + 1)
+        return VStack(spacing: 0) {
+            Color.clear.frame(height: CGFloat(first) * metrics.stride)
+            VStack(spacing: PhotoGridMetrics.spacing) {
+                ForEach(visible, id: \.self) { row in
+                    line(row, edge: metrics.edge)
+                }
+            }
+            Color.clear.frame(height: CGFloat(total - end) * metrics.stride)
+        }
+        .onChange(of: Viewport(window: window, rows: visible), initial: true) { _, viewport in
+            window.show(Array(viewport.rows))
+        }
+    }
+
+    @ViewBuilder private func line(_ row: Int, edge: CGFloat) -> some View {
+        if let band = window.band(at: row), row == band.id {
+            if window.grouping != .all {
+                PhotoDayHeader(section: band.section, sort: window.spec.sort, selecting: selecting) { selectDay(band) }
+            }
+        } else {
+            HStack(spacing: PhotoGridMetrics.spacing) {
+                ForEach(0 ..< window.width, id: \.self) { column in
+                    if let tile = window.drawnTile(row: row, column: column) {
+                        PhotoTileButton(
+                            model: model,
+                            tile: tile,
+                            framing: framing,
+                            selected: isSelected(tile),
+                            selecting: selecting,
+                            sort: window.spec.sort,
+                            beginSelection: beginSelection,
+                            tap: tap
+                        ).frame(width: edge, height: edge)
+                        #if SUWOP_GALLERY_PERFORMANCE
+                            .onAppear {
+                                if row == window.rowCount - 1 {
+                                    GalleryTiles.reachedEnd = true
                                 }
                             }
-                            model.galleryNavigation.returnCursor = nil
-                        }
-                    }
-                    #if SUWOP_VRT && !SUWOP_GALLERY_PERFORMANCE
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
-                        thumbnailObservation?(.viewport($0))
-                    }
-                    #endif
-                    .overlay(alignment: .trailing) {
-                        if window.rowCount > 30 {
-                            Slider(
-                                value: Binding(
-                                    get: { Double(min(current, window.rowCount - 1)) },
-                                    set: { value in
-                                        if window.grouping == .all {
-                                            position.scrollTo(y: value.rounded(.down) * (edge + 2))
-                                        } else {
-                                            reader.scrollTo(Int(value), anchor: .top)
-                                        }
-                                    }
-                                ),
-                                in: 0 ... Double(max(
-                                    1,
-                                    window.rowCount - 1
-                                ))
-                            )
-                            .frame(width: 160).rotationEffect(.degrees(90)).frame(width: 28)
-                            .accessibilityLabel("写真の位置")
-                        }
-                    }
-                    .overlay {
-                        if let failure = window.failure {
-                            Text(failure)
-                        } else if window.layout?.total == 0 {
-                            GalleryEmptyResults(model: model)
-                        }
-                    }
-                }
-            }
-        }
-
-        /// Row zero is an empty section header in the ungrouped grid. Represent
-        /// the remaining offscreen rows with space, without a scroll target per row.
-        private func uniformRows(edge: CGFloat, height: CGFloat) -> some View {
-            let stride = edge + 2
-            let total = max(0, window.rowCount - 1)
-            let capacity = max(1, Int((height / stride).rounded(.up)))
-            let first = min(current, max(0, total - capacity))
-            let end = min(total, first + capacity + 1)
-            let visible = (first + 1) ..< (end + 1)
-            return VStack(spacing: 0) {
-                Color.clear.frame(height: CGFloat(first) * stride)
-                VStack(spacing: 2) {
-                    ForEach(visible, id: \.self) { row in
-                        line(row, edge: edge)
-                    }
-                }
-                Color.clear.frame(height: CGFloat(total - end) * stride)
-            }
-            .onChange(of: visible, initial: true) { _, rows in
-                window.show(Array(rows))
-            }
-        }
-
-        @ViewBuilder private func line(_ row: Int, edge: CGFloat) -> some View {
-            if let band = window.band(at: row), row == band.id {
-                if window.grouping != .all {
-                    HStack {
-                        Text(heading(band)).font(.headline)
-                        Spacer()
-                        Text("\(band.section.count) 枚").font(.caption).foregroundStyle(.secondary)
-                    }.padding(.horizontal, 12).padding(.vertical, 10).background(.regularMaterial)
-                }
-            } else {
-                HStack(spacing: 2) {
-                    ForEach(0 ..< window.width, id: \.self) { column in
-                        if let tile = window.tile(row: row, column: column) {
-                            let active = selected?(tile) ?? tile.selected
-                            Button { tap(tile) } label: {
-                                TileImage(photo: tile, model: model, selected: active, selecting: selecting)
-                                    .accessibilityElement(children: .ignore)
-                            }.buttonStyle(.plain).frame(width: edge, height: edge)
-                            #if SUWOP_GALLERY_PERFORMANCE
-                                .onAppear {
-                                    if row == window.rowCount - 1 {
-                                        GalleryTiles.reachedEnd = true
-                                    }
-                                }
-                            #endif
-                                .accessibilityLabel(tile.presence.title)
-                                .accessibilityIdentifier("photo-\(tile.candidate?.assetID ?? tile.preview.key.assetID)")
-                                .accessibilityAddTraits(active ? .isSelected : [])
-                                .accessibilityActions {
-                                    if let beginSelection {
-                                        Button("写真を選択") { beginSelection()
-                                            model.select(tile, selected: true)
-                                        }
-                                    }
-                                }
-                                .contextMenu {
-                                    if let beginSelection {
-                                        Button("写真を選択", systemImage: "checkmark.circle") {
-                                            beginSelection()
-                                            model.select(tile, selected: true)
-                                        }
-                                        let favorite = tile.badges & 1 != 0
-                                        Button(
-                                            favorite ? "お気に入りから削除" : "お気に入りに追加",
-                                            systemImage: favorite ? "heart.slash" : "heart"
-                                        ) {
-                                            Task { await model.toggleFavorite(tile) }
-                                        }.modifier(DisabledWhileBusy(model: model))
-                                        if !selecting {
-                                            Button(
-                                                "写真を表示",
-                                                systemImage: "arrow.up.left.and.arrow.down.right"
-                                            ) { tap(tile) }
-                                        }
-                                    }
-                                }
-                        } else {
-                            Color.clear.frame(width: edge, height: edge)
-                        }
-                    }
-                }.frame(height: edge)
-            }
-        }
-
-        private func heading(_ band: PhotoWindow.Band) -> String {
-            guard let instant = band.section.start.instant else { return "撮影日不明" }
-            let date = Date(timeIntervalSince1970: instant)
-            switch window.grouping {
-            case .years: return date.formatted(.dateTime.year())
-            case .months: return date.formatted(.dateTime.year().month())
-            default: return date.formatted(date: .long, time: .omitted)
-            }
-        }
-    }
-
-    private struct GalleryEmptyResults: View {
-        @ObservedObject var model: LibraryModel
-
-        var body: some View {
-            if !model.isBusy {
-                ContentUnavailableView("写真が見つかりません", systemImage: "magnifyingglass")
-            }
-        }
-    }
-
-    struct TileImage: View {
-        let photo: PhotoTile
-        @ObservedObject var model: LibraryModel
-        let selected: Bool
-        let selecting: Bool
-
-        var body: some View {
-            TileContent(
-                photo: photo,
-                model: model,
-                selected: selected,
-                selecting: selecting,
-                identifier: model.tileID(photo.preview),
-                selectedProof: model.ordinarySelected.descriptor(for: photo.preview.key),
-                pairProof: model.ordinaryLivePairImages.descriptor(for: photo.preview.key)
-            )
-        }
-    }
-
-    /// Pass every presentation input by value so unrelated model publications
-    /// can leave geometry, raster and badge layout intact.
-    private struct TileContent: View {
-        let photo: PhotoTile
-        let model: LibraryModel
-        let selected: Bool
-        let selecting: Bool
-        let identifier: String
-        let selectedProof: OrdinarySelectedPresentation?
-        let pairProof: PairPresentation?
-        @Environment(\.protectionSceneID) private var sceneID
-        #if SUWOP_VRT && !SUWOP_GALLERY_PERFORMANCE
-            @Environment(\.vrtThumbnailObservation) private var thumbnailObservation
-        #endif
-        @State private var image: PlatformImage?
-        @State private var imageIdentifier = ""
-        private var readOnly: Bool {
-            selectedProof != nil || pairProof != nil
-        }
-
-        var body: some View {
-            GeometryReader { geometry in
-                ZStack(alignment: .bottomLeading) {
-                    Rectangle().fill(.secondary.opacity(0.15))
-                    if let proof = selectedProof, let sceneID {
-                        OrdinarySelectedRasterView(
-                            session: model.ordinarySelected,
-                            key: proof.key,
-                            sceneID: sceneID,
-                            kind: .thumbnail
-                        ) { image in
-                            platformImage(image).resizable().scaledToFill().frame(
-                                width: geometry.size.width, height: geometry.size.height
-                            ).clipped()
-                        }
-                    } else if let proof = pairProof, let sceneID {
-                        OrdinaryLivePairRasterView(
-                            session: model.ordinaryLivePairImages,
-                            key: proof.parentKey,
-                            sceneID: sceneID,
-                            kind: .thumbnail
-                        ) { image in
-                            platformImage(image).resizable().scaledToFill().frame(
-                                width: geometry.size.width,
-                                height: geometry.size.height
-                            ).clipped()
-                                .accessibilityIdentifier("ordinaryLivePairThumbnail")
-                        }
-                    } else if let image, imageIdentifier == model.tileID(photo.preview) {
-                        platformImage(image).resizable().scaledToFill().frame(
-                            width: geometry.size.width,
-                            height: geometry.size.height
-                        ).clipped()
-                        #if os(macOS)
-                            .preference(key: GalleryRasterReady.self, value: true)
-                        #endif
-                        #if SUWOP_GALLERY_PERFORMANCE
-                        .onAppear { GalleryTiles.appeared(String(photo.id)) }
-                        #elseif SUWOP_VRT
-                        .onAppear { thumbnailObservation?(.raster(String(photo.id), true)) }
-                        .onDisappear { thumbnailObservation?(.raster(String(photo.id), false)) }
                         #endif
                     } else {
-                        Image(systemName: "photo").frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .foregroundStyle(.secondary)
-                    }
-                    HStack(spacing: 4) {
-                        if photo.badges & 1 != 0 {
-                            Image(systemName: "heart.fill")
-                        }
-                        if photo.playback == .live {
-                            Image(systemName: "livephoto")
-                        } else if photo.playback == .video {
-                            Image(systemName: "video.fill")
-                        }
-                        if photo.badges & 8 != 0 {
-                            Text(verbatim: photo.badges & 32 != 0 ? "RAW+JPEG" : "RAW")
-                                .bold().lineLimit(1).minimumScaleFactor(0.6).layoutPriority(1)
-                        }
-                        if readOnly {
-                            Text("表示のみ")
-                        }
-                        Spacer()
-                        if photo.presence == .both {
-                            Image(systemName: "checkmark.icloud.fill")
-                        }
-                        if selecting {
-                            Image(systemName: selected ? "checkmark.circle.fill" : "circle").font(.title3)
-                                .foregroundStyle(selected ? Color.accentColor : .white)
-                        }
-                    }.font(.caption2).foregroundStyle(.white).shadow(color: .black, radius: 2).padding(6)
-                    if selected {
-                        Rectangle().fill(.white.opacity(0.16)).allowsHitTesting(false)
-                    }
-                }.clipped()
-            }.aspectRatio(1, contentMode: .fit)
-                .contentShape(Rectangle())
-            #if SUWOP_VRT && !SUWOP_GALLERY_PERFORMANCE
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-                    thumbnailObservation?(.tileFrame(String(photo.id), frame))
-                }
-                .onDisappear { thumbnailObservation?(.tileRemoved(String(photo.id))) }
-            #endif
-                .task(id: identifier) {
-                    image = nil
-                    guard !readOnly, identifier == model.tileID(photo.preview) else { return }
-                    let loaded = try? await model.thumbnail(photo.preview)
-                    if !Task.isCancelled, identifier == model.tileID(photo.preview) {
-                        imageIdentifier = identifier
-                        image = loaded
+                        PhotoPlaceholder().opacity(window.hasPhoto(row: row, column: column) ? 1 : 0)
+                            .frame(width: edge, height: edge)
                     }
                 }
+            }.frame(height: edge)
         }
     }
-#endif
+}
+
+private extension WindowedPhotoGrid {
+    var isLong: Bool {
+        window.rowCount > 30
+    }
+
+    func isSelected(_ tile: PhotoTile) -> Bool {
+        selected?(tile) ?? tile.selected
+    }
+
+    func choose(_ tiles: [PhotoTile], _ selected: Bool) {
+        if let select {
+            select(tiles, selected)
+        } else {
+            model.select(tiles, selected: selected)
+        }
+    }
+
+    func selectDay(_ band: PhotoWindow.Band) {
+        let cleared = model.choice.cleared
+        place.choosing?.cancel()
+        place.choosing = Task {
+            guard let tiles = try? await window.tiles(in: band), !Task.isCancelled,
+                  cleared == model.choice.cleared else { return }
+            choose(tiles, !tiles.allSatisfy(isSelected))
+        }
+    }
+
+    /// Other photos can take over the same scroll view. A new one makes the system build the bars again.
+    func start(_ screen: PhotoGridScreen) {
+        window.resize(screen.metrics.columns)
+        place.jump?.cancel()
+        place.stopChoosing()
+        place.edge = 0
+        position.scrollTo(edge: .top)
+        navigation?.passed(nil, showsDay: true)
+    }
+
+    func scroll(toEdge y: CGFloat) {
+        position.scrollTo(y: max(0, y))
+    }
+
+    func show(_ top: CGFloat, in screen: PhotoGridScreen) {
+        let above = top - place.edge
+        if above < 0 || above + screen.metrics.edge > screen.height {
+            scroll(toEdge: top - (screen.height - screen.metrics.edge) / 2)
+        }
+    }
+
+    func top(of row: Int, metrics: PhotoGridMetrics) -> CGFloat {
+        headerHeight + CGFloat(row - 1) * metrics.stride
+    }
+
+    func scrubber(_ screen: PhotoGridScreen) -> some View {
+        TimelineScrubber(
+            window: window,
+            row: current,
+            lastRow: max(1, window.rowCount - screen.metrics.rows(filling: screen.height)),
+            moving: moving
+        ) { target in
+            switch target {
+            case let .row(row) where window.grouping == .all:
+                scroll(toEdge: row == 0 ? 0 : top(of: row + 1, metrics: screen.metrics))
+            case let .row(row): position.scrollTo(id: row, anchor: .top)
+            case let .month(start):
+                place.jump?.cancel()
+                place.jump = Task {
+                    if let row = await window.row(for: start), !Task.isCancelled, let band = window.band(at: row) {
+                        position.scrollTo(id: band.id, anchor: .top)
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 8)
+    }
+
+    func pass(_ screen: PhotoGridScreen) {
+        guard let navigation else { return }
+        let hidden = place.edge - headerHeight
+        let row = window.grouping == .all ? 1 + max(0, Int(hidden / screen.metrics.stride)) : current + 1
+        if hidden < screen.metrics.edge {
+            navigation.passed(nil, showsDay: true)
+        } else if let tile = window.tile(row: row, column: 0) ?? window.visibleTile {
+            navigation.passed(tile.cursor, showsDay: true)
+        }
+    }
+
+    func reflow(from previous: PhotoGridMetrics, to next: PhotoGridMetrics) {
+        window.resize(next.columns)
+        let point = place.pinch ?? .zero
+        place.pinch = nil
+        guard previous != next, place.edge > headerHeight || point != .zero else { return }
+        if window.grouping == .all {
+            let y = place.edge + point.y - headerHeight
+            let index = max(0, Int(y / previous.stride)) * previous.columns + previous.column(at: point.x)
+            let row = 1 + index / next.columns
+            scroll(toEdge: top(of: row, metrics: next) - point.y)
+        } else if let first = navigation?.first ?? window.visibleTile?.cursor {
+            Task {
+                if let row = await window.row(for: first) {
+                    position.scrollTo(id: row, anchor: .top)
+                }
+            }
+        }
+    }
+
+    var pinch: some Gesture {
+        MagnifyGesture(minimumScaleDelta: 0.05).onChanged { value in
+            guard let next = PhotoGridMetrics.density(from: density, magnified: value.magnification / pinched)
+            else { return }
+            pinched = value.magnification
+            place.pinch = value.startLocation
+            density = next
+        }.onEnded { _ in pinched = 1 }
+    }
+
+    func arrive(_ screen: PhotoGridScreen) async {
+        guard let navigation, let destination = navigation.destination(for: window),
+              window.layout != nil else { return }
+        let row = await window.row(for: destination.cursor)
+        guard !Task.isCancelled, navigation.destination == destination, row != nil || !window.isOutdated
+        else { return }
+        if let row, window.grouping == .all {
+            let top = top(of: row, metrics: screen.metrics)
+            if destination.atTop {
+                scroll(toEdge: top)
+            } else {
+                show(top, in: screen)
+            }
+        } else if let row {
+            let target = destination.atTop ? window.band(at: row)?.id ?? row : row
+            position.scrollTo(id: target, anchor: destination.atTop ? .top : .center)
+        }
+        navigation.arrived()
+    }
+
+    func sweep(at location: CGPoint?, screen: PhotoGridScreen) {
+        guard let location else { return place.endSweep() }
+        cover(location, screen: screen)
+        place.follow(location, height: screen.height) { finger, speed in
+            scroll(toEdge: place.edge + speed)
+            cover(finger, screen: screen)
+        }
+    }
+
+    func cover(_ location: CGPoint, screen: PhotoGridScreen) {
+        let metrics = screen.metrics
+        let row: Int? = if window.grouping == .all {
+            metrics.row(at: place.edge + location.y - headerHeight)
+        } else {
+            place.row(at: location.y)
+        }
+        place.sweep(
+            to: row.map { $0 * metrics.columns + metrics.column(at: location.x) },
+            tile: { window.tile(row: $0 / metrics.columns, column: $0 % metrics.columns) },
+            isSelected: isSelected,
+            select: choose
+        )
+    }
+}
+
+extension WindowedPhotoGrid where Header == EmptyView {
+    init(
+        model: LibraryModel,
+        window: PhotoWindow,
+        selecting: Bool,
+        selected: ((PhotoTile) -> Bool)? = nil,
+        select: (([PhotoTile], Bool) -> Void)? = nil,
+        beginSelection: (() -> Void)? = nil,
+        navigation: GalleryNavigation? = nil,
+        tap: @escaping (PhotoTile) -> Void
+    ) {
+        self.init(
+            model: model,
+            window: window,
+            selecting: selecting,
+            selected: selected,
+            select: select,
+            beginSelection: beginSelection,
+            navigation: navigation,
+            tap: tap,
+            header: { _, _ in EmptyView() }
+        )
+    }
+}
+
+/// Reads where a row is while a drag can select photos.
+private struct RowPlace: View {
+    let row: Int
+    let place: PhotoGridPlace
+
+    var body: some View {
+        Color.clear
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(PhotoGridPlace.space)) } action: {
+                place.rows[row] = $0
+            }
+            .onDisappear { place.rows[row] = nil }
+    }
+}
+
+private struct PhotoDayHeader: View {
+    let section: DateSection
+    let sort: PhotoSort
+    let selecting: Bool
+    let selectDay: () -> Void
+
+    var body: some View {
+        HStack {
+            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+            Spacer()
+            if selecting {
+                Button("この日を選択", action: selectDay).font(.subheadline)
+            } else {
+                Text("\(section.count.formatted()) 枚").font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 16).padding(.top, 18).padding(.bottom, 8)
+    }
+
+    private var title: String {
+        guard let instant = section.start.instant else { return sort.unknownDate }
+        return Date(timeIntervalSince1970: instant).formatted(.dateTime.year().month().day().weekday())
+    }
+}
+
+struct GalleryEmptyResults: View {
+    @ObservedObject var model: LibraryModel
+    let window: PhotoWindow
+
+    var body: some View {
+        if !model.isBusy {
+            ContentUnavailableView {
+                Label("写真が見つかりません", systemImage: "magnifyingglass")
+            } actions: {
+                if window == model.gallery, model.libraryBrowse.isFiltered {
+                    Button("絞り込みを解除") { model.show(model.libraryBrowse.unfiltered) }
+                } else if window == model.gallery, model.libraryBrowse.hidesScreenshots {
+                    Button("スクリーンショットを表示") {
+                        var next = model.libraryBrowse
+                        next.hidesScreenshots = false
+                        model.show(next)
+                    }
+                }
+            }
+        }
+    }
+}

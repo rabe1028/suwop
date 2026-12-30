@@ -155,7 +155,8 @@ impl Session {
             } else {
                 json!({"albumIds":[id]})
             };
-            let (items, more) = pages.fetch(self, ctx, body).await?;
+            let (rows, more) = pages.fetch(self, ctx, body).await?;
+            let items = super::search::decode(rows)?;
             for item in items {
                 // Membership metadata is also used to verify writes involving
                 // private Live resources. It does not authorize content reads;

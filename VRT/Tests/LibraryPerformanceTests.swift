@@ -38,7 +38,7 @@ import XCTest
         snapshot = RuntimeSnapshot(revision: 3, view: view)
         snapshot.query = query
         model.publish(snapshot)
-        for _ in 0 ..< 200 where model.gallery?.layout == nil {
+        for _ in 0 ..< 200 where model.gallery === window {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertEqual(model.gallery?.layout?.total, 0)

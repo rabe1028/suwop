@@ -105,7 +105,20 @@ impl ReadTx<'_> {
         {
             all.receipts.push(serde_json::from_str(&body?)?);
         }
-        self.matches(all.rows(zone(self.db)?))
+        for (pk, _, facts) in all.keys.values() {
+            if !crate::facets::matches(self.db, *pk, &facts.facets())? {
+                return Ok(false);
+            }
+        }
+        let stray: bool = self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM facet WHERE NOT EXISTS(
+                 SELECT 1 FROM asset_facet WHERE facet_id=facet.id))
+             OR EXISTS(SELECT 1 FROM asset_facet x JOIN asset a ON a.pk=x.asset_pk
+                 WHERE NOT a.eligible)",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(!stray && self.matches(all.rows(zone(self.db)?))?)
     }
     pub(crate) fn matches(&self, mut expected: Vec<Photo>) -> Result<bool> {
         if self
@@ -124,7 +137,7 @@ impl ReadTx<'_> {
         }
         expected.sort_unstable_by_key(|p| p.id);
         let mut stmt = self.db.prepare_cached(
-            "SELECT p.*, t.text, t.ungated_text
+            "SELECT p.*, t.text, t.ungated_text, t.contents, t.ungated_contents
              FROM photo p LEFT
              JOIN photo_text t ON t.photo_id=p.id ORDER BY p.id",
         )?;
@@ -151,8 +164,12 @@ impl ReadTx<'_> {
                 flags: r.get(9)?,
                 ungated_flags: r.get(10)?,
                 playback: r.get(11)?,
-                text: r.get(12)?,
-                ungated_text: r.get(13)?,
+                added: r.get(12)?,
+                ungated_added: r.get(13)?,
+                text: r.get(14)?,
+                ungated_text: r.get(15)?,
+                contents: r.get(16)?,
+                ungated_contents: r.get(17)?,
             };
             if p != actual || p.members.len().cast_signed() != r.get::<_, isize>(1)? {
                 return Ok(false);

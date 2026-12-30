@@ -1273,6 +1273,7 @@ fn ambiguous_actual_protect_write_cannot_be_overwritten_by_unrelated_work_before
         Event::Refresh {
             permission: false,
             now: 2.0,
+            time_zone: None,
         },
         Event::SetFavorite {
             keys: vec![unrelated_key.clone()],
@@ -1702,16 +1703,20 @@ fn protection_removes_every_ordinary_query_path() -> Result<(), Box<dyn std::err
                 assert_eq!(page.tiles.len(), usize::from(visible));
             }
             assert_eq!(
-                PhotoTiles { ids: vec![id] }
-                    .read(tx, &session, 0)?
-                    .tiles
-                    .len(),
+                PhotoTiles {
+                    ids: vec![id],
+                    spec: None
+                }
+                .read(tx, &session, 0)?
+                .tiles
+                .len(),
                 usize::from(visible)
             );
             let hits = SemanticHits {
                 model_key: "fixture".into(),
                 vector: vec![1., 0.],
                 limit: 10,
+                spec: None,
             }
             .read(tx, &session, 0)?;
             assert_eq!(hits.len(), usize::from(visible));

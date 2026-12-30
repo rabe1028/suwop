@@ -1,8 +1,8 @@
 use crate::{fixture::CatalogFixture, model::*, *};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::Arc};
 type Test = std::result::Result<(), Box<dyn std::error::Error>>;
 
-fn asset(p: Provider, id: usize) -> StoredAsset {
+pub(crate) fn asset(p: Provider, id: usize) -> StoredAsset {
     let name = format!("image-{id}");
     StoredAsset {
         key: AssetKey {
@@ -34,7 +34,7 @@ fn asset(p: Provider, id: usize) -> StoredAsset {
         deletion_blockers: vec![],
     }
 }
-fn snapshot(a: StoredAsset) -> LibrarySnapshot {
+pub(crate) fn snapshot(a: StoredAsset) -> LibrarySnapshot {
     LibrarySnapshot {
         provider: a.key.provider,
         scope: a.key.scope.clone(),
@@ -43,7 +43,7 @@ fn snapshot(a: StoredAsset) -> LibrarySnapshot {
         assets: vec![a],
     }
 }
-fn put(tx: &mut WriteTx<'_>, a: &StoredAsset) -> Result<()> {
+pub(crate) fn put(tx: &mut WriteTx<'_>, a: &StoredAsset) -> Result<()> {
     let scope = tx.scope(a.key.provider, &a.key.scope)?;
     tx.upsert_assets(scope, std::slice::from_ref(a), Upsert::Verified)?;
     Ok(())
@@ -756,14 +756,18 @@ fn analysis_jobs_and_revisions_rollback_together() -> Test {
     c.read(|tx| {
         assert_eq!(
             tx.db
-                .query_row("SELECT state FROM jobs WHERE revision='1'", [], |r| r
-                    .get::<_, String>(0))?,
+                .query_row("SELECT state FROM jobs ORDER BY id LIMIT 1", [], |r| r
+                    .get::<_, String>(
+                    0
+                ))?,
             "obsolete"
         );
         assert_eq!(
-            tx.db
-                .query_row("SELECT state FROM jobs WHERE revision='2'", [], |r| r
-                    .get::<_, String>(0))?,
+            tx.db.query_row(
+                "SELECT state FROM jobs WHERE revision=(SELECT analysis_revision FROM asset)",
+                [],
+                |r| r.get::<_, String>(0)
+            )?,
             "awaiting"
         );
         assert_eq!(
@@ -888,29 +892,29 @@ fn retained_analysis_jobs_never_attach_to_a_replacement_asset() -> Test {
             "INSERT INTO models VALUES('m','{}',NULL,1);
             INSERT INTO generations VALUES(1,'m','{}',1,'ready',NULL);
             INSERT INTO shards VALUES(1,1,'ready');
-            INSERT INTO jobs SELECT 1,1,analysis_id,revision,'done',1,NULL FROM asset;",
+            INSERT INTO jobs SELECT 1,1,scope_id,analysis_id,analysis_revision,'done',1,NULL FROM asset;",
         )?;
         tx.remove_assets(&[a.key])?;
         put(tx, &b)?;
-        let keys = tx
-            .db
-            .query_row("SELECT count(*) FROM analysis_asset_keys", [], |r| {
-                r.get::<_, i64>(0)
-            })?;
-        assert_eq!(keys, 2);
         let stale = tx
             .db
             .query_row("SELECT state FROM jobs WHERE id=1", [], |r| {
                 r.get::<_, String>(0)
             })?;
         assert_eq!(stale, "obsolete");
-        tx.db.execute("UPDATE jobs SET shard=NULL WHERE id=1", [])?;
-        let key: String = tx
-            .db
-            .query_row("SELECT json FROM analysis_asset_keys", [], |r| r.get(0))?;
-        assert_eq!(serde_json::from_str::<AssetKey>(&key)?, b.key);
+        let attached: i64 = tx.db.query_row(
+            "SELECT count(*) FROM jobs WHERE asset=(SELECT analysis_id FROM asset)",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(attached, 1);
         Ok(())
     })?;
+    let pending = c.read(|tx| tx.pending_embeddings("m", 2))?;
+    let [(_, _, waiting)] = pending.as_slice() else {
+        return Err("one asset waits for its analysis".into());
+    };
+    assert_eq!(waiting.key, b.key);
     Ok(())
 }
 
@@ -922,7 +926,7 @@ fn timeline_anchors_match_ordered_iteration_across_undated_boundary() -> Test {
         c.write(|tx| {
             tx.db.execute("DELETE FROM photo", [])?;
             tx.db.execute("WITH RECURSIVE t(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM t WHERE n<12300)
-                INSERT INTO photo SELECT n,1,0,1,0,n,CASE WHEN n<=? THEN n%3 END,NULL,'',0,0,0 FROM t",[dated])?;
+                INSERT INTO photo SELECT n,1,0,1,0,n,CASE WHEN n<=? THEN n%3 END,NULL,'',0,0,0,NULL,NULL FROM t",[dated])?;
             tx.db.execute("UPDATE photo_stat SET total=12300 WHERE gated=0",[])?;
             Ok(())
         })?;
@@ -978,7 +982,7 @@ fn timeline_anchors_match_ordered_iteration_across_undated_boundary() -> Test {
                 },
                 Criteria {
                     apple_ok: true,
-                    by_name: true,
+                    order: crate::browse::Order::Name,
                     ..Criteria::default()
                 },
             ] {
@@ -1211,5 +1215,66 @@ fn album_refresh_retains_unchanged_members_but_replaces_order_and_removals() -> 
         assert_eq!(tx.read().members(id, 0)?, Vec::<String>::new());
         Ok(())
     })?;
+    Ok(())
+}
+
+/// 08:30 on 1 June in Tokyo, while it is still 31 May in UTC.
+const EARLY_JUNE: f64 = 1_780_270_200.;
+
+fn days(c: &Catalog) -> Result<BTreeSet<Option<i64>>> {
+    c.read(|tx| {
+        Ok(tx
+            .db
+            .prepare("SELECT local_day FROM photo")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    })
+}
+
+fn is_consistent(c: &Catalog) -> Result<bool> {
+    c.read(|tx| Ok(tx.integrity_check()? && tx.matches_rebuild()?))
+}
+
+fn library_of_one_morning(count: usize) -> std::result::Result<Arc<Catalog>, CommitError> {
+    let c = Catalog::open_temp()?;
+    c.write(|tx| {
+        for id in 0..count {
+            let mut photo = asset(Provider::Immich, id);
+            photo.captured_at = Some(EARLY_JUNE);
+            put(tx, &photo)?;
+        }
+        Ok(())
+    })?;
+    Ok(c)
+}
+
+#[test]
+fn days_begin_at_midnight_where_the_device_is() -> Test {
+    let c = library_of_one_morning(1)?;
+    assert_eq!(days(&c)?, BTreeSet::from([Some(20_260_531)]));
+    c.set_timeline_zone("Asia/Tokyo")?;
+    assert_eq!(days(&c)?, BTreeSet::from([Some(20_260_601)]));
+    assert!(is_consistent(&c)?);
+
+    let dated = c.seq();
+    c.set_timeline_zone("Asia/Tokyo")?;
+    assert_eq!(c.seq(), dated);
+    c.set_timeline_zone("Mars/Olympus")?;
+    assert_eq!(c.seq(), dated);
+    Ok(())
+}
+
+#[test]
+fn one_commit_dates_the_whole_library() -> Test {
+    let c = library_of_one_morning(600)?;
+    let before = c.seq();
+    c.fail_commit(1, CommitError::Rejected(StoreError::Storage))?;
+    assert!(c.set_timeline_zone("Asia/Tokyo").is_err());
+    assert_eq!(days(&c)?, BTreeSet::from([Some(20_260_531)]));
+
+    c.set_timeline_zone("Asia/Tokyo")?;
+    assert_eq!(c.seq().0, before.0 + 1);
+    assert_eq!(days(&c)?, BTreeSet::from([Some(20_260_601)]));
+    assert!(is_consistent(&c)?);
     Ok(())
 }

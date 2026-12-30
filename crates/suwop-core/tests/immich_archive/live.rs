@@ -176,6 +176,7 @@ fn ordinary_roundtrip(media: FixtureMedia) -> Result<(), String> {
             Event::Refresh {
                 permission: false,
                 now: now()?,
+                time_zone: None,
             },
         )?;
         assert!(core.view().ordinary_content_keys.contains(&key));
@@ -194,6 +195,7 @@ fn refresh_initial_hint(
         Event::Refresh {
             permission: false,
             now: now()?,
+            time_zone: None,
         },
     )?;
     assert_eq!(shell.writes, 0);
@@ -398,6 +400,7 @@ fn recover_scan_revision_race(
             Event::Refresh {
                 permission: false,
                 now: now()?,
+                time_zone: None,
             },
         )?;
         assert_eq!(shell.writes, writes);

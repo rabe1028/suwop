@@ -114,6 +114,10 @@ private actor WindowSource: WindowReading {
         return TilePage(seq: seq, tiles: tiles)
     }
 
+    func tiles(_: PhotoTiles) throws -> TilePage {
+        throw SuwopError("Unreadable")
+    }
+
     func delta(_ input: WindowDelta) async -> WindowDeltaReply {
         if input.spec.query == "race" {
             await withCheckedContinuation { delayedRows = $0 }

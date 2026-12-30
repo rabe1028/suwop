@@ -129,7 +129,7 @@ transitions:
       - {wait: {role: button, id: photo-33333333-3333-4333-8333-333333333333}}
       - {tap: {role: button, id: galleryOptions}}
       - {tap: {role: button, id: recordsMenu}}
-      - {tap: {role: button, label: Immich のアーカイブ変更記録}}
+      - {tap: {role: button, label: Immich のアーカイブ}}
       - {wait: {role: button, id: closeImmichArchive}}
       - wait: {role: staticText, label: 表示先を変更しました。}
         expect: [{role: staticText, label: "最後に確認した表示先: アーカイブ"}]
@@ -175,7 +175,7 @@ transitions:
       - {wait: {role: button, id: photo-33333333-3333-4333-8333-333333333333}}
       - {tap: {role: button, id: galleryOptions}}
       - {tap: {role: button, id: recordsMenu}}
-      - {tap: {role: button, label: Immich のアーカイブ変更記録}}
+      - {tap: {role: button, label: Immich のアーカイブ}}
       - {wait: {role: button, id: closeImmichArchive}}
       - wait: {role: staticText, label: 表示先を変更しました。}
         expect: [{role: staticText, label: "最後に確認した表示先: タイムライン"}]

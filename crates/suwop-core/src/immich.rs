@@ -1,4 +1,5 @@
 mod embedded;
+pub(crate) mod facts;
 mod full_sync;
 mod metadata_edit;
 mod search;
@@ -144,6 +145,7 @@ pub struct ListingPages {
     view: Option<&'static str>,
     pages: search::SearchPages,
     sync: full_sync::FullSync,
+    facts: facts::ListedFacts,
 }
 impl ListingPages {
     #[must_use]
@@ -153,7 +155,13 @@ impl ListingPages {
             view: Some("timeline"),
             pages: search::SearchPages::default(),
             sync: full_sync::FullSync::Initial,
+            facts: facts::ListedFacts::default(),
         }
+    }
+
+    /// What the last page said about its assets, by their IDs.
+    pub(crate) fn take_facts(&mut self) -> facts::ListedFacts {
+        std::mem::take(&mut self.facts)
     }
 }
 
@@ -352,8 +360,13 @@ impl Session {
         Ok(fresh)
     }
     /// Metadata-only refinement for a freshly enumerated exact owned asset.
-    /// Search omits stack knowledge even when it includes stacked members.
-    pub(crate) async fn hydrate_stack(&self, ctx: &Context, asset: &mut Asset) {
+    /// Search omits stack knowledge even when it includes stacked members, and it omits tags.
+    /// Returns the keywords of the same revision.
+    pub(crate) async fn read_details(
+        &self,
+        ctx: &Context,
+        asset: &mut Asset,
+    ) -> Option<Vec<String>> {
         if asset.stack == crate::domain::ImmichStackState::Unstacked
             || asset.stack.membership.is_some()
             || asset.owner_id != self.user_id
@@ -362,22 +375,19 @@ impl Session {
             || valid_id(&asset.id).is_err()
             || self.check_content_guard().is_err()
         {
-            return;
+            return None;
         }
         let mut request = self.request(&format!("assets/{}", asset.id), "GET", None);
         // This exact metadata request may precede publication of a new catalog key.
         // It cannot be reused for original/thumbnail reads or arbitrary paths.
         request.ordinary_content_authorization = None;
         let response: Result<HttpResponse, _> = io(ctx, ShellOperation::Http(request)).await;
-        if self.check_content_guard().is_err() {
-            return;
-        }
-        if let Ok(response) = response
-            && check_status(response.status).is_ok()
-            && let Ok(fresh) = serde_json::from_value::<Asset>(response.body)
-        {
-            asset.adopt_stack(&fresh);
-        }
+        self.check_content_guard().ok()?;
+        let response = response.ok()?;
+        check_status(response.status).ok()?;
+        let keywords = facts::keywords(&response.body);
+        let fresh: Asset = serde_json::from_value(response.body).ok()?;
+        asset.adopt_stack(&fresh).then_some(keywords).flatten()
     }
     pub async fn listing_page(
         &self,
@@ -395,11 +405,13 @@ impl Session {
         };
         let now = date_string(listing.now);
         let body = if self.version.uses_cursor() {
-            json!({"filter":{"visibility":{"in":["timeline","archive"]},"trashedAt":{"eq":null},"createdAt":{"lte":now}},"orderBy":{"field":"fileCreatedAt","direction":"desc"}})
+            json!({"filter":{"visibility":{"in":["timeline","archive"]},"trashedAt":{"eq":null},"createdAt":{"lte":now}},"orderBy":{"field":"fileCreatedAt","direction":"desc"},"withPeople":true})
         } else {
-            json!({"visibility":view,"createdBefore":now})
+            json!({"visibility":view,"createdBefore":now,"withPeople":true})
         };
-        let (mut items, more) = listing.pages.fetch(self, ctx, body).await?;
+        let (rows, more) = listing.pages.fetch(self, ctx, body).await?;
+        facts::collect(&rows, &mut listing.facts);
+        let mut items = search::decode(rows)?;
         if !more {
             listing.view = (view == "timeline" && !self.version.uses_cursor()).then_some("archive");
             listing.pages = search::SearchPages::default();
@@ -588,16 +600,17 @@ pub struct AssetFile {
 }
 
 impl Asset {
-    pub(crate) fn adopt_stack(&mut self, fresh: &Self) {
-        if self.id == fresh.id
+    pub(crate) fn adopt_stack(&mut self, fresh: &Self) -> bool {
+        let same = self.id == fresh.id
             && self.owner_id == fresh.owner_id
             && self.checksum == fresh.checksum
             && self.updated_at == fresh.updated_at
             && self.visibility == fresh.visibility
-            && !fresh.is_trashed
-        {
+            && !fresh.is_trashed;
+        if same {
             self.stack = fresh.stack.clone();
         }
+        same
     }
 
     #[must_use]
@@ -856,11 +869,11 @@ mod stack_inventory_tests {
             let initial = fixture()?;
             let mut command = crux_core::Command::<Effect, Event>::new(move |ctx| async move {
                 let mut asset = initial;
-                session.hydrate_stack(&ctx, &mut asset).await;
+                let keywords = session.read_details(&ctx, &mut asset).await;
                 ctx.send_event(Event::Finished {
                     ready: true,
                     session: None,
-                    status: format!("{:?}", asset.stack.state),
+                    status: format!("{:?} {}", asset.stack.state, keywords.is_some()),
                     error: None,
                     preview_to_select: None,
                 });
@@ -883,6 +896,7 @@ mod stack_inventory_tests {
                 }
                 let mut fresh = serde_json::to_value(fixture()?).map_err(|e| e.to_string())?;
                 fresh["stack"] = Value::Null;
+                fresh["tags"] = json!([]);
                 effect
                     .resolve(ShellResponse {
                         value: Some(json!({"status":200,"body":fresh})),
@@ -894,7 +908,12 @@ mod stack_inventory_tests {
             let Some(Event::Finished { status, .. }) = events.last() else {
                 return Err("completion".into());
             };
-            assert_eq!(status, if changed { "Unknown" } else { "Unstacked" });
+            let expected = if changed {
+                "Unknown false"
+            } else {
+                "Unstacked true"
+            };
+            assert_eq!(status, expected);
         }
         Ok(())
     }
@@ -906,7 +925,7 @@ mod stack_inventory_tests {
             raw[field] = json!("changed");
             raw["stack"] = Value::Null;
             let fresh = serde_json::from_value(raw).map_err(|e| e.to_string())?;
-            original.adopt_stack(&fresh);
+            assert!(!original.adopt_stack(&fresh));
             assert_eq!(original.stack, crate::domain::ImmichStackState::Unknown);
         }
         Ok(())

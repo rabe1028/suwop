@@ -20,14 +20,16 @@ impl WriteTx<'_> {
         for (ordinal, (key, title, permissions, members)) in albums.enumerate() {
             let ordinal = i64::try_from(ordinal).map_err(|_| crate::StoreError::Invalid)?;
             let id = self.db.query_row(
-                "INSERT INTO album(scope_id,native_id,ordinal,title,body) VALUES(?,?,?,?,?)
+                "INSERT INTO album(scope_id,native_id,ordinal,title,title_key,body) VALUES(?,?,?,?,?,?)
                  ON CONFLICT(scope_id,native_id) DO UPDATE SET ordinal=excluded.ordinal,
-                    title=excluded.title, body=excluded.body RETURNING id",
+                    title=excluded.title, title_key=excluded.title_key,
+                    body=excluded.body RETURNING id",
                 params![
                     scope.0,
                     key,
                     ordinal,
                     title,
+                    title.to_lowercase(),
                     serde_json::to_string(permissions)?
                 ],
                 |row| row.get::<_, i64>(0),
@@ -47,6 +49,13 @@ impl WriteTx<'_> {
         self.db.execute(
             "DELETE FROM album WHERE scope_id=? AND id NOT IN (SELECT value FROM json_each(?))",
             params![scope.0, serde_json::to_string(&retained)?],
+        )?;
+        self.db.execute(
+            "UPDATE album SET kind=json_extract(c.value,'$.kind')
+             FROM album_scope t, json_each(t.collections) c WHERE t.scope_id=?1
+             AND album.scope_id=?1 AND album.native_id=
+                 CASE c.type WHEN 'object' THEN json_extract(c.value,'$.key.albumID') END",
+            [scope.0],
         )?;
         Ok(())
     }
@@ -76,9 +85,16 @@ impl WriteTx<'_> {
     ) -> Result<i64> {
         self.changes.album_writes += 1;
         self.db.execute(
-            "INSERT OR REPLACE INTO album(scope_id, native_id, ordinal, title, body)
-             VALUES(?, ?, ?, ?, ?)",
-            params![scope.0, id, ordinal, title, serde_json::to_string(body)?],
+            "INSERT OR REPLACE INTO album(scope_id, native_id, ordinal, title, title_key, body)
+             VALUES(?, ?, ?, ?, ?, ?)",
+            params![
+                scope.0,
+                id,
+                ordinal,
+                title,
+                title.to_lowercase(),
+                serde_json::to_string(body)?
+            ],
         )?;
         Ok(self.db.last_insert_rowid())
     }

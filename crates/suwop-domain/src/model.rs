@@ -20,6 +20,15 @@ impl Provider {
             Self::Immich | Self::Amazon => Self::Apple,
         }
     }
+    #[must_use]
+    pub const fn stored(code: u8) -> Option<Self> {
+        match code {
+            0 => Some(Self::Apple),
+            1 => Some(Self::Immich),
+            2 => Some(Self::Amazon),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

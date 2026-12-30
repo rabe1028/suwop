@@ -115,6 +115,7 @@ fn authorize_image_lock(
         Event::Refresh {
             permission: false,
             now: scan_now()?,
+            time_zone: None,
         },
     )?;
     assert!(core.view().ordinary_content_keys.contains(key));
@@ -637,6 +638,7 @@ fn verify_cycles(
             Event::Refresh {
                 permission: false,
                 now: scan_now()?,
+                time_zone: None,
             },
         )?;
         assert!(core.view().ordinary_content_keys.contains(key));
@@ -751,6 +753,7 @@ fn verify_stacked_hints(
         Event::Refresh {
             permission: false,
             now: scan_now()?,
+            time_zone: None,
         },
     )?;
     let view = core.view();

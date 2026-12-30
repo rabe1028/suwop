@@ -9,10 +9,10 @@ struct PhotoOperationStatus: View {
         Group {
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 8) {
-                    ScrollView {
+                    ViewThatFits(in: .vertical) {
                         progressText
+                        ScrollView { progressText }.defaultScrollAnchor(.top)
                     }
-                    .defaultScrollAnchor(.top)
                     HStack {
                         progressIndicator
                         Spacer()

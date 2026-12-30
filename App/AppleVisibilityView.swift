@@ -43,8 +43,9 @@ struct AppleVisibilityView: View {
             .navigationTitle("非表示変更と再表示案内")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } } }
         }
+        .showsLibraryErrors(of: model)
         #if os(macOS)
-        .frame(minWidth: 580, minHeight: 640)
+            .frame(minWidth: 580, minHeight: 640)
         #endif
     }
 
