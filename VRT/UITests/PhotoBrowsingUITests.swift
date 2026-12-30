@@ -81,7 +81,7 @@ final class PhotoBrowsingUITests: XCTestCase, LibraryDriving {
     }
 
     @MainActor func testTimelineLeadsToTheDaysOfAMonth() throws {
-        openLibrary()
+        openLibrary(["--timeline-stays"])
         app.buttons["日"].firstMatch.tap()
         XCTAssertTrue(photo(at: 0).waitUntilReady(timeout: 15))
         let timeline = app.descendants(matching: .any)["写真の位置"].firstMatch
