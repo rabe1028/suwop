@@ -10,6 +10,7 @@ struct PhotoInfo: View {
     private let showHistory: () -> Void
     @State private var pendingTransfer: TransferChoice?
     @State private var pendingMetadata: MetadataTarget?
+    @State private var pendingKeywords: MetadataTarget?
     @State private var albums = PhotoAlbumList()
     @State private var path: [AlbumKey] = []
     #if os(iOS)
@@ -44,6 +45,7 @@ struct PhotoInfo: View {
             }
             .onChange(of: model.thumbnailGeneration) {
                 pendingMetadata = nil
+                pendingKeywords = nil
                 pendingTransfer = nil
             }
             .navigationTitle("情報").inlineTitle()
@@ -51,6 +53,11 @@ struct PhotoInfo: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } } }
             .sheet(item: $pendingMetadata) {
                 PhotoMetadataEditor(target: $0, model: model)
+                    .preferredColorScheme(colorScheme)
+                    .showsLibraryErrors(of: model)
+            }
+            .sheet(item: $pendingKeywords) {
+                PhotoLabelEditor(target: $0, model: model)
                     .preferredColorScheme(colorScheme)
                     .showsLibraryErrors(of: model)
             }
@@ -102,6 +109,7 @@ struct PhotoInfo: View {
         let shown = model.shownAsset(of: photo)
         return List {
             PhotoFacts(detail: detail, shown: shown, model: model) { pendingMetadata = $0 }
+            PhotoLabelSections(detail: detail, model: model) { pendingKeywords = $0 }
             if !model.isReadOnlyPresentation(photo) {
                 PhotoDetailSection(detail: detail)
             }
