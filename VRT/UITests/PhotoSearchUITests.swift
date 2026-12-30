@@ -187,6 +187,20 @@ final class PhotoSearchUITests: XCTestCase, LibraryDriving {
         XCTAssertTrue(saved.waitUntilAbsent(timeout: 10))
     }
 
+    @MainActor func testACandidateReplacesTheWordThatLedToIt() {
+        openLibrary()
+        openSearch(for: "京")
+        let candidate = app.buttons
+            .matching(NSPredicate(format: "label == %@", "候補：アルバム 京都旅行、40 枚")).firstMatch
+        XCTAssertTrue(candidate.waitUntilReady(timeout: 15))
+        candidate.tap()
+        XCTAssertTrue(matches("40").waitUntilPresent(timeout: 10))
+        XCTAssertTrue(candidate.waitUntilAbsent(timeout: 10), "A chosen album moves into the search field")
+        openPhoto(photo(at: 5))
+        XCTAssertEqual(position, "2 / 40")
+        closePhoto()
+    }
+
     @MainActor private func matches(_ count: String) -> XCUIElement {
         app.staticTexts.matching(identifier: "searchMatchCount")
             .matching(NSPredicate(format: "label == %@", "一致した写真 \(count) 枚")).firstMatch

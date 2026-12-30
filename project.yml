@@ -280,6 +280,7 @@ targets:
       - path: VRT/Tests/ListedPhotosTests.swift
       - path: VRT/Tests/RowPagesTests.swift
       - path: VRT/Tests/SavedSearchTests.swift
+      - path: VRT/Tests/SearchCandidateTests.swift
       - path: VRT/Tests/SearchPhraseTests.swift
       - path: VRT/Tests/SemanticSearchBackgroundTests.swift
       - path: VRT/Tests/SemanticSearchLifecycleTests.swift

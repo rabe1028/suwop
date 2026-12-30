@@ -9,6 +9,7 @@ struct PhotoSearchView: View {
     @Binding var selecting: Bool
     let open: (ViewerRequest) -> Void
     @State private var search = PhotoSearch()
+    @State private var suggestions = SuggestionReads()
     @State private var navigation = GalleryNavigation()
     @State private var relatedNavigation = GalleryNavigation()
     @State private var album: AlbumKey?
@@ -59,6 +60,7 @@ struct PhotoSearchView: View {
         .onReceive(LocalDay.changes) { _ in search.followDay() }
         .onChange(of: visible) { _, _ in search.followDay() }
         .task(id: search.request(for: model)) { await search.answer(search.request(for: model), library: model) }
+        .modifier(SearchCandidateReading(model: model, search: search, reads: suggestions, visible: visible))
         .task(id: model.catalogSeq) { await search.refreshRelated(library: model) }
         .task(id: model.catalogSeq) { await search.refreshOutline(library: model) }
         .sheet(item: $saving) { SavedSearchEditor(model: model, title: "検索を保存", search: $0) }
@@ -84,7 +86,7 @@ struct PhotoSearchView: View {
         } else if let answer = search.answer, let window = answer.window {
             results(answer, window: window)
         } else {
-            SearchSuggestions(model: model, search: search) { showsAnalysis = true }
+            SearchSuggestions(model: model, search: search, reads: suggestions) { showsAnalysis = true }
         }
     }
 
@@ -101,6 +103,7 @@ struct PhotoSearchView: View {
                 SearchResultHeader(
                     model: model,
                     search: search,
+                    suggestions: suggestions,
                     answer: answer,
                     metrics: metrics,
                     navigation: relatedNavigation,

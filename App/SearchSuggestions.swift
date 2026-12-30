@@ -4,11 +4,17 @@ import SwiftUI
 struct SearchSuggestions: View {
     let model: LibraryModel
     let search: PhotoSearch
+    let reads: SuggestionReads
     let openAnalysis: () -> Void
+
+    private var candidates: [SearchCandidate] {
+        search.candidates(from: reads, for: model)
+    }
 
     private var hasNoSuggestion: Bool {
         guard let outline = search.answer?.outline else { return false }
         return search.recent.phrases.isEmpty && outline.kinds.isEmpty && outline.periods.isEmpty
+            && candidates.isEmpty
     }
 
     var body: some View {
@@ -26,6 +32,9 @@ struct SearchSuggestions: View {
                 }
                 if let choices = search.answer?.outline.choices(besides: []), !choices.isEmpty {
                     kinds(choices)
+                }
+                ForEach(SuggestionAxis.browsed, id: \.self) { axis in
+                    offered(candidates.filter { $0.axis == axis }, on: axis)
                 }
                 if let periods = search.answer?.outline.periods, !periods.isEmpty {
                     years(periods)
@@ -57,6 +66,16 @@ struct SearchSuggestions: View {
         ScreenSection("種類") {
             ReadableGrid(narrowest: 150, limit: 280, spacing: 8, rowSpacing: 8) {
                 ForEach(choices) { tile(.condition($0.condition), count: $0.count) }
+            }
+        }
+    }
+
+    @ViewBuilder private func offered(_ candidates: [SearchCandidate], on axis: SuggestionAxis) -> some View {
+        if !candidates.isEmpty {
+            ScreenSection(axis.title) {
+                ReadableGrid(narrowest: 150, limit: 280, spacing: 8, rowSpacing: 8) {
+                    ForEach(candidates) { tile($0.token, count: $0.count) }
+                }
             }
         }
     }

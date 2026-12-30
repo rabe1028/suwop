@@ -15,7 +15,7 @@ import XCTest
             .condition(.person(id: "1", scope: "home", name: "花子")), .place("京都"), .year("2025年"),
         ])
         let spec = phrase.options(on: day, sort: .oldest)
-        XCTAssertEqual(spec.query, "京都 2025年 夏")
+        XCTAssertEqual(spec.query, "夏 京都 2025年")
         XCTAssertEqual(spec.conditions?.people.map(\.id), ["1"])
         XCTAssertEqual(spec.sort, .oldest)
         XCTAssertNil(spec.source)

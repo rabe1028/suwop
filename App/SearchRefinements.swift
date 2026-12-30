@@ -5,13 +5,20 @@ struct SearchChip: View {
     let title: String
     let count: Int64
     let symbol: String
+    var opens = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Label {
-                Text("\(Text(verbatim: title))  \(Text(count.formatted()).foregroundStyle(.secondary))")
-            } icon: { Image(systemName: symbol) }
+            HStack(spacing: 6) {
+                Label {
+                    Text("\(Text(verbatim: title))  \(Text(count.formatted()).foregroundStyle(.secondary))")
+                } icon: { Image(systemName: symbol) }
+                if opens {
+                    Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+            }
         }
         .buttonStyle(.bordered).buttonBorderShape(.capsule).font(.subheadline).tint(.primary)
     }

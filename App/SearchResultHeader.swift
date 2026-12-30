@@ -6,6 +6,7 @@ struct SearchResultHeader: View {
 
     @ObservedObject var model: LibraryModel
     @Bindable var search: PhotoSearch
+    let suggestions: SuggestionReads
     let answer: PhotoSearch.Answer
     let metrics: PhotoGridMetrics
     let navigation: GalleryNavigation
@@ -29,6 +30,7 @@ struct SearchResultHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
+            SearchCandidateRow(model: model, search: search, reads: suggestions)
             if total > 0 || !answer.outline.albums.isEmpty {
                 refinements
             }
@@ -67,7 +69,7 @@ struct SearchResultHeader: View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 ForEach(answer.outline.albums, id: \.key) { album in
-                    SearchChip(title: album.title, count: album.visibleCount, symbol: "rectangle.stack") {
+                    SearchChip(title: album.title, count: album.visibleCount, symbol: "rectangle.stack", opens: true) {
                         openAlbum(album.key)
                     }
                 }

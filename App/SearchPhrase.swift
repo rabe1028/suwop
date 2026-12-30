@@ -98,7 +98,7 @@ struct SearchPhrase: Hashable, Codable {
             albumOrder: album.map { _ in sort == .oldest ? .oldest : .newest },
             conditions: PhotoConditions(conditions),
             filter: .all,
-            query: Self.joined(tokens.compactMap(\.words) + [text]),
+            query: Self.joined([text] + tokens.compactMap(\.words)),
             referenceDay: day.number,
             sort: sort,
             source: album.map { .album($0) },
