@@ -385,6 +385,9 @@ impl WriteTx<'_> {
                 analysis.map(|_| crate::outbox::digest(&a.revision))
             ])?;
         let pk = if let Some(pk) = existing {
+            if !a.content_visible() || a.immich_visibility == Some(ImmichVisibility::Locked) {
+                self.forget_facts(pk)?;
+            }
             self.db
                 .prepare_cached("DELETE FROM asset_resource WHERE asset_pk=?")?
                 .execute([pk])?;
@@ -450,6 +453,7 @@ impl WriteTx<'_> {
     pub(crate) fn remove(&mut self, pk: i64) -> Result<()> {
         self.clear_past(pk)?;
         self.touch_old(pk)?;
+        crate::facets::put(self.db, pk, &[], false)?;
         self.db
             .prepare_cached(
                 "DELETE FROM scan_seen
@@ -467,6 +471,9 @@ impl WriteTx<'_> {
             .prepare_cached("DELETE FROM asset WHERE pk=? RETURNING analysis_id")?
             .query_row([pk], |r| r.get(0))?;
         if let Some(id) = id {
+            self.db
+                .prepare_cached("DELETE FROM insight WHERE asset=?")?
+                .execute([id])?;
             self.obsolete(id)?;
         }
         Ok(())

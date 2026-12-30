@@ -318,14 +318,16 @@ extension ApplePhotosStore {
         return try CoreBridge.utility(3, input: .from(input)).decode(StoredAsset.self)
     }
 
-    nonisolated static func describeBatch(_ facts: [AppleFacts]) throws -> [StoredAsset] {
+    nonisolated static func describeBatch(_ facts: [AppleFacts]) throws -> [AppleDescription] {
         guard !facts.isEmpty else { return [] }
-        let records = try CoreBridge.utility(3, input: .from(facts)).decode([StoredAsset].self)
+        let records = try CoreBridge.utility(3, input: .from(facts)).decode([AppleDescription].self)
         guard records.count == facts.count else { throw CancellationError() }
         return records
     }
 
-    nonisolated static func facts(_ asset: PHAsset, scope: String, fullAccess: Bool) throws -> AppleFacts {
+    nonisolated static func facts(
+        _ asset: PHAsset, scope: String, fullAccess: Bool, metadata: AssetMetadata? = nil
+    ) throws -> AppleFacts {
         let resources = PHAssetResource.assetResources(for: asset).enumerated().map { index, resource in
             PhotoResource(
                 id: "\(index):\(resource.type.rawValue)",
@@ -369,6 +371,7 @@ extension ApplePhotosStore {
             canDelete: asset.canPerform(.delete),
             fullAccess: fullAccess,
             live: asset.mediaSubtypes.contains(.photoLive),
+            metadata: metadata,
             shared: asset.sourceType.contains(.typeCloudShared)
         )
     }

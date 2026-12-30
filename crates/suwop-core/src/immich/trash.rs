@@ -85,7 +85,8 @@ impl Session {
         for body in queries {
             let mut pages = super::search::SearchPages::trash();
             loop {
-                let (page, more) = pages.fetch(self, ctx, body.clone()).await?;
+                let (rows, more) = pages.fetch(self, ctx, body.clone()).await?;
+                let page = super::search::decode(rows)?;
                 for asset in page {
                     // Metadata searches also include timeline partners. Only our own
                     // rows are actionable, but partner rows must not end pagination.

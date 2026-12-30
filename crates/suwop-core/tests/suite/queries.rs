@@ -8,7 +8,7 @@ use suwop_core::{
     synthetic,
 };
 type Test = Result<(), Box<dyn std::error::Error>>;
-fn session() -> SessionSnapshot {
+pub(super) fn session() -> SessionSnapshot {
     SessionSnapshot {
         albums: vec![(Provider::Apple, "apple".into(), ScanAccess::Full)].into(),
         current: 7,
@@ -87,6 +87,7 @@ fn check_album_access(c: &Catalog) -> Test {
             key: None,
             after: None,
             limit: 1,
+            sort: None,
         }
         .read(tx, &unverified, 0)?;
         assert_eq!(albums[0].title, "One");
@@ -199,6 +200,7 @@ fn album_order_picker_and_semantic_results_keep_physical_keys() -> Test {
             key: None,
             after: None,
             limit: 200,
+            sort: None,
         }
         .read(tx, &s, 0)?;
         assert_eq!(
@@ -708,7 +710,8 @@ fn page_limits_reject_zero_and_overflow() -> Test {
                 Albums {
                     key: None,
                     limit,
-                    after: None
+                    after: None,
+                    sort: None,
                 }
                 .read(tx, &s, 0)
                 .is_err()
@@ -925,7 +928,8 @@ fn album_ordering_seeks_one_overlapping_page_of_physical_members() -> Test {
             Albums {
                 key: Some(absent),
                 after: None,
-                limit: 1
+                limit: 1,
+                sort: None,
             }
             .read(tx, &session(), 0)?
             .is_empty()

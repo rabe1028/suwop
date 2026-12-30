@@ -209,6 +209,7 @@ targets:
       - path: VRT/Host/ImmichLockedPhotoFixture.swift
       - path: VRT/Tests/AlbumSelectionTests.swift
       - path: VRT/Tests/AmazonConnectionQueueTests.swift
+      - path: VRT/Tests/AppleMediaTraitsTests.swift
       - path: VRT/Tests/AppleTrashCompletionTests.swift
       - path: VRT/Tests/BoundedJoinTests.swift
       - path: VRT/Tests/BridgeJSONValueTests.swift

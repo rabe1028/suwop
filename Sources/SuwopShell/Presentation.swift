@@ -103,11 +103,15 @@ public extension PhotoFilter {
 }
 
 public extension PhotoSort {
+    static let offered: [Self] = [.newest, .oldest, .addedNewest, .addedOldest, .name]
+
     var title: String {
         switch self {
         case .newest: "新しい順"
         case .oldest: "古い順"
         case .name: "名前順"
+        case .addedNewest: "追加日が新しい順"
+        case .addedOldest: "追加日が古い順"
         }
     }
 }

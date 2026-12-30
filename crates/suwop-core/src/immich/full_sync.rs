@@ -60,6 +60,13 @@ impl Session {
             // Other shells can still supply a decoded JSON array.
             value => value,
         };
+        if let Value::Array(rows) = &body {
+            super::facts::collect(rows, &mut listing.facts);
+            // This route answers with an empty list without looking for people.
+            for facts in listing.facts.values_mut() {
+                facts.people = None;
+            }
+        }
         let (items, next) = decode(body, &self.user_id, after, listing.now)?;
         let Some(id) = next else {
             listing.sync = FullSync::Done;

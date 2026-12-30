@@ -1,17 +1,19 @@
-use crate::{ReadTx, Result, ScopeFlags, materialize::Photo, model::Provider};
+use crate::{ReadTx, Result, ScopeFlags, facts::TextField, materialize::Photo, model::Provider};
 use rusqlite::types::Value;
 use std::fmt::Write;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Term {
     pub text: Option<String>,
+    /// Also looks at printed text, scene words and the camera.
+    pub contents: bool,
     /// Numbers at either end of a text are complete, so "1月" is not a part of "11月".
     pub whole_numbers: bool,
     /// Inclusive local days such as `20250701..=20250731`.
     pub days: Vec<(i32, i32)>,
     /// Inclusive month-days of any year such as `701..=731`.
     pub yearly: Vec<(i32, i32)>,
-    pub flags: u8,
+    pub flags: i64,
     pub provider: Option<Provider>,
     pub albums: Vec<i64>,
 }
@@ -75,6 +77,10 @@ impl Term {
         any
     }
 
+    pub(crate) fn has_text(&self) -> bool {
+        self.text.is_some()
+    }
+
     fn is_in(&self, text: &str) -> bool {
         self.text.as_ref().is_some_and(|word| {
             text.match_indices(word.as_str()).any(|(at, found)| {
@@ -99,12 +105,29 @@ impl Term {
             ranges.iter().any(|(from, to)| (*from..=*to).contains(&day))
         };
         self.is_in(&photo.text)
-            || photo.flags & i64::from(self.flags) != 0
+            || self.contents && photo.contents.as_ref().is_some_and(|text| self.is_in(text))
+            || photo.flags & self.flags != 0
             || self.provider.is_some_and(|provider| {
                 photo.mask.cast_unsigned() & columns.scopes.providers[provider as usize] != 0
             })
             || day.is_some_and(|day| within(&self.days, day) || within(&self.yearly, day % 10000))
     }
+}
+
+pub(crate) const FIELDS: usize = TextField::Camera as usize + 1;
+
+/// Which fields of one photo hold one of these words.
+pub(crate) fn fields_with(words: &[&Term], text: &str, contents: &str) -> [bool; FIELDS] {
+    let mut found = [false; FIELDS];
+    let lines = text.lines().map(|line| (line, false));
+    for (line, printed) in lines.chain(contents.lines().map(|line| (line, true))) {
+        let mark = line.bytes().next().map_or(0, usize::from);
+        let field = if mark < FIELDS { mark } else { 0 };
+        found[field] |= words
+            .iter()
+            .any(|word| (word.contents || !printed) && word.is_in(line));
+    }
+    found
 }
 
 /// The text ends with a line break and is compared after a space, so both ends have a neighbor.
@@ -127,35 +150,53 @@ fn whole_number_pattern(word: &str) -> String {
     pattern
 }
 
+/// The ways to meet one term, with the cheapest first. `texts` names the texts of the photo.
+pub(crate) fn alternatives(
+    term: &Term,
+    columns: &Columns<'_>,
+    texts: &str,
+    args: &mut Vec<Value>,
+) -> Vec<String> {
+    let mut any = term.photo_alternatives(columns);
+    if let Some(word) = &term.text {
+        let named = |column: &str| {
+            if columns.open {
+                format!("{texts}{column}")
+            } else {
+                format!("coalesce({texts}ungated_{column},{texts}{column})")
+            }
+        };
+        let text = named("text");
+        args.push(Value::Text(word.clone()));
+        if term.whole_numbers {
+            any.push(format!("iif(instr({text},?)>0,(' '||{text}) GLOB ?,0)"));
+            args.push(Value::Text(whole_number_pattern(word)));
+        } else {
+            any.push(format!("instr({text},?)>0"));
+        }
+        if term.contents {
+            any.push(format!("instr({},?)>0", named("contents")));
+            args.push(Value::Text(word.clone()));
+        }
+    }
+    if any.is_empty() {
+        any.push("0".into());
+    }
+    any
+}
+
 /// Photo columns come first: rows they accept or reject never load their text.
 pub(crate) fn predicate(terms: &[Term], columns: &Columns<'_>, args: &mut Vec<Value>) -> String {
     let mut photo = String::new();
     let mut texts = String::new();
-    let text = if columns.open {
-        "text"
-    } else {
-        "coalesce(ungated_text,text)"
-    };
     for term in terms {
-        let mut any = term.photo_alternatives(columns);
-        let Some(word) = &term.text else {
-            let clause = if any.is_empty() {
-                "0".to_owned()
-            } else {
-                any.join(" OR ")
-            };
-            let _ = write!(photo, " AND ({clause})");
-            continue;
-        };
-        if term.whole_numbers {
-            any.push(format!("(instr({text},?)>0 AND (' '||{text}) GLOB ?)"));
-            args.push(Value::Text(word.clone()));
-            args.push(Value::Text(whole_number_pattern(word)));
+        let clauses = if term.has_text() {
+            &mut texts
         } else {
-            any.push(format!("instr({text},?)>0"));
-            args.push(Value::Text(word.clone()));
-        }
-        let _ = write!(texts, " AND ({})", any.join(" OR "));
+            &mut photo
+        };
+        let any = alternatives(term, columns, "", args).join(" OR ");
+        let _ = write!(clauses, " AND ({any})");
     }
     if !texts.is_empty() {
         let _ = write!(

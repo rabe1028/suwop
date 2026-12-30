@@ -29,7 +29,6 @@ CREATE TABLE asset (
 	fingerprints_complete INTEGER NOT NULL,
 	content_signature BLOB,
 	geo_cell INTEGER,
-	description TEXT,
 	duplicate_in_scan INTEGER NOT NULL DEFAULT 0,
 	hard_blocks INTEGER NOT NULL DEFAULT 0,
 	soft_blocks INTEGER NOT NULL DEFAULT 0,
@@ -60,6 +59,32 @@ CREATE TABLE asset_resource (
 CREATE INDEX resource_sha1 ON asset_resource(sha1, asset_pk) WHERE sha1 IS NOT NULL AND role <> 4;
 CREATE INDEX resource_name ON asset_resource(name_key DESC, instant_bits DESC, asset_pk DESC) WHERE name_key IS NOT NULL;
 
+-- What a provider says about a photo, for browsing and search only.
+CREATE TABLE asset_metadata (asset_pk INTEGER PRIMARY KEY REFERENCES asset(pk) ON DELETE CASCADE,
+	body TEXT NOT NULL);
+-- Written only in the app, for a library that cannot store it. Keyed like an analysis.
+CREATE TABLE app_description (asset INTEGER PRIMARY KEY,
+	scope_id INTEGER NOT NULL REFERENCES scope(id) ON DELETE CASCADE, body TEXT NOT NULL);
+-- A row for another revision or version counts as not analyzed yet.
+CREATE TABLE insight (
+	asset INTEGER NOT NULL, kind INTEGER NOT NULL,
+	revision INTEGER NOT NULL, version INTEGER NOT NULL,
+	scope_id INTEGER NOT NULL REFERENCES scope(id) ON DELETE CASCADE,
+	failed INTEGER NOT NULL, body TEXT NOT NULL,
+	PRIMARY KEY(asset, kind)
+);
+CREATE TABLE facet (
+	id INTEGER PRIMARY KEY, kind INTEGER NOT NULL, scope_id INTEGER NOT NULL,
+	native_id TEXT NOT NULL, name TEXT NOT NULL, folded TEXT NOT NULL,
+	UNIQUE(kind, scope_id, native_id)
+);
+CREATE TABLE asset_facet (
+	facet_id INTEGER NOT NULL REFERENCES facet(id) ON DELETE CASCADE,
+	asset_pk INTEGER NOT NULL REFERENCES asset(pk) ON DELETE CASCADE,
+	PRIMARY KEY(facet_id, asset_pk)
+) WITHOUT ROWID;
+CREATE INDEX asset_facets ON asset_facet(asset_pk);
+
 CREATE TABLE photo (
 	id INTEGER PRIMARY KEY,
 	member_count INTEGER NOT NULL,
@@ -72,17 +97,24 @@ CREATE TABLE photo (
 	sort_name TEXT NOT NULL,
 	flags INTEGER NOT NULL,
 	ungated_flags INTEGER NOT NULL,
-	playback INTEGER NOT NULL
+	playback INTEGER NOT NULL,
+	added REAL,
+	ungated_added REAL
 );
 CREATE INDEX photo_by_time ON photo(sort_instant DESC, id DESC, local_day, flags, ungated_flags, scope_mask, ungated_members, presence_class)
 	WHERE sort_instant IS NOT NULL;
 CREATE INDEX photo_undated ON photo(id, flags, ungated_flags, scope_mask, ungated_members, presence_class)
 	WHERE sort_instant IS NULL;
 CREATE INDEX photo_by_name ON photo(sort_name DESC, id DESC, local_day, flags, ungated_flags, scope_mask, ungated_members, presence_class);
+CREATE INDEX photo_added ON photo(added DESC, id DESC, flags, scope_mask, presence_class) WHERE added IS NOT NULL;
+CREATE INDEX photo_ungated_added ON photo(ungated_added DESC, id DESC, ungated_flags, scope_mask, ungated_members, presence_class)
+	WHERE ungated_added IS NOT NULL;
 
 CREATE TABLE photo_text (photo_id INTEGER PRIMARY KEY REFERENCES photo(id) ON DELETE CASCADE,
 	text TEXT NOT NULL,
-	ungated_text TEXT);
+	ungated_text TEXT,
+	contents TEXT,
+	ungated_contents TEXT);
 CREATE TABLE photo_stat (gated INTEGER PRIMARY KEY CHECK(gated IN (0,1)),
 	total INTEGER NOT NULL, favorites INTEGER NOT NULL, videos INTEGER NOT NULL, live INTEGER NOT NULL, raw INTEGER NOT NULL);
 
@@ -144,9 +176,12 @@ CREATE TABLE album_scope (scope_id INTEGER PRIMARY KEY REFERENCES scope(id) ON D
 CREATE TABLE album (
 	id INTEGER PRIMARY KEY, scope_id INTEGER NOT NULL REFERENCES scope(id) ON DELETE CASCADE,
 	native_id TEXT NOT NULL, ordinal INTEGER NOT NULL, title TEXT NOT NULL,
+	title_key TEXT NOT NULL,
+	kind TEXT,
 	body TEXT NOT NULL,
 	UNIQUE(scope_id, native_id)
 );
+CREATE INDEX album_by_name ON album(title_key, id);
 CREATE TABLE album_member (
 	album_id INTEGER NOT NULL REFERENCES album(id) ON DELETE CASCADE,
 	ordinal INTEGER NOT NULL, native_id TEXT NOT NULL,

@@ -1,6 +1,6 @@
 use crate::{
-    PhotoId, ReadTx, Result, StoreError, WriteTx, assets,
-    folding::same_kana,
+    PhotoId, ReadTx, Result, StoreError, WriteTx, assets, facets,
+    facts::{Facts, TextField, searched_line},
     model::{
         AssetKey, LibrarySnapshot, Presence, Provider, ResourceRole, ScanAccess, StoredAsset,
         TransferReceipt, normalize_sha1,
@@ -142,6 +142,7 @@ pub(crate) fn class(group: &[StoredAsset], merged: bool) -> PresenceClass {
 #[derive(Debug, Default)]
 pub(crate) struct Dirty {
     pub(crate) touched: BTreeSet<i64>,
+    just_read: BTreeSet<i64>,
     candidates: BTreeSet<i64>,
     old: BTreeSet<i64>,
     receipts: BTreeSet<String>,
@@ -154,6 +155,11 @@ const NAME_EDGE: &str = "SELECT b.asset_pk
              WHERE a.asset_pk=?1
              AND a.name_key IS NOT NULL";
 impl Dirty {
+    /// What is known about a photo was replaced, but not the photo itself.
+    pub(crate) fn learned(&mut self, pk: i64) {
+        self.touched.insert(pk);
+        self.just_read.insert(pk);
+    }
     fn expand(&mut self, db: &Connection, pk: i64) -> Result<()> {
         for query in [
             "SELECT b.asset_pk
@@ -252,20 +258,18 @@ impl Dirty {
 pub(crate) struct Inventory {
     preferred: BTreeSet<i64>,
     pub(crate) snapshots: BTreeMap<(Provider, String), LibrarySnapshot>,
-    pub(crate) keys: BTreeMap<AssetKey, (i64, i64, Option<String>)>,
+    pub(crate) keys: BTreeMap<AssetKey, (i64, i64, Facts)>,
     pub(crate) receipts: Vec<TransferReceipt>,
 }
 impl Inventory {
     pub(crate) fn add(&mut self, db: &Connection, pk: i64) -> Result<()> {
-        let Some((bit, description, preferred)) = db
+        let Some((bit, preferred)) = db
             .prepare_cached(
-                "SELECT s.bit, a.description, EXISTS(SELECT 1
+                "SELECT s.bit, EXISTS(SELECT 1
              FROM preview_preference WHERE asset_pk=a.pk) FROM asset a
              JOIN scope s ON s.id=a.scope_id WHERE a.pk=? AND a.eligible",
             )?
-            .query_row([pk], |r| {
-                Ok((r.get::<_, u32>(0)?, r.get(1)?, r.get::<_, bool>(2)?))
-            })
+            .query_row([pk], |r| Ok((r.get::<_, u32>(0)?, r.get::<_, bool>(1)?)))
             .optional()?
         else {
             return Ok(());
@@ -275,7 +279,7 @@ impl Inventory {
         }
         let a = assets::load(db, pk)?;
         self.keys
-            .insert(a.key.clone(), (pk, 1i64 << bit, description));
+            .insert(a.key.clone(), (pk, 1i64 << bit, Facts::load(db, pk)?));
         self.snapshots
             .entry((a.key.provider, a.key.scope.clone()))
             .or_insert_with(|| LibrarySnapshot {
@@ -342,46 +346,57 @@ impl Inventory {
             flags: 0,
             ungated_flags: 0,
             playback: 0,
+            added: None,
+            ungated_added: None,
             text: String::new(),
             ungated_text: None,
+            contents: None,
+            ungated_contents: None,
         };
         let mut ungated = String::new();
+        let (mut contents, mut ungated_contents) = (String::new(), String::new());
         for a in group {
-            let (pk, bit, description) = &self.keys[&a.key];
+            let (pk, bit, facts) = &self.keys[&a.key];
             photo.id = photo.id.min(*pk);
             photo.members.push(*pk);
             photo.mask |= bit;
             let (flags, playback) = media(a);
+            let flags = flags | facts.flags();
             photo.flags |= flags;
+            photo.added = earliest(photo.added, facts.added());
             photo.playback = photo.playback.max(playback);
             let mut terms = vec![a.name.as_str()];
-            for name in a
-                .resources
-                .iter()
-                .map(|r| r.name.as_str())
-                .chain(description.as_deref())
-            {
+            for name in a.resources.iter().map(|r| r.name.as_str()) {
                 if !terms.contains(&name) {
                     terms.push(name);
                 }
             }
-            let text = same_kana(&terms.join(" ")) + "\n";
+            let text = searched_line(TextField::Name, terms) + &facts.text();
             photo.text.push_str(&text);
+            let found = facts.contents();
+            contents.push_str(&found);
             if a.key.provider != Provider::Apple {
                 photo.ungated += 1;
                 photo.ungated_flags |= flags;
+                photo.ungated_added = earliest(photo.ungated_added, facts.added());
                 ungated.push_str(&text);
+                ungated_contents.push_str(&found);
             }
         }
         photo.ungated_text = (ungated != photo.text).then_some(ungated);
+        photo.ungated_contents = (ungated_contents != contents).then_some(ungated_contents);
+        photo.contents = (!contents.is_empty()).then_some(contents);
         photo.members.sort_unstable();
         photo
     }
 }
 #[allow(clippy::cast_possible_truncation)]
-fn day(s: f64, zone: Tz) -> Option<i64> {
+pub(crate) fn day(s: f64, zone: Tz) -> Option<i64> {
     let date = DateTime::<Utc>::from_timestamp(s.floor() as i64, 0)?.with_timezone(&zone);
     Some(i64::from(date.year()) * 10000 + i64::from(date.month() * 100 + date.day()))
+}
+fn earliest(known: Option<f64>, other: Option<f64>) -> Option<f64> {
+    known.into_iter().chain(other).reduce(f64::min)
 }
 fn media(a: &StoredAsset) -> (i64, i64) {
     let mut flags = i64::from(a.is_favorite) | (i64::from(!a.deletion_blockers.is_empty()) * 16);
@@ -416,8 +431,12 @@ pub(crate) struct Photo {
     pub(crate) flags: i64,
     pub(crate) ungated_flags: i64,
     pub(crate) playback: i64,
+    pub(crate) added: Option<f64>,
+    pub(crate) ungated_added: Option<f64>,
     pub(crate) text: String,
     pub(crate) ungated_text: Option<String>,
+    pub(crate) contents: Option<String>,
+    pub(crate) ungated_contents: Option<String>,
 }
 /// Absent until the photos of a library have been dated in the zone of the device.
 pub(crate) const ZONE: &str = "timeline.zone";
@@ -486,6 +505,16 @@ impl WriteTx<'_> {
                 )?
                 .execute([pk])?;
         }
+        let mut wanted = ids
+            .iter()
+            .map(|&pk| (pk, vec![]))
+            .collect::<BTreeMap<_, _>>();
+        for (pk, _, facts) in inventory.keys.values() {
+            wanted.insert(*pk, facts.facets());
+        }
+        for (pk, facets) in wanted {
+            facets::put(self.db, pk, &facets, self.dirty.just_read.contains(&pk))?;
+        }
         for id in &self.dirty.receipts {
             let body: String = self
                 .db
@@ -511,7 +540,8 @@ impl WriteTx<'_> {
             let keys = self
                 .db
                 .prepare_cached(
-                    "SELECT sort_instant,sort_name,scope_mask,ungated_members,flags,ungated_flags
+                    "SELECT sort_instant,sort_name,scope_mask,ungated_members,flags,ungated_flags,
+                     added,ungated_added
                  FROM photo WHERE id=?",
                 )?
                 .query_row([id], |r| {
@@ -522,6 +552,7 @@ impl WriteTx<'_> {
                         r.get::<_, isize>(3)?,
                         r.get::<_, i64>(4)?,
                         r.get::<_, i64>(5)?,
+                        (r.get(6)?, r.get(7)?),
                     ))
                 })?;
             previous.insert(id, keys);
@@ -531,19 +562,19 @@ impl WriteTx<'_> {
             self.changes.photos.insert(PhotoId(id));
         }
         for p in inventory.rows(zone(self.db)?) {
-            self.changes.layout |=
-                previous
-                    .remove(&p.id)
-                    .is_none_or(|(date, name, mask, count, flags, ungated)| {
-                        let changed = (flags ^ p.flags) | (ungated ^ p.ungated_flags);
-                        self.changes.flags_changed |= u8::try_from(changed).unwrap_or(u8::MAX);
-                        date != p.sort
-                            || name != p.name
-                            || mask != p.mask
-                            || count != p.ungated.cast_signed()
-                    });
+            self.changes.layout |= previous.remove(&p.id).is_none_or(
+                |(date, name, mask, count, flags, ungated, added)| {
+                    self.changes.added_writes += u32::from(added != (p.added, p.ungated_added));
+                    let changed = (flags ^ p.flags) | (ungated ^ p.ungated_flags);
+                    self.changes.flags_changed |= u32::try_from(changed).unwrap_or(u32::MAX);
+                    date != p.sort
+                        || name != p.name
+                        || mask != p.mask
+                        || count != p.ungated.cast_signed()
+                },
+            );
             self.db
-                .prepare_cached("INSERT INTO photo VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")?
+                .prepare_cached("INSERT INTO photo VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)")?
                 .execute(params![
                     p.id,
                     p.members.len().cast_signed(),
@@ -556,11 +587,19 @@ impl WriteTx<'_> {
                     p.name,
                     p.flags,
                     p.ungated_flags,
-                    p.playback
+                    p.playback,
+                    p.added,
+                    p.ungated_added
                 ])?;
             self.db
-                .prepare_cached("INSERT INTO photo_text VALUES(?,?,?)")?
-                .execute(params![p.id, p.text, p.ungated_text])?;
+                .prepare_cached("INSERT INTO photo_text VALUES(?,?,?,?,?)")?
+                .execute(params![
+                    p.id,
+                    p.text,
+                    p.ungated_text,
+                    p.contents,
+                    p.ungated_contents
+                ])?;
             for pk in p.members {
                 self.db
                     .prepare_cached(

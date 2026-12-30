@@ -1,12 +1,12 @@
 use super::{
-    AlbumSummary, AssetKey, BrowserOptions, Grouping, PhotoTile, PreviewRef, ReadTx, Result,
-    SessionSnapshot, StoreError, albums, bounded, gallery,
+    AlbumSummary, AssetKey, BrowserOptions, Grouping, MediaKindTally, PhotoTile, PreviewRef,
+    ReadTx, Result, SessionSnapshot, StoreError, albums, bounded, conditions::counted, gallery,
 };
 use crate::{
     browser::PhotoFilter,
     search::{self, Phrase},
 };
-use suwop_catalog::browse::Browse;
+use suwop_catalog::browse::{Browse, Survey};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
@@ -41,6 +41,32 @@ pub struct SearchOutlineReply {
     pub periods: Vec<SearchPeriod>,
     pub kinds: Vec<SearchKind>,
     pub albums: Vec<AlbumSummary>,
+    /// Absent while nothing has counted them, as during a scan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<Vec<super::MediaKindCount>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields: Option<Vec<SearchFieldCount>>,
+}
+/// Where the words of a search were found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum SearchField {
+    Name,
+    Description,
+    Keyword,
+    Person,
+    Place,
+    RecognizedText,
+    Scene,
+    Camera,
+}
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct SearchFieldCount {
+    pub field: SearchField,
+    pub count: u32,
 }
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
@@ -123,6 +149,20 @@ impl SemanticHits {
 impl SearchOutline {
     const ALBUMS: u32 = 12;
 
+    fn media(
+        &self,
+        tx: &ReadTx<'_>,
+        session: &SessionSnapshot,
+        survey: &Survey,
+    ) -> Result<Vec<super::MediaKindCount>> {
+        let conditions = self.spec.conditions.as_ref();
+        if conditions.is_some_and(super::PhotoConditions::chooses_kinds) {
+            let spec = self.spec.clone();
+            return MediaKindTally { spec }.counts(tx, session);
+        }
+        Ok(counted(&survey.flags, false))
+    }
+
     pub fn read(
         &self,
         tx: &ReadTx<'_>,
@@ -133,10 +173,12 @@ impl SearchOutline {
         let words = search::titles(&phrases);
         let narrowed = search::can_be_narrowed(&phrases);
         let terms = phrases.iter().cloned().map(Phrase::into_term).collect();
+        let matches = gallery::browse_terms(tx, s, &self.spec, Grouping::All, terms)?;
+        let (months, survey) = Months::of(&matches)?;
+        let media = survey.as_ref().map(|survey| self.media(tx, s, survey));
         let (periods, kinds) = if narrowed {
-            let matches = gallery::browse_terms(tx, s, &self.spec, Grouping::All, terms)?;
-            let (months, counts) = Months::of(&matches)?;
-            (months.periods(&matches)?, kinds(counts))
+            let kinds = survey.as_ref().map_or_default(kinds);
+            (months.periods(&matches)?, kinds)
         } else {
             Default::default()
         };
@@ -145,6 +187,8 @@ impl SearchOutline {
             content: search::content(phrases).text,
             periods,
             kinds,
+            media: media.transpose()?,
+            fields: survey.map(|survey| fields(survey.fields)),
             albums: if words.is_empty() {
                 vec![]
             } else {
@@ -157,14 +201,37 @@ impl SearchOutline {
     }
 }
 
-fn kinds([total, counts @ ..]: [u32; 5]) -> Vec<SearchKind> {
+fn kinds(survey: &Survey) -> Vec<SearchKind> {
     use PhotoFilter::{Favorites, Live, Raw, Videos};
-    [Favorites, Videos, Live, Raw]
+    let with = |bit| -> u32 {
+        let flagged = survey.flags.iter().filter(|(flags, _)| flags & bit == bit);
+        flagged.map(|(_, count)| count).sum()
+    };
+    [(Favorites, 1), (Videos, 2), (Live, 4), (Raw, 8)]
         .into_iter()
-        .zip(counts)
-        .filter(|(_, count)| (1..total).contains(count))
+        .map(|(filter, bit)| (filter, with(bit)))
+        .filter(|(_, count)| (1..with(0)).contains(count))
         .map(|(filter, count)| SearchKind { filter, count })
         .collect()
+}
+
+fn fields(counts: [u32; 8]) -> Vec<SearchFieldCount> {
+    use SearchField::{Camera, Description, Keyword, Name, Person, Place, RecognizedText, Scene};
+    [
+        Name,
+        Description,
+        Keyword,
+        Person,
+        Place,
+        RecognizedText,
+        Scene,
+        Camera,
+    ]
+    .into_iter()
+    .zip(counts)
+    .filter(|(_, count)| *count > 0)
+    .map(|(field, count)| SearchFieldCount { field, count })
+    .collect()
 }
 
 struct Months(std::collections::BTreeMap<i32, (u32, i64)>);
@@ -172,12 +239,11 @@ struct Months(std::collections::BTreeMap<i32, (u32, i64)>);
 impl Months {
     const MOST_PERIODS: usize = 60;
 
-    /// With the number of all photos and of each kind, which stay unknown during a scan.
-    fn of(matches: &Browse<'_>) -> Result<(Self, [u32; 5])> {
+    fn of(matches: &Browse<'_>) -> Result<(Self, Option<Survey>)> {
         let mut months = std::collections::BTreeMap::new();
         let mut add = |day: i32, id: i64| months.entry(day / 100).or_insert((0, id)).0 += 1;
-        let counts = matches.kinds(&mut add)?;
-        if counts.is_none() {
+        let survey = matches.survey(&mut add)?;
+        if survey.is_none() {
             matches.visit(None, true, |day, seek| {
                 if let Some(day) = day {
                     add(day, seek.id);
@@ -185,7 +251,7 @@ impl Months {
                 true
             })?;
         }
-        Ok((Self(months), counts.unwrap_or_default()))
+        Ok((Self(months), survey))
     }
 
     fn years(&self) -> Self {

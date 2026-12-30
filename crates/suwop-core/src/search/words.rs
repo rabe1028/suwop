@@ -1,13 +1,17 @@
-use super::{Kind, Phrase, after};
-use suwop_catalog::{model::Provider, search::Term};
+use super::{Kind, Phrase, after, names::KINDS};
+use suwop_catalog::{
+    metadata::{EDITED, MediaKind},
+    model::Provider,
+    search::Term,
+};
 
-const FAVORITE: u8 = 1;
-const VIDEO: u8 = 2;
-const LIVE: u8 = 4;
-const RAW: u8 = 8;
+const FAVORITE: i64 = 1;
+const VIDEO: i64 = 2;
+const LIVE: i64 = 4;
+const RAW: i64 = 8;
 
 /// A word that is a prefix of another follows it.
-const MEDIA: [(&str, u8); 15] = [
+const MEDIA: [(&str, i64); 15] = [
     ("お気に入り", FAVORITE),
     ("favorites", FAVORITE),
     ("favorite", FAVORITE),
@@ -80,6 +84,8 @@ const YEARLY: [(&str, MonthDays); 30] = [
 
 pub(super) fn read(word: &str) -> Option<(Phrase, &str)> {
     media(word)
+        .or_else(|| kind(word))
+        .or_else(|| edited(word))
         .or_else(|| storage(word))
         .or_else(|| yearly(word))
         .or_else(|| filler(word))
@@ -93,6 +99,33 @@ fn media(word: &str) -> Option<(Phrase, &str)> {
             ..Term::default()
         };
         Some((Phrase::condition(term), rest))
+    })
+}
+
+/// Immich does not tell these kinds apart, so a photo that is only called one counts as well.
+fn kind(word: &str) -> Option<(Phrase, &str)> {
+    let kinds = KINDS.iter().filter(|(kind, _)| *kind > MediaKind::Raw);
+    let mut names = kinds.flat_map(|(kind, names)| names.iter().map(move |name| (kind, *name)));
+    names.find_map(|(kind, name)| {
+        let rest = after(word, &name.to_lowercase())?;
+        let plural = rest.strip_prefix('s').filter(|_| name.is_ascii());
+        let term = Term {
+            flags: kind.flag(),
+            ..Term::default()
+        };
+        let phrase = Phrase::condition(term).or_searched(name).pictured();
+        Some((phrase, plural.unwrap_or(rest)))
+    })
+}
+
+fn edited(word: &str) -> Option<(Phrase, &str)> {
+    ["編集済み", "編集済", "edited"].iter().find_map(|name| {
+        let rest = after(word, name)?;
+        let term = Term {
+            flags: EDITED,
+            ..Term::default()
+        };
+        Some((Phrase::condition(term).or_searched(name), rest))
     })
 }
 

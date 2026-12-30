@@ -210,9 +210,13 @@ public enum AlbumAction: String, Codable, CaseIterable, Sendable {
 }
 
 public struct AlbumCursor: Codable, Sendable {
+    public var id: Int64?
+    public var name: String?
     public var ordinal: Int64
     public var scope: Int64
-    public init(ordinal: Int64, scope: Int64) {
+    public init(id: Int64? = nil, name: String? = nil, ordinal: Int64, scope: Int64) {
+        self.id = id
+        self.name = name
         self.ordinal = ordinal
         self.scope = scope
     }
@@ -243,6 +247,11 @@ public struct AlbumKey: Codable, Sendable {
         self.scope = scope
         self.albumID = albumID
     }
+}
+
+public enum AlbumListOrder: String, Codable, CaseIterable, Sendable {
+    case `original`
+    case `name`
 }
 
 public struct AlbumMemberKey: Codable, Sendable {
@@ -291,6 +300,12 @@ public struct AlbumPermissions: Codable, Sendable {
     }
 }
 
+public enum AlbumPhotoOrder: String, Codable, CaseIterable, Sendable {
+    case `original`
+    case `newest`
+    case `oldest`
+}
+
 public struct AlbumSnapshot: Codable, Sendable {
     public var access: ScanAccess
     public var albums: [StoredAlbum]
@@ -311,14 +326,16 @@ public struct AlbumSummary: Codable, Sendable {
     public var cursor: AlbumCursor
     public var fullAccess: Bool
     public var key: AlbumKey
+    public var kind: CollectionKind?
     public var permissions: AlbumPermissions
     public var title: String
     public var visibleCount: Int64
-    public init(cover: PreviewRef? = nil, cursor: AlbumCursor, fullAccess: Bool, key: AlbumKey, permissions: AlbumPermissions, title: String, visibleCount: Int64) {
+    public init(cover: PreviewRef? = nil, cursor: AlbumCursor, fullAccess: Bool, key: AlbumKey, kind: CollectionKind? = nil, permissions: AlbumPermissions, title: String, visibleCount: Int64) {
         self.cover = cover
         self.cursor = cursor
         self.fullAccess = fullAccess
         self.key = key
+        self.kind = kind
         self.permissions = permissions
         self.title = title
         self.visibleCount = visibleCount
@@ -329,10 +346,12 @@ public struct Albums: Codable, Sendable {
     public var after: AlbumCursor?
     public var key: AlbumKey?
     public var limit: Int64
-    public init(after: AlbumCursor? = nil, key: AlbumKey? = nil, limit: Int64) {
+    public var sort: AlbumListOrder?
+    public init(after: AlbumCursor? = nil, key: AlbumKey? = nil, limit: Int64, sort: AlbumListOrder? = nil) {
         self.after = after
         self.key = key
         self.limit = limit
+        self.sort = sort
     }
 }
 
@@ -529,6 +548,15 @@ public struct AppleAlbumMemberObservation: Codable, Sendable {
     }
 }
 
+public struct AppleDescription: Codable, Sendable {
+    public var asset: StoredAsset
+    public var metadata: AssetMetadata?
+    public init(asset: StoredAsset, metadata: AssetMetadata? = nil) {
+        self.asset = asset
+        self.metadata = metadata
+    }
+}
+
 public struct AppleEditInput: Codable, Sendable {
     public var adjustment: AppleAdjustment?
     public var asset: StoredAsset
@@ -569,13 +597,15 @@ public struct AppleFacts: Codable, Sendable {
     public var canDelete: Bool
     public var fullAccess: Bool
     public var live: Bool
+    public var metadata: AssetMetadata?
     public var shared: Bool
-    public init(asset: StoredAsset, burst: Bool, canDelete: Bool, fullAccess: Bool, live: Bool, shared: Bool) {
+    public init(asset: StoredAsset, burst: Bool, canDelete: Bool, fullAccess: Bool, live: Bool, metadata: AssetMetadata? = nil, shared: Bool) {
         self.asset = asset
         self.burst = burst
         self.canDelete = canDelete
         self.fullAccess = fullAccess
         self.live = live
+        self.metadata = metadata
         self.shared = shared
     }
 }
@@ -825,6 +855,75 @@ public struct AssetKey: Codable, Sendable {
     }
 }
 
+public struct AssetMetadata: Codable, Sendable {
+    public var addedAt: Date?
+    public var aperture: Double?
+    public var burstID: String?
+    public var cameraMake: String?
+    public var cameraModel: String?
+    public var caption: String?
+    public var captionTruncated: Bool?
+    public var city: String?
+    public var country: String?
+    public var duration: Double?
+    public var exposureTime: Double?
+    public var focalLength: Double?
+    public var height: Int64?
+    public var isEdited: Bool?
+    public var iso: Int64?
+    public var keywords: [String]?
+    public var kinds: [MediaKind]
+    public var lens: String?
+    public var people: [AssetPerson]?
+    public var rating: Int64?
+    public var representsBurst: Bool?
+    public var state: String?
+    public var width: Int64?
+    public init(addedAt: Date? = nil, aperture: Double? = nil, burstID: String? = nil, cameraMake: String? = nil, cameraModel: String? = nil, caption: String? = nil, captionTruncated: Bool? = nil, city: String? = nil, country: String? = nil, duration: Double? = nil, exposureTime: Double? = nil, focalLength: Double? = nil, height: Int64? = nil, isEdited: Bool? = nil, iso: Int64? = nil, keywords: [String]? = nil, kinds: [MediaKind] = [], lens: String? = nil, people: [AssetPerson]? = nil, rating: Int64? = nil, representsBurst: Bool? = nil, state: String? = nil, width: Int64? = nil) {
+        self.addedAt = addedAt
+        self.aperture = aperture
+        self.burstID = burstID
+        self.cameraMake = cameraMake
+        self.cameraModel = cameraModel
+        self.caption = caption
+        self.captionTruncated = captionTruncated
+        self.city = city
+        self.country = country
+        self.duration = duration
+        self.exposureTime = exposureTime
+        self.focalLength = focalLength
+        self.height = height
+        self.isEdited = isEdited
+        self.iso = iso
+        self.keywords = keywords
+        self.kinds = kinds
+        self.lens = lens
+        self.people = people
+        self.rating = rating
+        self.representsBurst = representsBurst
+        self.state = state
+        self.width = width
+    }
+}
+
+public struct AssetMetadataEntry: Codable, Sendable {
+    public var key: AssetKey
+    public var metadata: AssetMetadata
+    public init(key: AssetKey, metadata: AssetMetadata) {
+        self.key = key
+        self.metadata = metadata
+    }
+}
+
+public struct AssetPerson: Codable, Sendable {
+    public var id: String
+    public var name: String
+    public init(id: String, name: String) {
+        self.id = id
+        self.name = name
+    }
+}
+
 public struct AssetRecord: Codable, Sendable {
     public var key: AssetKey
     public init(key: AssetKey) {
@@ -877,6 +976,8 @@ public struct Batch: Codable, Sendable {
 }
 
 public struct BrowserOptions: Codable, Sendable {
+    public var albumOrder: AlbumPhotoOrder?
+    public var conditions: PhotoConditions?
     public var destination: GalleryDestinationKey?
     public var filter: PhotoFilter
     public var originalMatch: OriginalMatchFilter?
@@ -887,7 +988,9 @@ public struct BrowserOptions: Codable, Sendable {
     public var sort: PhotoSort
     public var source: WindowSource?
     public var timeZone: String?
-    public init(destination: GalleryDestinationKey? = nil, filter: PhotoFilter, originalMatch: OriginalMatchFilter? = nil, presence: Presence? = nil, provider: Provider? = nil, query: String, referenceDay: Int64? = nil, sort: PhotoSort, source: WindowSource? = nil, timeZone: String? = nil) {
+    public init(albumOrder: AlbumPhotoOrder? = nil, conditions: PhotoConditions? = nil, destination: GalleryDestinationKey? = nil, filter: PhotoFilter, originalMatch: OriginalMatchFilter? = nil, presence: Presence? = nil, provider: Provider? = nil, query: String, referenceDay: Int64? = nil, sort: PhotoSort, source: WindowSource? = nil, timeZone: String? = nil) {
+        self.albumOrder = albumOrder
+        self.conditions = conditions
         self.destination = destination
         self.filter = filter
         self.originalMatch = originalMatch
@@ -948,6 +1051,13 @@ public enum CollectionKind: String, Codable, CaseIterable, Sendable {
     case `folder`
     case `shared`
     case `smart`
+}
+
+public struct CollectionLookup: Codable, Sendable {
+    public var keys: [AlbumKey]
+    public init(keys: [AlbumKey] = []) {
+        self.keys = keys
+    }
 }
 
 public struct CollectionPage: Codable, Sendable {
@@ -1250,6 +1360,12 @@ public struct Dependency: Codable, Sendable {
         after = try values.decode(String.self, forKey: .after)
         before = try values.decode(String.self, forKey: .before)
     }
+}
+
+public enum DescriptionIssue: String, Codable, CaseIterable, Sendable {
+    case `unread`
+    case `varies`
+    case `truncated`
 }
 
 public enum Direction: String, Codable, CaseIterable, Sendable {
@@ -2759,6 +2875,176 @@ public struct InferenceStatus: Codable, Sendable {
     }
 }
 
+public enum InsightKind: String, Codable, CaseIterable, Sendable {
+    case `text`
+    case `place`
+    case `scene`
+    case `people`
+}
+
+public struct InsightOutcomeTextData: Codable, Sendable {
+    public var text: String
+    public init(text: String) {
+        self.text = text
+    }
+    private enum CodingKeys: String, CodingKey { case text }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["text"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        text = try values.decode(String.self, forKey: .text)
+    }
+}
+
+public struct InsightOutcomePlaceData: Codable, Sendable {
+    public var place: PlaceName
+    public init(place: PlaceName) {
+        self.place = place
+    }
+    private enum CodingKeys: String, CodingKey { case place }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["place"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        place = try values.decode(PlaceName.self, forKey: .place)
+    }
+}
+
+public struct InsightOutcomeSceneData: Codable, Sendable {
+    public var labels: [SceneLabel]
+    public var words: [String]
+    public init(labels: [SceneLabel] = [], words: [String] = []) {
+        self.labels = labels
+        self.words = words
+    }
+    private enum CodingKeys: String, CodingKey { case labels, words }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["labels", "words"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        labels = try values.decode([SceneLabel].self, forKey: .labels)
+        words = try values.decode([String].self, forKey: .words)
+    }
+}
+
+public struct InsightOutcomePeopleData: Codable, Sendable {
+    public var people: [AssetPerson]
+    public init(people: [AssetPerson] = []) {
+        self.people = people
+    }
+    private enum CodingKeys: String, CodingKey { case people }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["people"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        people = try values.decode([AssetPerson].self, forKey: .people)
+    }
+}
+
+public struct InsightOutcomeFailedData: Codable, Sendable {
+    public var kind: InsightKind
+    public var reason: String
+    public init(kind: InsightKind, reason: String) {
+        self.kind = kind
+        self.reason = reason
+    }
+    private enum CodingKeys: String, CodingKey { case kind, reason }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["kind", "reason"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try values.decode(InsightKind.self, forKey: .kind)
+        reason = try values.decode(String.self, forKey: .reason)
+    }
+}
+
+public enum InsightOutcome: Codable, Sendable {
+    case `text`(InsightOutcomeTextData)
+    case `place`(InsightOutcomePlaceData)
+    case `scene`(InsightOutcomeSceneData)
+    case `people`(InsightOutcomePeopleData)
+    case `failed`(InsightOutcomeFailedData)
+    private enum CodingKeys: String, CodingKey { case type, data }
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        switch try values.decode(String.self, forKey: .type) {
+        case "text":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .text(try values.decode(InsightOutcomeTextData.self, forKey: .data))
+        case "place":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .place(try values.decode(InsightOutcomePlaceData.self, forKey: .data))
+        case "scene":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .scene(try values.decode(InsightOutcomeSceneData.self, forKey: .data))
+        case "people":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .people(try values.decode(InsightOutcomePeopleData.self, forKey: .data))
+        case "failed":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .failed(try values.decode(InsightOutcomeFailedData.self, forKey: .data))
+        default:
+            throw DecodingError.dataCorruptedError(forKey: .type, in: values,
+                debugDescription: "Unknown enum tag")
+        }
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case let .text(data):
+            try values.encode("text", forKey: .type)
+            try values.encode(data, forKey: .data)
+        case let .place(data):
+            try values.encode("place", forKey: .type)
+            try values.encode(data, forKey: .data)
+        case let .scene(data):
+            try values.encode("scene", forKey: .type)
+            try values.encode(data, forKey: .data)
+        case let .people(data):
+            try values.encode("people", forKey: .type)
+            try values.encode(data, forKey: .data)
+        case let .failed(data):
+            try values.encode("failed", forKey: .type)
+            try values.encode(data, forKey: .data)
+        }
+    }
+}
+
+public struct InsightPage: Codable, Sendable {
+    public var assets: [StoredAsset]
+    public var next: Int64?
+    public init(assets: [StoredAsset] = [], next: Int64? = nil) {
+        self.assets = assets
+        self.next = next
+    }
+}
+
+public struct InsightProgress: Codable, Sendable {
+    public var done: Int64
+    public var failed: Int64
+    public var pending: Int64
+    public init(done: Int64, failed: Int64, pending: Int64) {
+        self.done = done
+        self.failed = failed
+        self.pending = pending
+    }
+}
+
+public struct InsightReceipt: Codable, Sendable {
+    public var saved: Int64
+    public var stale: Int64
+    public init(saved: Int64, stale: Int64) {
+        self.saved = saved
+        self.stale = stale
+    }
+}
+
+public struct InsightResult: Codable, Sendable {
+    public var key: AssetKey
+    public var outcome: InsightOutcome
+    public var revision: String
+    public init(key: AssetKey, outcome: InsightOutcome, revision: String) {
+        self.key = key
+        self.outcome = outcome
+        self.revision = revision
+    }
+}
+
 public struct Intent: Codable, Sendable {
     public var aliases: [Alias]
     public var dependencies: [Dependency]
@@ -3330,6 +3616,52 @@ public struct LockedPage: Codable, Sendable {
 public enum Media: String, Codable, CaseIterable, Sendable {
     case `image`
     case `video`
+}
+
+public enum MediaKind: String, Codable, CaseIterable, Sendable {
+    case `photos`
+    case `videos`
+    case `live`
+    case `raw`
+    case `screenshots`
+    case `panoramas`
+    case `portraits`
+    case `hdr`
+    case `animated`
+    case `spatial`
+    case `slowMotion`
+    case `timeLapse`
+    case `screenRecordings`
+    case `cinematic`
+    case `selfies`
+    case `bursts`
+    case `longExposure`
+    case `looping`
+}
+
+public struct MediaKindCount: Codable, Sendable {
+    public var count: Int64
+    public var kind: MediaKind
+    public init(count: Int64, kind: MediaKind) {
+        self.count = count
+        self.kind = kind
+    }
+}
+
+public struct MediaKindReply: Codable, Sendable {
+    public var kinds: [MediaKindCount]
+    public var seq: Int64
+    public init(kinds: [MediaKindCount] = [], seq: Int64) {
+        self.kinds = kinds
+        self.seq = seq
+    }
+}
+
+public struct MediaKindTally: Codable, Sendable {
+    public var spec: BrowserOptions
+    public init(spec: BrowserOptions) {
+        self.spec = spec
+    }
 }
 
 public struct MemberObservation: Codable, Sendable {
@@ -4108,6 +4440,72 @@ public struct PendingUpload: Codable, Sendable {
     }
 }
 
+public struct PersonKey: Codable, Sendable {
+    public var id: String
+    public var scope: String
+    public init(id: String, scope: String) {
+        self.id = id
+        self.scope = scope
+    }
+}
+
+public struct PhotoConditions: Codable, Sendable {
+    public var edited: Bool?
+    public var favorite: Bool?
+    public var hideScreenshots: Bool?
+    public var keywords: [String]
+    public var kinds: [MediaKind]
+    public var labels: [SceneLabel]
+    public var minimumRating: Int64?
+    public var people: [PersonKey]
+    public var ratings: [Int64]
+    public var withoutAlbum: Bool?
+    public init(edited: Bool? = nil, favorite: Bool? = nil, hideScreenshots: Bool? = nil, keywords: [String] = [], kinds: [MediaKind] = [], labels: [SceneLabel] = [], minimumRating: Int64? = nil, people: [PersonKey] = [], ratings: [Int64] = [], withoutAlbum: Bool? = nil) {
+        self.edited = edited
+        self.favorite = favorite
+        self.hideScreenshots = hideScreenshots
+        self.keywords = keywords
+        self.kinds = kinds
+        self.labels = labels
+        self.minimumRating = minimumRating
+        self.people = people
+        self.ratings = ratings
+        self.withoutAlbum = withoutAlbum
+    }
+}
+
+public struct PhotoCopy: Codable, Sendable {
+    public var hasRecognizedText: Bool?
+    public var key: AssetKey
+    public var labels: [SceneLabel]?
+    public var metadata: AssetMetadata?
+    public var people: [AssetPerson]?
+    public var place: PlaceName?
+    public init(hasRecognizedText: Bool? = nil, key: AssetKey, labels: [SceneLabel]? = nil, metadata: AssetMetadata? = nil, people: [AssetPerson]? = nil, place: PlaceName? = nil) {
+        self.hasRecognizedText = hasRecognizedText
+        self.key = key
+        self.labels = labels
+        self.metadata = metadata
+        self.people = people
+        self.place = place
+    }
+}
+
+public struct PhotoDescription: Codable, Sendable {
+    public var appDescription: String?
+    public var caption: String?
+    public var draft: String?
+    public var issue: DescriptionIssue?
+    public var target: String
+    public init(appDescription: String? = nil, caption: String? = nil, draft: String? = nil, issue: DescriptionIssue? = nil, target: String) {
+        self.appDescription = appDescription
+        self.caption = caption
+        self.draft = draft
+        self.issue = issue
+        self.target = target
+    }
+}
+
 public struct PhotoDetail: Codable, Sendable {
     public var id: Int64
     public init(id: Int64) {
@@ -4127,8 +4525,11 @@ public enum PhotoFilter: String, Codable, CaseIterable, Sendable {
 public struct PhotoInfo: Codable, Sendable {
     public var albums: [AlbumKey]
     public var appleHideKeys: [AssetKey]
+    public var copies: [PhotoCopy]
     public var description: String
+    public var descriptions: [PhotoDescription]
     public var editingTargets: [EditingTarget]
+    public var height: Int64?
     public var id: Int64
     public var media: PlaybackKind?
     public var members: [StoredAsset]
@@ -4138,11 +4539,15 @@ public struct PhotoInfo: Codable, Sendable {
     public var presence: Presence
     public var previewChoices: [PreviewChoice]
     public var rawGaps: [RawGap]
-    public init(albums: [AlbumKey] = [], appleHideKeys: [AssetKey] = [], description: String, editingTargets: [EditingTarget] = [], id: Int64, media: PlaybackKind? = nil, members: [StoredAsset] = [], metadataTargets: [MetadataTarget] = [], moveSources: [GalleryDestinationKey] = [], operationKeys: [AssetKey] = [], presence: Presence, previewChoices: [PreviewChoice] = [], rawGaps: [RawGap] = []) {
+    public var width: Int64?
+    public init(albums: [AlbumKey] = [], appleHideKeys: [AssetKey] = [], copies: [PhotoCopy] = [], description: String, descriptions: [PhotoDescription] = [], editingTargets: [EditingTarget] = [], height: Int64? = nil, id: Int64, media: PlaybackKind? = nil, members: [StoredAsset] = [], metadataTargets: [MetadataTarget] = [], moveSources: [GalleryDestinationKey] = [], operationKeys: [AssetKey] = [], presence: Presence, previewChoices: [PreviewChoice] = [], rawGaps: [RawGap] = [], width: Int64? = nil) {
         self.albums = albums
         self.appleHideKeys = appleHideKeys
+        self.copies = copies
         self.description = description
+        self.descriptions = descriptions
         self.editingTargets = editingTargets
+        self.height = height
         self.id = id
         self.media = media
         self.members = members
@@ -4152,6 +4557,7 @@ public struct PhotoInfo: Codable, Sendable {
         self.presence = presence
         self.previewChoices = previewChoices
         self.rawGaps = rawGaps
+        self.width = width
     }
 }
 
@@ -4185,6 +4591,8 @@ public enum PhotoSort: String, Codable, CaseIterable, Sendable {
     case `newest`
     case `oldest`
     case `name`
+    case `addedNewest`
+    case `addedOldest`
 }
 
 public struct PhotoTile: Codable, Sendable {
@@ -4254,6 +4662,31 @@ public struct PixelSize: Codable, Sendable {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         height = try values.decode(Int64.self, forKey: .height)
         width = try values.decode(Int64.self, forKey: .width)
+    }
+}
+
+public struct PlaceName: Codable, Sendable {
+    public var city: String?
+    public var country: String?
+    public var district: String?
+    public var name: String?
+    public var state: String?
+    public init(city: String? = nil, country: String? = nil, district: String? = nil, name: String? = nil, state: String? = nil) {
+        self.city = city
+        self.country = country
+        self.district = district
+        self.name = name
+        self.state = state
+    }
+    private enum CodingKeys: String, CodingKey { case city, country, district, name, state }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["city", "country", "district", "name", "state"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        city = try values.decodeIfPresent(String.self, forKey: .city)
+        country = try values.decodeIfPresent(String.self, forKey: .country)
+        district = try values.decodeIfPresent(String.self, forKey: .district)
+        name = try values.decodeIfPresent(String.self, forKey: .name)
+        state = try values.decodeIfPresent(String.self, forKey: .state)
     }
 }
 
@@ -4779,6 +5212,14 @@ public enum ScanAccess: String, Codable, CaseIterable, Sendable {
     case `unavailable`
 }
 
+public enum SceneLabel: String, Codable, CaseIterable, Sendable {
+    case `documents`
+    case `receipts`
+    case `qrCodes`
+    case `handwriting`
+    case `illustrations`
+}
+
 public enum SceneSubsystem: String, Codable, CaseIterable, Sendable {
     case `protected`
     case `immichLocked`
@@ -4791,6 +5232,26 @@ public struct ScopeCount: Codable, Sendable {
     public init(count: Int64, key: GalleryDestinationKey) {
         self.count = count
         self.key = key
+    }
+}
+
+public enum SearchField: String, Codable, CaseIterable, Sendable {
+    case `name`
+    case `description`
+    case `keyword`
+    case `person`
+    case `place`
+    case `recognizedText`
+    case `scene`
+    case `camera`
+}
+
+public struct SearchFieldCount: Codable, Sendable {
+    public var count: Int64
+    public var field: SearchField
+    public init(count: Int64, field: SearchField) {
+        self.count = count
+        self.field = field
     }
 }
 
@@ -4813,13 +5274,17 @@ public struct SearchOutline: Codable, Sendable {
 public struct SearchOutlineReply: Codable, Sendable {
     public var albums: [AlbumSummary]
     public var content: String
+    public var fields: [SearchFieldCount]?
     public var kinds: [SearchKind]
+    public var media: [MediaKindCount]?
     public var periods: [SearchPeriod]
     public var seq: Int64
-    public init(albums: [AlbumSummary] = [], content: String, kinds: [SearchKind] = [], periods: [SearchPeriod] = [], seq: Int64) {
+    public init(albums: [AlbumSummary] = [], content: String, fields: [SearchFieldCount]? = nil, kinds: [SearchKind] = [], media: [MediaKindCount]? = nil, periods: [SearchPeriod] = [], seq: Int64) {
         self.albums = albums
         self.content = content
+        self.fields = fields
         self.kinds = kinds
+        self.media = media
         self.periods = periods
         self.seq = seq
     }
@@ -4833,6 +5298,25 @@ public struct SearchPeriod: Codable, Sendable {
         self.count = count
         self.cover = cover
         self.phrase = phrase
+    }
+}
+
+public struct SearchSuggestion: Codable, Sendable {
+    public var album: AlbumKey?
+    public var axis: SuggestionAxis
+    public var count: Int64
+    public var kind: MediaKind?
+    public var label: SceneLabel?
+    public var person: PersonKey?
+    public var text: String
+    public init(album: AlbumKey? = nil, axis: SuggestionAxis, count: Int64, kind: MediaKind? = nil, label: SceneLabel? = nil, person: PersonKey? = nil, text: String) {
+        self.album = album
+        self.axis = axis
+        self.count = count
+        self.kind = kind
+        self.label = label
+        self.person = person
+        self.text = text
     }
 }
 
@@ -5388,6 +5872,38 @@ public struct StoredCollection: Codable, Sendable {
         self.kind = kind
         self.parent = parent
         self.title = title
+    }
+}
+
+public enum SuggestionAxis: String, Codable, CaseIterable, Sendable {
+    case `person`
+    case `place`
+    case `keyword`
+    case `album`
+    case `kind`
+    case `label`
+    case `year`
+}
+
+public struct SuggestionReply: Codable, Sendable {
+    public var seq: Int64
+    public var suggestions: [SearchSuggestion]
+    public init(seq: Int64, suggestions: [SearchSuggestion] = []) {
+        self.seq = seq
+        self.suggestions = suggestions
+    }
+}
+
+public struct SuggestionSearch: Codable, Sendable {
+    public var axes: [SuggestionAxis]
+    public var limit: Int64
+    public var spec: BrowserOptions
+    public var word: String
+    public init(axes: [SuggestionAxis] = [], limit: Int64, spec: BrowserOptions, word: String) {
+        self.axes = axes
+        self.limit = limit
+        self.spec = spec
+        self.word = word
     }
 }
 
