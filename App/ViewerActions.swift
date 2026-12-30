@@ -82,19 +82,6 @@ struct ViewerActions: View {
 
 private extension ViewerActions {
     @ViewBuilder func edits() -> some View {
-        Button("スライドショー", systemImage: "play.rectangle", action: startSlideshow)
-            .accessibilityIdentifier("startSlideshow")
-        if let photo, let kind = model.playbackKind(photo) {
-            Button(
-                kind == .live ? "Live Photo の原本を再生" : "動画の原本を再生",
-                systemImage: kind == .live ? "livephoto.play" : "play"
-            ) {
-                willPlayOriginal()
-                model.play(photo)
-            }
-            .accessibilityIdentifier("playOriginal")
-        }
-        Divider()
         if let source {
             PhotoDuplicateMenu { destination, current in
                 model.duplicatePhoto(from: source.key, to: destination, current: current)
@@ -135,6 +122,19 @@ private extension ViewerActions {
         }
         .disabled(source == nil)
         .accessibilityIdentifier("protectDisplayedSource")
+        Divider()
+        Button("スライドショー", systemImage: "play.rectangle", action: startSlideshow)
+            .accessibilityIdentifier("startSlideshow")
+        if let photo, let kind = model.playbackKind(photo) {
+            Button(
+                kind == .live ? "Live Photo の原本を再生" : "動画の原本を再生",
+                systemImage: kind == .live ? "livephoto.play" : "play"
+            ) {
+                willPlayOriginal()
+                model.play(photo)
+            }
+            .accessibilityIdentifier("playOriginal")
+        }
     }
 
     func edit(_ title: String, symbol: String, reverting: Bool) -> some View {
