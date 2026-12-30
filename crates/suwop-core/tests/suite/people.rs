@@ -232,6 +232,23 @@ fn a_person_only_on_photos_that_are_not_shown_is_not_listed() -> Test {
         named(&read(&library, &both(), &everyone(100))?),
         [("shown", 1)]
     );
+    let chosen = People {
+        keys: vec![PersonKey {
+            scope: "immich".into(),
+            id: "secret".into(),
+        }],
+        ..everyone(1)
+    };
+    assert!(read(&library, &both(), &chosen)?.is_empty());
+    library
+        .catalog
+        .write(|tx| tx.fixture_block(&photo("i2", 2.).key, false, false))?;
+    let back = read(&library, &both(), &chosen)?;
+    assert_eq!(
+        (named(&back), back[0].name.as_str()),
+        (vec![("secret", 1)], "秘密")
+    );
+    assert!(back[0].cover.is_some());
     let disconnected = SessionSnapshot {
         current: 1,
         full: 1,

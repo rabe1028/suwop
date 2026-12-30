@@ -3,7 +3,7 @@ mod members;
 mod moments;
 mod people;
 pub use map::PhotoMap;
-pub use members::{AssetTile, AssetTiles};
+pub use members::{AssetTile, AssetTiles, PinnedAlbum, PinnedAlbums};
 pub use moments::{RecentDays, Trips};
 pub use people::{People, PersonCursor, PersonSummary};
 

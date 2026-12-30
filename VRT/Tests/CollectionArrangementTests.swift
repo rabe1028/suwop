@@ -9,8 +9,8 @@ final class CollectionArrangementTests: XCTestCase {
         arrangement.move(.tools, by: -1)
         let restored = try XCTUnwrap(CollectionArrangement(rawValue: arrangement.rawValue))
         XCTAssertEqual(restored, arrangement)
-        XCTAssertEqual(restored.shown, [.albums, .people, .days, .memories, .map, .tools, .kinds])
         XCTAssertTrue(arrangement.rawValue.hasPrefix(#"{"hidden":["trips"],"order":["#), arrangement.rawValue)
+        XCTAssertEqual(restored.shown, [.days, .albums, .pins, .people, .memories, .map, .tools, .kinds])
         arrangement.show(.trips, true)
         XCTAssertEqual(arrangement.shown.count, CollectionSection.allCases.count)
     }
@@ -20,7 +20,7 @@ final class CollectionArrangementTests: XCTestCase {
         let arrangement = try XCTUnwrap(CollectionArrangement(rawValue: saved))
         XCTAssertEqual(arrangement.order.count, CollectionSection.allCases.count)
         XCTAssertEqual(Set(arrangement.order), Set(CollectionSection.allCases))
-        XCTAssertEqual(arrangement.order.first, .kinds)
+        XCTAssertEqual(arrangement.order.prefix(2), [.pins, .kinds])
         XCTAssertEqual(arrangement.hidden, [.albums])
         let albums = try XCTUnwrap(arrangement.order.firstIndex(of: .albums))
         XCTAssertEqual(arrangement.order[albums + 1], .people, "An added section follows its usual neighbor")
@@ -29,9 +29,9 @@ final class CollectionArrangementTests: XCTestCase {
 
     func testTheEndsOfTheListStopAMove() {
         var arrangement = CollectionArrangement()
-        XCTAssertFalse(arrangement.canMove(.days, by: -1))
+        XCTAssertFalse(arrangement.canMove(.pins, by: -1))
         XCTAssertFalse(arrangement.canMove(.tools, by: 1))
-        arrangement.move(.days, by: -1)
+        arrangement.move(.pins, by: -1)
         arrangement.move(.tools, by: 1)
         XCTAssertEqual(arrangement, CollectionArrangement())
     }

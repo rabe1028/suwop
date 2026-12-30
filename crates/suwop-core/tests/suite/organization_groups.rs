@@ -1,6 +1,7 @@
 use super::queries::page;
 use suwop_catalog::{Upsert, fixture::CatalogFixture};
 use suwop_core::{
+    albums::{AlbumKey, AlbumPermissions},
     browser::BrowserOptions,
     domain::{AssetKey, LibrarySnapshot, Provider, ScanAccess, StoredAsset},
     immich_visibility::ImmichVisibility,
@@ -338,6 +339,87 @@ fn a_map_joins_both_sides_of_the_date_line() -> Test {
     Ok(())
 }
 
+fn album(id: &str) -> AlbumKey {
+    AlbumKey {
+        provider: Provider::Apple,
+        scope: "apple".into(),
+        album_id: id.into(),
+    }
+}
+
+fn pins(catalog: &Catalog, session: &SessionSnapshot) -> Result<Vec<PinnedAlbum>, StoreError> {
+    let keys = vec![album("kept"), album("deleted")];
+    catalog.read(|tx| PinnedAlbums { keys }.read(tx, session, 0))
+}
+
+fn list_kept(catalog: &Catalog, access: ScanAccess, members: &[&AssetKey]) -> Test {
+    let members = members.iter().map(|key| key.asset_id.clone());
+    let members = members.collect::<Vec<_>>();
+    catalog.write(|tx| {
+        let scope = tx.scope(Provider::Apple, "apple")?;
+        tx.put_album_scope(scope, access, &Vec::<String>::new())?;
+        let kept = tx.put_album(scope, "kept", 0, "Kept", &AlbumPermissions::default())?;
+        tx.put_members(kept, 0, &members)
+    })?;
+    Ok(())
+}
+
+#[test]
+fn only_a_complete_listing_proves_that_a_pinned_album_is_gone() -> Test {
+    let assets = assets(&[(Some(0.), None)]);
+    let key = assets[0].key.clone();
+    let catalog = library(assets)?;
+    let gone = |session: &SessionSnapshot| -> Result<Vec<bool>, StoreError> {
+        Ok(pins(&catalog, session)?
+            .iter()
+            .map(|pin| pin.gone)
+            .collect())
+    };
+    assert_eq!(gone(&session())?, [false, false]);
+    list_kept(&catalog, ScanAccess::Limited, &[&key])?;
+    assert_eq!(gone(&session())?, [false, false]);
+    list_kept(&catalog, ScanAccess::Full, &[&key])?;
+    assert_eq!(gone(&session())?, [false, true]);
+    let unverified = SessionSnapshot {
+        albums: std::sync::Arc::default(),
+        ..session()
+    };
+    assert_eq!(gone(&unverified)?, [false, false]);
+    assert_eq!(gone(&closed())?, [false, false]);
+    Ok(())
+}
+
+#[test]
+fn a_pinned_album_says_nothing_while_it_shows_no_photo() -> Test {
+    let assets = assets(&[(Some(0.), None), (Some(1.), None)]);
+    let (key, other) = (assets[0].key.clone(), assets[1].key.clone());
+    let catalog = library(assets)?;
+    list_kept(&catalog, ScanAccess::Full, &[&key])?;
+    let shown = |session: &SessionSnapshot| -> Result<_, StoreError> {
+        let album = pins(&catalog, session)?.remove(0).album;
+        Ok(album.map(|album| {
+            let cover = album.cover.map(|cover| cover.key);
+            (album.title, album.visible_count, cover)
+        }))
+    };
+    let everything = Some(("Kept".to_string(), 1, Some(key.clone())));
+    assert_eq!(shown(&session())?, everything);
+    assert_eq!(shown(&closed())?, None);
+    let protect =
+        |is_protected| catalog.write(|tx| tx.fixture_block(&key, is_protected, is_protected));
+    protect(true)?;
+    assert_eq!(shown(&session())?, None);
+    protect(false)?;
+    assert_eq!(shown(&session())?, everything);
+    list_kept(&catalog, ScanAccess::Full, &[&key, &other])?;
+    protect(true)?;
+    assert_eq!(
+        shown(&session())?,
+        Some(("Kept".to_string(), 1, Some(other)))
+    );
+    Ok(())
+}
+
 #[test]
 fn group_requests_are_bounded() -> Test {
     let catalog = library(assets(&[(Some(0.), Some(TOKYO))]))?;
@@ -363,6 +445,12 @@ fn group_requests_are_bounded() -> Test {
             .is_err()
     );
     catalog.read(|tx| {
+        for count in [0, 51] {
+            let keys = (0..count)
+                .map(|index: usize| album(&index.to_string()))
+                .collect();
+            assert!(PinnedAlbums { keys }.read(tx, &session(), 0).is_err());
+        }
         for limit in [0, 61] {
             assert!(RecentDays { limit }.read(tx, &session(), 0).is_err());
         }

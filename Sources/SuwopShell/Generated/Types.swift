@@ -4763,6 +4763,24 @@ public struct PhotoTiles: Codable, Sendable {
     }
 }
 
+public struct PinnedAlbum: Codable, Sendable {
+    public var album: AlbumSummary?
+    public var gone: Bool
+    public var key: AlbumKey
+    public init(album: AlbumSummary? = nil, gone: Bool, key: AlbumKey) {
+        self.album = album
+        self.gone = gone
+        self.key = key
+    }
+}
+
+public struct PinnedAlbums: Codable, Sendable {
+    public var keys: [AlbumKey]
+    public init(keys: [AlbumKey] = []) {
+        self.keys = keys
+    }
+}
+
 public struct PixelCrop: Codable, Sendable {
     public var height: Int64
     public var width: Int64

@@ -146,7 +146,7 @@ impl Albums {
     }
 }
 
-fn summaries(
+pub(super) fn summaries(
     tx: &ReadTx<'_>,
     s: &SessionSnapshot,
     rows: Vec<AlbumRow>,

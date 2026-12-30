@@ -95,7 +95,7 @@ private struct PeopleNote: View {
     }
 }
 
-private struct PersonCard: View {
+struct PersonCard: View {
     let model: LibraryModel
     let person: PersonSummary
     let sceneID: String
@@ -109,6 +109,7 @@ private struct PersonCard: View {
             )
         }
         .buttonStyle(.plain)
+        .pinnable(.person(person.key))
         .accessibilityIdentifier("person-\(person.key.id)")
     }
 }

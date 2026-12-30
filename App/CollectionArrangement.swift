@@ -1,10 +1,11 @@
 import SwiftUI
 
 enum CollectionSection: String, CaseIterable, Codable {
-    case days, albums, people, memories, trips, map, kinds, tools
+    case pins, days, albums, people, memories, trips, map, kinds, tools
 
     var title: String {
         switch self {
+        case .pins: "ピン留め"
         case .days: MomentKind.days.title
         case .albums: "アルバム"
         case .people: "人物"

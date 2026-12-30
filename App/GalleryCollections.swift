@@ -61,6 +61,7 @@ struct GalleryCollections: View {
 
     @ViewBuilder private func section(_ section: CollectionSection) -> some View {
         switch section {
+        case .pins: PinnedSection(model: model, sceneID: sceneID)
         case .days: moment(.days)
         case .albums: AlbumsSection(model: model)
         case .people: PeopleSection(model: model, sceneID: sceneID)

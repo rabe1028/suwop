@@ -219,6 +219,10 @@ public final class LibraryQuery: WindowReading {
         try await read(44, request)
     }
 
+    public func pinnedAlbums(_ request: PinnedAlbums) async throws -> [PinnedAlbum] {
+        try await read(45, request)
+    }
+
     public func sharedIndexPage(after: Int64) async throws -> IndexPage {
         try await read(31, IndexExport(after: after))
     }

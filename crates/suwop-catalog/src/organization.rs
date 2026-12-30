@@ -8,7 +8,8 @@ pub use people::{PersonPlace, ShownPerson};
 
 use crate::{
     ReadTx, Result, assets,
-    model::{AssetKey, StoredAsset},
+    browse::AlbumAccess,
+    model::{AssetKey, Provider, StoredAsset},
 };
 use rusqlite::{OptionalExtension, params, params_from_iter, types::Value};
 
@@ -46,6 +47,13 @@ pub struct DuplicateGroup {
     pub signature: Vec<u8>,
     pub copies: u32,
     pub cover: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AlbumPresence {
+    Listed,
+    Unknown,
+    Gone,
 }
 
 const LONGITUDE: &str = "(CASE WHEN a.longitude>=180 THEN a.longitude-360 ELSE a.longitude END)";
@@ -238,5 +246,31 @@ impl ReadTx<'_> {
                 Ok((r.get(0)?, r.get(1)?))
             })
             .optional()?)
+    }
+
+    /// Only a complete listing of its library proves that an album was deleted.
+    pub fn album_presence(
+        &self,
+        access: AlbumAccess,
+        provider: Provider,
+        scope: &str,
+        native: &str,
+    ) -> Result<AlbumPresence> {
+        let row: Option<(u32, u8, bool)> = self
+            .db
+            .prepare_cached(
+                "SELECT s.bit,t.access,
+                        EXISTS(SELECT 1 FROM album b WHERE b.scope_id=s.id AND b.native_id=?3)
+                 FROM scope s JOIN album_scope t ON t.scope_id=s.id WHERE s.provider=?1 AND s.name=?2",
+            )?
+            .query_row(params![provider as u8, scope, native], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .optional()?;
+        Ok(match row {
+            Some((_, _, true)) => AlbumPresence::Listed,
+            Some((bit, 0, false)) if access.full & (1 << bit) != 0 => AlbumPresence::Gone,
+            _ => AlbumPresence::Unknown,
+        })
     }
 }

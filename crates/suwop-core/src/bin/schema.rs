@@ -53,6 +53,8 @@ struct Protocol {
     recent_days: suwop_core::query::RecentDays,
     trips: suwop_core::query::Trips,
     asset_tiles: suwop_core::query::AssetTiles,
+    pinned_albums: suwop_core::query::PinnedAlbums,
+    pinned_album: suwop_core::query::PinnedAlbum,
     asset_tile: suwop_core::query::AssetTile,
     people: suwop_core::query::People,
     person_summary: suwop_core::query::PersonSummary,

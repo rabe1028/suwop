@@ -53,7 +53,7 @@ struct KindsSection: View {
     let sceneID: String
 
     var body: some View {
-        if !kinds.isEmpty {
+        if !model.countedKinds.isEmpty {
             section
         }
     }
@@ -61,24 +61,41 @@ struct KindsSection: View {
     private var section: some View {
         ScreenSection("種類") {
             ReadableGrid(narrowest: 150, limit: 280, spacing: 8, rowSpacing: 8) {
-                ForEach(kinds, id: \.filter) { kind in
-                    NavigationLink {
-                        PhotoListScreen(
-                            model: model,
-                            title: kind.filter.title,
-                            spec: BrowserOptions(filter: kind.filter, query: "", sort: .newest),
-                            sceneID: sceneID
-                        )
-                    } label: {
+                ForEach(model.countedKinds, id: \.filter) { kind in
+                    KindLink(model: model, kind: kind, sceneID: sceneID) {
                         MediaKindLabel(filter: kind.filter, count: kind.count)
-                    }.buttonStyle(.plain)
+                    }
                 }
             }
         }
     }
+}
 
-    private var kinds: [SearchKind] {
-        guard let counts = model.browser else { return [] }
+struct KindLink<Label: View>: View {
+    let model: LibraryModel
+    let kind: SearchKind
+    let sceneID: String
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        NavigationLink {
+            PhotoListScreen(
+                model: model,
+                title: kind.filter.title,
+                spec: BrowserOptions(filter: kind.filter, query: "", sort: .newest),
+                sceneID: sceneID
+            )
+        } label: {
+            label()
+        }
+        .buttonStyle(.plain)
+        .pinnable(.kind(kind.filter))
+    }
+}
+
+extension LibraryModel {
+    var countedKinds: [SearchKind] {
+        guard let counts = browser else { return [] }
         let kinds: [(photos: Int64, filter: PhotoFilter)] = [
             (counts.favorites, .favorites), (counts.videos, .videos), (counts.live, .live), (counts.raw, .raw),
         ]
