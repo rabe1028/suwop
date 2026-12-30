@@ -14,28 +14,29 @@ extension XCUIApplication {
         return tapNativeMenuItem(
             buttons["recordsMenu"],
             nearerBottom: true,
-            presentationLabels: ["並べ替え", "新しい順", "古い順", "名前順"],
+            presentationLabels: ["並べ替え", "写真の大きさ"],
             reopeningFrom: retryOpening ? menu : nil
         )
     }
 
     /// Opens a record or guidance screen from the records submenu.
     @MainActor @discardableResult func openRecord(_ identifier: String, retryOpening: Bool = false) -> Bool {
-        let nearerBottom = identifier == "immichLockedPhotosHistory" || identifier == "ordinaryLivePairHistory"
+        let nearerBottom = ["immichLockedPhotosHistory", "ordinaryLivePairHistory", "protectedPhotosHistory"]
+            .contains(identifier)
         return openRecordsMenu(retryOpening: retryOpening) && tapNativeMenuItem(
             recordsMenuItem(identifier),
             nearerBottom: nearerBottom,
-            presentationLabels: ["取り込み・複製の記録"]
+            presentationLabels: ["Apple の削除と復元"]
         )
     }
 
     /// iOS 27 publishes buttons inside a SwiftUI `Menu` by title only; the `Menu` keeps its identifier.
     @MainActor private func recordsMenuItem(_ identifier: String) -> XCUIElement {
         let titles = [
-            "appleVisibilityHistory": "Apple Photos の非表示変更と再表示案内",
-            "protectedPhotosHistory": "このアプリで保護した写真",
-            "immichArchiveHistory": "Immich のアーカイブ変更記録",
-            "ordinaryLivePairHistory": "Live Photo の通常再生",
+            "appleVisibilityHistory": "Apple の非表示",
+            "protectedPhotosHistory": "保護した写真",
+            "immichArchiveHistory": "Immich のアーカイブ",
+            "ordinaryLivePairHistory": "Live Photo の再生",
             "immichLockedPhotosHistory": "Immich のロック写真",
         ]
         guard let title = titles[identifier] else {

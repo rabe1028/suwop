@@ -291,6 +291,7 @@ impl WriteTx<'_> {
             .execute("DELETE FROM active_scan WHERE scope_id=?", [scope])?;
         self.clear_scan_rows(scope)?;
         self.changes.scopes_changed = true;
+        self.scan_ended = true;
         Ok(ScanReport {
             removed,
             finished: true,

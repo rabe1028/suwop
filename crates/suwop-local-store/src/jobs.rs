@@ -5,11 +5,11 @@ use suwop_core::analysis::{
 };
 
 pub(crate) fn enqueue_latest(tx: &Transaction<'_>) -> Result<()> {
-    tx.execute("INSERT OR IGNORE INTO jobs(generation,asset,revision,state) SELECT m.latest,a.id,a.revision,'awaiting' FROM models m CROSS JOIN assets a", []).map_err(error)?;
+    tx.execute("INSERT OR IGNORE INTO jobs(generation,scope_id,asset,revision,state) SELECT m.latest,a.scope_id,a.id,a.revision,'awaiting' FROM models m CROSS JOIN assets a", []).map_err(error)?;
     // A source may return after becoming temporarily absent. Its result must be
     // supplied again; do not resurrect a stale/unpublished vector implicitly.
     // Detached shards stay in the manifest until the worker safely reclaims them.
-    tx.execute("UPDATE jobs SET state='awaiting',shard=NULL,reason=NULL WHERE state='obsolete' AND EXISTS (SELECT 1 FROM models m JOIN assets a ON a.id=jobs.asset AND a.revision=jobs.revision WHERE m.latest=jobs.generation)", []).map_err(error)?;
+    tx.execute("UPDATE jobs SET state='awaiting',shard=NULL,reason=NULL,scope_id=a.scope_id FROM assets a WHERE jobs.state='obsolete' AND a.id=jobs.asset AND a.revision=jobs.revision AND jobs.generation IN (SELECT latest FROM models)", []).map_err(error)?;
     reopen_ready_generations(tx)
 }
 
@@ -147,7 +147,7 @@ impl Store {
                 .flat_map(|v| v.to_le_bytes())
                 .collect::<Vec<_>>();
             tx.execute(
-                "INSERT INTO embedding_vectors(job,vector) VALUES(?1,?2)",
+                "INSERT OR REPLACE INTO embedding_vectors(job,vector) VALUES(?1,?2)",
                 params![id, bytes],
             )
             .map_err(error)?;

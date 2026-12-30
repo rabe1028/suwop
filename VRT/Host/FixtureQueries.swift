@@ -2,10 +2,9 @@ import Foundation
 import SuwopShell
 
 @MainActor extension LibraryModel {
-    var fixturePhoto: UnifiedPhoto? {
-        guard let detail else { return nil }
-        return UnifiedPhoto(assets: detail.members, presence: detail.presence)
-    }
+    private static let fixtureViewer = ViewerPhotos(
+        ViewerRequest(key: AssetKey(provider: .apple, scope: "fixture", assetID: "viewer"))
+    )
 
     func loadFixturePhoto(_ key: AssetKey? = nil) async throws -> UnifiedPhoto {
         guard let query else { throw CancellationError() }
@@ -16,9 +15,9 @@ import SuwopShell
             try await query.sections(.init(grouping: .all, limit: 1, spec: spec)).sections.first?.start
         }
         guard let cursor else { throw SuwopError("Fixture photo unavailable") }
-        detail = try await query.photoDetail(.init(id: cursor.id))
-        guard let fixturePhoto else { throw CancellationError() }
-        return fixturePhoto
+        let detail = try await query.photoDetail(.init(id: cursor.id))
+        details[Self.fixtureViewer] = detail
+        return detail.photo
     }
 }
 

@@ -189,6 +189,7 @@ impl Runtime<'_> {
             // credentials so a restart can use whichever settings are durable.
             return Err(error);
         }
+        self.progress("接続を保存しました。");
         for previous in previous_accounts {
             self.discard_provisional_amazon_credential(&previous.credential_id)
                 .await;

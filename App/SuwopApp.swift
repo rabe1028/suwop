@@ -23,10 +23,12 @@ import SwiftUI
             WindowGroup(id: "library") {
                 LibrarySceneRoot(model: model)
             }
+            .commands { LibraryCommands() }
         #else
             WindowGroup {
                 LibrarySceneRoot(model: model)
             }
+            .commands { LibraryCommands() }
         #endif
     }
 }
@@ -44,6 +46,9 @@ private struct LibrarySceneRoot: View {
             .environment(\.protectionSceneID, sceneID)
             .background(NativeScenePresentationAnchor(sceneID: sceneID))
             .task { model.start() }
+            .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
+                model.refreshAfterTimeZoneChange()
+            }
             .task(id: visible) {
                 if visible {
                     await model.copyWhileVisible()

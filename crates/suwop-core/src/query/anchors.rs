@@ -126,6 +126,15 @@ impl ViewerAnchor {
             return Ok(answer);
         };
         let b = gallery::browse(tx, s, &self.spec, self.grouping)?;
+        if let Some((seek, index)) = b.timeline_position(id)? {
+            answer.cursor = Some(seek.into());
+            answer.position = Some(PhotoPosition {
+                seq,
+                section: None,
+                index,
+            });
+            return Ok(answer);
+        }
         let mut previous = None;
         let mut index = 0;
         b.visit(None, true, |day, seek| {

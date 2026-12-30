@@ -1,4 +1,6 @@
+use crate::facets::FacetKind;
 use suwop_domain::{
+    insight::InsightKind,
     journal::{JournalFamily, RefKind},
     model::{
         AppleVisibility, ImmichStackState, ImmichVisibility, Provider, ResourceRole, ScanAccess,
@@ -99,4 +101,14 @@ fn stored_journal_codes_never_change() {
         Restore = 3,
         Asset = 4,
     });
+}
+
+#[test]
+fn stored_insight_codes_never_change() {
+    assert_codes!(InsightKind { Text = 0, Place = 1, Scene = 2, People = 3 });
+}
+
+#[test]
+fn stored_facet_codes_never_change() {
+    assert_codes!(FacetKind { Keyword = 0, Person = 1, Place = 2, Label = 3 });
 }

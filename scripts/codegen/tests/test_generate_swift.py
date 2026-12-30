@@ -56,6 +56,13 @@ def tagged():
 
 
 class GenerateSwiftTests(unittest.TestCase):
+    def test_an_omitted_list_claims_to_be_empty_only_where_that_is_known(self):
+        words = {"type": ["array", "null"], "items": {"type": "string"}}
+        definitions = {name: object_schema({"words": words}) for name in ["AssetMetadata", "Old"]}
+        output = generator.generate({"$defs": definitions})
+        self.assertEqual(output.count("words: [String]? = nil"), 1)
+        self.assertEqual(output.count("words: [String]? = []"), 1)
+
     def test_old_optional_struct_output_keeps_synthesized_omission_and_initializer(self):
         schema = {"$defs": {"Old": object_schema({"optional": {"type": ["string", "null"]}})}}
         self.assertEqual(

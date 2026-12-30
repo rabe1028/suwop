@@ -90,8 +90,20 @@ extension LibraryModel {
     }
 
     var galleryStorageChoices: [GalleryStorageChoice] {
-        let keys = Set((libraryInfo?.destinations ?? []).map(\.key))
+        var keys = Set((libraryInfo?.destinations ?? []).map(\.key))
+        if let chosen = libraryBrowse.destination {
+            keys.insert(chosen)
+        }
         return storageConnections.filter { keys.contains($0.id) }
+    }
+
+    /// Storage that is only out of reach for now keeps its filter.
+    func forgetDisconnectedStorage() {
+        guard let chosen = libraryBrowse.destination, view != nil,
+              !storageConnections.contains(where: { $0.id == chosen }) else { return }
+        var next = libraryBrowse
+        next.destination = nil
+        show(next)
     }
 
     func connectionTitle(_ key: GalleryDestinationKey) -> String {

@@ -1,0 +1,92 @@
+import SuwopShell
+import SwiftUI
+
+/// A screen that appears again keeps its window, and with it the place in the photos.
+@Observable @MainActor final class ListedPhotos {
+    struct Question: Equatable {
+        private let reader: ObjectIdentifier?
+        private let spec: Data?
+
+        init(_ spec: BrowserOptions, reader: LibraryQuery?) {
+            self.reader = reader.map(ObjectIdentifier.init)
+            self.spec = try? Wire.encoder().encode(spec)
+        }
+    }
+
+    private(set) var window: PhotoWindow?
+    private var opened: Question?
+
+    func follow(_ model: LibraryModel, spec: BrowserOptions) async {
+        guard let query = model.query else {
+            window?.close()
+            window = nil
+            opened = nil
+            return
+        }
+        let question = Question(spec, reader: query)
+        guard opened != question else { return }
+        let next = model.makeWindow(.init(grouping: .all, spec: spec), reader: query)
+        await next.open()
+        if !Task.isCancelled {
+            window = next
+            opened = question
+        }
+    }
+}
+
+struct PhotoListScreen: View {
+    @ObservedObject var model: LibraryModel
+    let title: String
+    let spec: BrowserOptions
+    let sceneID: String
+    @State private var photos = ListedPhotos()
+    @State private var screen = UUID()
+    @State private var navigation = GalleryNavigation()
+    @State private var viewer: ViewerRequest?
+
+    private var window: PhotoWindow? {
+        photos.window
+    }
+
+    private var selection: Binding<Bool> {
+        model.selecting(on: screen)
+    }
+
+    var body: some View {
+        let selecting = selection.wrappedValue
+        Group {
+            if let window {
+                WindowedPhotoGrid(
+                    model: model,
+                    window: window,
+                    selecting: selecting,
+                    beginSelection: { selection.wrappedValue = true },
+                    navigation: navigation,
+                    tap: tap
+                )
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .navigationTitle(title)
+        .navigationSubtitle(window?.layout.map { "\($0.total.formatted()) 枚" } ?? "")
+        .toolbar {
+            if let window {
+                GallerySelectionToolbar(model: model, window: { window }, selecting: selection)
+            }
+        }
+        .safeAreaBar(edge: .bottom) { LibraryBar(model: model, selecting: selecting) }
+        .tabBarHidden(selecting)
+        .photoViewer($viewer, model: model, sceneID: sceneID)
+        .task(id: ListedPhotos.Question(spec, reader: model.query)) { await photos.follow(model, spec: spec) }
+        .onDisappear { selection.wrappedValue = false }
+    }
+
+    private func tap(_ tile: PhotoTile) {
+        if selection.wrappedValue {
+            model.select(tile, selected: !tile.selected)
+        } else {
+            viewer = ViewerRequest(tile, source: .matching(spec), navigation: navigation)
+        }
+    }
+}

@@ -18,8 +18,8 @@ struct OrdinaryLivePairRasterView<Content: View>: View {
             if let rendered, let image = session.currentImage(rendered) {
                 content(image)
             } else if rendered != nil || failed {
-                Button("画像を再読み込み") { retry = UUID() }.font(.caption)
-            } else {
+                reload
+            } else if kind != .thumbnail {
                 ProgressView("写真を読み込み中…")
             }
         }
@@ -46,6 +46,15 @@ struct OrdinaryLivePairRasterView<Content: View>: View {
                 session.cancel(sceneID: sceneID, requestID: requestID)
             }
             rendered = nil
+        }
+    }
+
+    @ViewBuilder private var reload: some View {
+        let button = Button("画像を再読み込み", systemImage: "arrow.clockwise") { retry = UUID() }.font(.caption)
+        if kind == .thumbnail {
+            button.labelStyle(.iconOnly).frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            button.labelStyle(.titleOnly)
         }
     }
 }

@@ -16,15 +16,14 @@ states:
     only: {language: en, text_size: L}
     identify:
       all:
-        - {role: image, id: photoPreview}
-        - {role: button, id: previewSource, label: {prefix: "表示元: Apple Photos・"}}
+        - {role: image, id: photoPreview, label: VISIBLE-APPLE-COPY.JPG}
     forbid:
+      - {role: button, id: previewSource}
       - {role: image, id: ordinarySelectedPreview}
       - {role: staticText, id: ordinarySelectedReadOnly}
-      - {role: staticText, label: お気に入りは Apple Photos・Immich の両方に反映します}
     expect:
       - {role: button, label: 原本ファイルを共有, enabled: true}
-      - {role: button, id: previewSource, label: {contains: Apple Photos}}
+      - {role: button, label: お気に入りに追加, enabled: true}
 transitions:
   - from: gallery
     to: viewer
@@ -35,7 +34,6 @@ transitions:
         forbid:
           - {role: image, id: ordinarySelectedPreview}
           - {role: staticText, id: ordinarySelectedReadOnly}
-          - {role: staticText, label: お気に入りは Apple Photos・Immich の両方に反映します}
         expect:
           - {role: button, label: 原本ファイルを共有, enabled: true}
-          - {role: button, id: previewSource, label: {contains: Apple Photos}}
+          - {role: button, label: お気に入りに追加, enabled: true}

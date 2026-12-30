@@ -84,7 +84,7 @@ transitions:
       - {wait: {role: staticText, id: archiveFixtureAttempts, label: attempts=1}}
       - {tap: {role: button, id: galleryOptions}}
       - {tap: {role: button, id: recordsMenu}}
-      - {tap: {role: button, label: Immich のアーカイブ変更記録}}
+      - {tap: {role: button, label: Immich のアーカイブ}}
       - {wait: {role: button, id: closeImmichArchive}}
       - wait: {role: staticText, label: 変更結果を確認できません。再実行せず、現在の状態を確認してください。}
         expect: [{role: button, id: {prefix: inspectImmichArchive-}}]

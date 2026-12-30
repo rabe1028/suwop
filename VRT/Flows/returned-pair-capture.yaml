@@ -62,7 +62,7 @@ transitions:
       - {wait: {role: button, id: galleryOptions, enabled: true, hittable: true}}
       - {tap: {role: button, id: galleryOptions}}
       - {tap: {role: button, id: recordsMenu}}
-      - {tap: {role: button, label: Live Photo の通常再生}}
+      - {tap: {role: button, label: Live Photo の再生}}
   - from: record
     to: reading
     name: Play the ordinary Live pair

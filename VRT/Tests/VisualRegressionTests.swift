@@ -24,15 +24,13 @@ final class VisualRegressionTests: XCTestCase {
         try await captureViewers(model: model, key: key)
         try await capture("photo-info", view: PhotoInfo(photo: photo, model: model))
         let cached = try SnapshotLibraryFixture.model(cachedAlbums: true)
-        await cached.readAlbums()
-        XCTAssertEqual(cached.albums.first?.visibleCount, 0)
-        XCTAssertEqual(cached.albums.first?.fullAccess, false)
-        await model.readAlbums()
-        XCTAssertEqual(model.albums.first?.visibleCount, 6)
-        XCTAssertEqual(model.albums.first?.fullAccess, true)
-        try await capture("albums", view: NavigationStack {
-            List { AlbumsSection(model: cached, creating: .constant(false)) }.navigationTitle("コレクション")
-        })
+        let unverified = try await firstAlbum(cached)
+        XCTAssertEqual(unverified.visibleCount, 0)
+        XCTAssertFalse(unverified.fullAccess)
+        let verified = try await firstAlbum(model)
+        XCTAssertEqual(verified.visibleCount, 6)
+        XCTAssertTrue(verified.fullAccess)
+        try await capture("albums", view: NavigationStack { AlbumsScreen(model: cached) })
         try await capture("connection", view: ConnectionView(model: empty))
         try await capture("transfers", view: TransfersView(model: empty))
         try await capture("trash-empty", view: TrashView(model: empty))
@@ -81,12 +79,19 @@ final class VisualRegressionTests: XCTestCase {
         )
     }
 
+    @MainActor private func firstAlbum(_ model: LibraryModel) async throws -> AlbumSummary {
+        let query = try XCTUnwrap(model.query)
+        let albums = try await query.albums(.init(limit: 1))
+        return try XCTUnwrap(albums.first)
+    }
+
     @MainActor private func capturePopulatedGallery(model: LibraryModel) async throws {
         try await capture("gallery", view: GalleryView(model: model), waitForThumbnails: true)
         try await capture("gallery-dark", view: GalleryView(model: model), dark: true, waitForThumbnails: true)
         let selected = try await model.fixtureTile()
         let selectionModel = try SnapshotFixtures.model(selectedPhotoIDs: [selected.id])
         selectionModel.openGallery(.days)
+        await selectionModel.opening?.value
         let window = try XCTUnwrap(selectionModel.gallery)
         let selection = NavigationStack {
             WindowedPhotoGrid(model: selectionModel, window: window, selecting: true, tap: { _ in })
@@ -104,7 +109,8 @@ final class VisualRegressionTests: XCTestCase {
             throw SuwopError("This fixture must never request image inference")
         })
         let library = try SnapshotFixtures.model()
-        try await capture("semantic-search", view: SemanticSearchView(search: search, library: library, open: { _ in }))
+        search.library = library
+        try await capture("semantic-search", view: NavigationStack { ContentAnalysisView(semantic: search) })
         let configured = try await store.configureInference(dimensions: 256, budget: 1536 << 20)
         try await store.pauseInference(key: configured.modelKey)
         await search.restore()
@@ -118,7 +124,7 @@ final class VisualRegressionTests: XCTestCase {
         XCTAssertEqual(search.inference?.state, "paused")
         try await capture(
             "semantic-search-paused-large-text",
-            view: SemanticSearchView(search: search, library: library, open: { _ in }),
+            view: NavigationStack { ContentAnalysisView(semantic: search) },
             largeText: true,
             scrollToBottom: true
         )

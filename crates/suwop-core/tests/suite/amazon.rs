@@ -110,6 +110,7 @@ fn refresh_event() -> Event {
     Event::Refresh {
         permission: false,
         now: 2.0,
+        time_zone: None,
     }
 }
 fn resolve_event() -> Event {
@@ -213,6 +214,8 @@ struct Shell {
     /// Authenticated owner per credential; unlisted credentials own `owner`.
     owners: std::collections::BTreeMap<String, String>,
     failed_accounts: std::collections::BTreeSet<String>,
+    /// The status and the saved credential while the first page is requested.
+    first_listing: Option<(String, Option<String>)>,
     requested_accounts: Vec<String>,
     uploaded_accounts: Vec<String>,
 }
@@ -352,6 +355,15 @@ impl Shell {
         };
         Ok(json!({"status":200,"body":body,"path":request.http.download_path}))
     }
+    fn watch_listing(&mut self, core: &TestCore) {
+        self.amazon_visible_during_search
+            .push(amazon_snapshot(core).is_some_and(|s| !s.assets.is_empty()));
+        let view = core.view();
+        self.first_listing.get_or_insert((
+            view.status,
+            view.state.amazon_connection.map(|c| c.credential_id),
+        ));
+    }
     fn run(&mut self, core: &TestCore, event: Event) -> Result<(), String> {
         match self.fault {
             Fault::Journal => core.reject(suwop_catalog::journal::JournalFamily::Amazon, 1),
@@ -409,8 +421,7 @@ impl Shell {
             let Effect::Io(mut request) = effects.remove(0);
             if matches!(&request.operation, ShellOperation::AmazonHttp { request } if request.http.url.contains("/drive/v1/search"))
             {
-                self.amazon_visible_during_search
-                    .push(amazon_snapshot(core).is_some_and(|s| !s.assets.is_empty()));
+                self.watch_listing(core);
             }
             match &request.operation {
                 ShellOperation::AmazonUpload { .. } => {
@@ -835,6 +846,25 @@ fn connection_failure_cleans_provisional_but_persist_failure_preserves_credentia
             Some("credential")
         );
     }
+    Ok(())
+}
+
+#[test]
+fn a_saved_connection_is_told_before_its_photos_are_listed() -> Result<(), String> {
+    let saved = core("photo.jpg")?;
+    let mut shell = Shell::default();
+    shell.run(&saved, configure_event("fresh"))?;
+    assert_eq!(
+        shell.first_listing,
+        Some(("接続を保存しました。".into(), Some("fresh".into())))
+    );
+    let unsaved = core("photo.jpg")?;
+    let mut shell = Shell {
+        fault: Fault::Persist,
+        ..Shell::default()
+    };
+    shell.run(&unsaved, configure_event("fresh"))?;
+    assert_eq!(shell.first_listing, None);
     Ok(())
 }
 

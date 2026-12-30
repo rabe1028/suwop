@@ -118,6 +118,7 @@ fn late_capture_after_close_cannot_start_io_or_clear_a_new_workflow_busy() -> Re
     let workflow = c.process_event(Event::Refresh {
         permission: false,
         now: 1.0,
+        time_zone: None,
     });
     assert!(c.view().busy);
     let late = resolve_capture(
@@ -179,6 +180,7 @@ fn trusted_finished_reset_then_new_workflow_owns_busy_against_late_capture_ack()
     let fresh = c.process_event(Event::Refresh {
         permission: false,
         now: 1.0,
+        time_zone: None,
     });
     assert!(c.view().busy);
     let late = resolve_capture(
