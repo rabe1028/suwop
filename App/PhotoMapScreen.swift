@@ -54,7 +54,11 @@ struct PhotoMapScreen: View {
                     try? await Task.sleep(for: .milliseconds(150))
                 }
                 guard !Task.isCancelled else { return }
-                await model.reading { groups = try await $0.photoMap(request) }
+                await model.reading { query in
+                    let found = try await query.photoMap(request)
+                    try Task.checkCancellation()
+                    groups = found
+                }
             }
     }
 
