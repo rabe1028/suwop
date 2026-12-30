@@ -77,6 +77,15 @@ extension LibraryModel {
         } catch { errorMessage = error.userFacingMessage }
     }
 
+    func keepSelection(shownBy spec: BrowserOptions) {
+        do {
+            try queueGallerySelection([
+                "type": .string("changeSelection"),
+                "change": .object(["type": .string("keepShown"), "spec": .from(spec)]),
+            ])
+        } catch { errorMessage = error.userFacingMessage }
+    }
+
     var editClipboard: EditClipboard? {
         view?.editClipboard
     }

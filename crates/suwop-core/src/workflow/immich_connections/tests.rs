@@ -132,9 +132,41 @@ struct Fake {
     favorites: BTreeSet<String>,
     listed_owner: Option<&'static str>,
     generation: Option<Arc<std::sync::atomic::AtomicU64>>,
+    statuses: Vec<String>,
+    first_listing: Option<(Vec<String>, Vec<String>)>,
 }
 
 impl Fake {
+    fn hear(&mut self, events: impl Iterator<Item = Event>) {
+        self.statuses.extend(events.filter_map(|event| {
+            if let Event::Progress { status, .. } = event {
+                Some(status)
+            } else {
+                None
+            }
+        }));
+    }
+    fn watch_listing(
+        &mut self,
+        operation: &ShellOperation,
+        store: &suwop_catalog::Catalog,
+    ) -> Result<(), String> {
+        if self.first_listing.is_none()
+            && matches!(operation, ShellOperation::Http(r) if r.url.ends_with("search/metadata"))
+        {
+            let saved = store
+                .read(|tx| Ok(tx.connections::<CatalogFixture>()?.immich_connections))
+                .map_err(|e| e.to_string())?;
+            self.first_listing = Some((
+                self.statuses.clone(),
+                saved
+                    .into_iter()
+                    .map(|c| c.settings.credential_id)
+                    .collect(),
+            ));
+        }
+        Ok(())
+    }
     fn answer(&mut self, operation: &ShellOperation) -> Result<Value, String> {
         match operation {
             ShellOperation::ReadCredential { account } => {
@@ -272,6 +304,7 @@ fn run(state: CatalogFixture, event: Event, fake: &mut Fake) -> Result<ResultRow
     });
     for _ in 0..100 {
         let effects: Vec<_> = command.effects().collect();
+        fake.hear(command.events());
         if effects.is_empty() {
             break;
         }
@@ -287,6 +320,7 @@ fn run(state: CatalogFixture, event: Event, fake: &mut Fake) -> Result<ResultRow
                         .map_err(|e| e.to_string())?
                 );
             }
+            fake.watch_listing(&effect.operation, &store)?;
             let result = fake.answer(&effect.operation);
             let response = match result {
                 Ok(value) => ShellResponse {
@@ -370,6 +404,43 @@ fn adding_an_account_retains_existing_credentials_and_both_scoped_catalogs() -> 
             .iter()
             .any(|(url, key)| url.ends_with("search/metadata") && key == "key-b")
     );
+    Ok(())
+}
+
+#[test]
+fn a_saved_connection_is_told_before_its_photos_are_listed() -> Result<(), String> {
+    for (event, credential) in [
+        (add(entry(OWNER_B, "key-b").settings, "key-b"), "key-b"),
+        (configure("key-a2"), "key-a2"),
+    ] {
+        let mut fake = Fake::default();
+        let output = run(state(), event, &mut fake)?;
+        assert!(output.error.is_none(), "{:?}", output.error);
+        let (statuses, saved) = fake.first_listing.ok_or("no listing")?;
+        assert_eq!(
+            statuses.first().map(String::as_str),
+            Some("接続を保存しました。"),
+            "{credential}"
+        );
+        assert!(saved.iter().any(|id| id == credential), "{saved:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_connection_that_was_not_saved_is_not_told() -> Result<(), String> {
+    for event in [
+        add(entry(OWNER_B, "key-b").settings, "key-b"),
+        configure("key-a2"),
+    ] {
+        let mut fake = Fake {
+            faults: [Fault::Save].into(),
+            ..Fake::default()
+        };
+        let output = run(state(), event, &mut fake)?;
+        assert!(output.error.is_some());
+        assert_eq!(fake.statuses, Vec::<String>::new());
+    }
     Ok(())
 }
 

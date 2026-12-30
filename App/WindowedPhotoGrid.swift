@@ -72,8 +72,7 @@ struct WindowedPhotoGrid<Header: View>: View {
         photos(screen)
             .onChange(of: screen.metrics, initial: true) { previous, next in reflow(from: previous, to: next) }
             .task(id: PhotoArrival(navigation, window: window)) { await arrive(screen) }
-            .simultaneousGesture(pinch)
-            .onPhotoSweep(enabled: selecting) { place.edge + $0.y >= headerHeight } moved: {
+            .onPhotoSweep(enabled: selecting, pinch: pinch) { place.edge + $0.y >= headerHeight } moved: {
                 sweep(at: $0, screen: screen)
             }
             .overlay(alignment: .trailing) {
@@ -117,8 +116,8 @@ struct WindowedPhotoGrid<Header: View>: View {
         .onChange(of: current) { _, _ in pass(screen) }
         .onChange(of: window.visibleTile?.id) { _, _ in pass(screen) }
         .onChange(of: window) { _, _ in start(screen) }
-        .onChange(of: selecting) { _, _ in place.choosing?.cancel() }
-        .onDisappear { place.choosing?.cancel() }
+        .onChange(of: selecting) { _, _ in place.stopChoosing() }
+        .onDisappear { place.stopChoosing() }
         #if SUWOP_VRT && !SUWOP_GALLERY_PERFORMANCE
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
                 thumbnailObservation?(.viewport($0))
@@ -132,7 +131,7 @@ struct WindowedPhotoGrid<Header: View>: View {
         } else if window.layout == nil {
             ProgressView()
         } else if showsEmptyMessage, window.layout?.total == 0 {
-            GalleryEmptyResults(model: model)
+            GalleryEmptyResults(model: model, window: window)
         }
     }
 
@@ -240,8 +239,7 @@ private extension WindowedPhotoGrid {
     func start(_ screen: PhotoGridScreen) {
         window.resize(screen.metrics.columns)
         place.jump?.cancel()
-        place.choosing?.cancel()
-        place.endSweep()
+        place.stopChoosing()
         place.edge = 0
         position.scrollTo(edge: .top)
         navigation?.passed(nil, showsDay: true)
@@ -435,10 +433,17 @@ private struct PhotoDayHeader: View {
 
 struct GalleryEmptyResults: View {
     @ObservedObject var model: LibraryModel
+    let window: PhotoWindow
 
     var body: some View {
         if !model.isBusy {
-            ContentUnavailableView("写真が見つかりません", systemImage: "magnifyingglass")
+            ContentUnavailableView {
+                Label("写真が見つかりません", systemImage: "magnifyingglass")
+            } actions: {
+                if window == model.gallery, model.libraryBrowse.isFiltered {
+                    Button("絞り込みを解除") { model.show(model.libraryBrowse.unfiltered) }
+                }
+            }
         }
     }
 }

@@ -44,6 +44,7 @@ struct ViewerPhotoPage: View {
 
     var body: some View {
         ZStack {
+            Color.clear.contentShape(.rect).onTapGesture(perform: tapped)
             if let proof = model.ordinarySelected.descriptor(for: key) {
                 if isShown {
                     OrdinarySelectedRasterView(
@@ -64,9 +65,9 @@ struct ViewerPhotoPage: View {
                 picture(image, identifier: isShown ? "photoPreview" : "")
             } else if let placeholder {
                 platformImage(placeholder).resizable().scaledToFit()
-                    .accessibilityLabel("写真を読み込み中…")
+                    .accessibilityLabel("写真を読み込み中…").allowsHitTesting(false)
             } else {
-                ProgressView("写真を読み込み中…")
+                ProgressView("写真を読み込み中…").allowsHitTesting(false)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -90,8 +91,15 @@ struct ViewerPhotoPage: View {
             label: source?.name ?? "写真",
             identifier: identifier,
             tapped: tapped,
-            zoomed: zoomed
+            zoomed: report
         )
+        .onDisappear { report(false) }
+    }
+
+    private func report(_ enlarged: Bool) {
+        if isShown {
+            zoomed(enlarged)
+        }
     }
 
     private func load() async {

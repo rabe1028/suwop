@@ -2,6 +2,8 @@ import SuwopShell
 import SwiftUI
 
 extension Grouping {
+    static let timeline: [Self] = [.years, .months, .days, .all]
+
     var title: String {
         switch self {
         case .all: "すべて"

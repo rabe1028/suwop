@@ -48,6 +48,28 @@ Trace exports are written in capture order. Use
 `--max-snapshot-runtime-p95-ms` for a scenario-specific full snapshot latency gate;
 a fast component alone cannot satisfy it.
 
+## Keep the bars still
+
+The system builds every item of a toolbar menu before it is opened, and builds the
+bars again when the view that owns them is evaluated, when one of their buttons
+changes, and when another scroll view appears below them. Each time costs tens of
+milliseconds on the main thread. `InteractiveGallery` therefore does not observe the
+model, `LibraryFollower` passes on one value when it changes, menus show no running
+counts, and the grid keeps its scroll view when other photos take over.
+
+On iOS the two menus above the library are `OnDemandMenu`s, which ask for their entries
+when they open. As plain `Menu`s they held the first frame for 130 ms, delayed the first
+photo by 160 ms and kept about 5 MB, or 100 KB per item. A `Menu` inside a view costs
+nothing until it opens.
+
+Compare launches by starting two builds in turn on one simulator. The difference between
+runs of `make gallery-performance` hides 100 ms on a busy machine.
+
+To look for such work, sample the Release host and compare the samples below
+`UIKitToolbarStrategy` and `UIKitMenuButton`. Do not rely on `equatable()`:
+SwiftUI ignores a conformance that is isolated to the main actor, and evaluates
+everything until it has prepared the comparison in the background.
+
 ## Compare
 
 Use the same machine, Swift/Rust optimization settings, server, fixture size,

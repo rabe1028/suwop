@@ -27,6 +27,7 @@ extension LibraryModel {
 
     func resetWindows() {
         refreshReads?.cancel()
+        opening?.cancel()
         gallery?.close()
         gallery = nil
         galleryRequest = nil
@@ -35,7 +36,6 @@ extension LibraryModel {
         catalogSeq = -1
         selection = SelectionCounts(assets: 0, photos: 0)
         libraryInfo = nil
-        albums = []
         details.withdraw()
         transferTargets = []
         history = LibraryHistory()
@@ -100,6 +100,7 @@ extension LibraryModel {
                 libraryInfo = summary
                 selection = values.0
                 transferTargets = values.1
+                forgetDisconnectedStorage()
             } catch {
                 if !Task.isCancelled {
                     errorMessage = error.userFacingMessage
@@ -126,6 +127,20 @@ extension LibraryModel {
         return window
     }
 
+    func show(_ next: LibraryBrowse) {
+        let previous = libraryBrowse
+        guard next != previous else { return }
+        libraryBrowse = next
+        if previous.grouping != next.grouping {
+            openGallery(next.grouping)
+        }
+        browse(next.options)
+        if !next.showsSamePhotos(as: previous), selection.photos > 0 || gallerySelectionPending {
+            keepSelection(shownBy: next.options)
+        }
+    }
+
+    /// The photos on screen stay until the ones that replace them can be drawn.
     func openGallery(_ grouping: Grouping) {
         self.grouping = grouping
         guard let query, let spec = view?.browser else { return }
@@ -134,25 +149,21 @@ extension LibraryModel {
         if let previous, previous == (try? Wire.encoder().encode(request)) {
             return
         }
-        gallery?.close()
         galleryRequest = request
         let window = makeWindow(request, reader: query)
-        gallery = window
-        Task { await window.reload() }
-    }
-
-    func readAlbums(after: AlbumCursor? = nil) async {
-        guard let query else { return }
-        do {
-            let rows = try await query.albums(.init(after: after, limit: 100))
-            try Task.checkCancellation()
-            if self.query === query {
-                albums = rows
-            }
-        } catch {
-            if !Task.isCancelled {
-                errorMessage = error.userFacingMessage
-            }
+        opening?.cancel()
+        guard let shown = gallery, shown.layout != nil else {
+            gallery?.close()
+            gallery = window
+            opening = Task { await window.reload() }
+            return
+        }
+        window.resize(shown.width)
+        opening = Task {
+            await window.open()
+            guard !Task.isCancelled else { return window.close() }
+            gallery = window
+            shown.close()
         }
     }
 

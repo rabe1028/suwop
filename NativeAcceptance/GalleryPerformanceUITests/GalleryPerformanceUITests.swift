@@ -60,6 +60,9 @@ final class GalleryPerformanceUITests: XCTestCase {
         XCTAssertTrue(countLabel.waitForExistence(timeout: 180))
         XCTAssertTrue(newest.wait(for: \.isHittable, toEqual: true, timeout: 30))
         app.buttons["galleryOptions"].tap()
+        let sortMenu = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "並べ替え")).firstMatch
+        XCTAssertTrue(sortMenu.waitForExistence(timeout: 30))
+        sortMenu.tap()
         let oldestOrder = app.buttons["古い順"].firstMatch
         XCTAssertTrue(oldestOrder.waitForExistence(timeout: 30))
         let sortSelection = ProcessInfo.processInfo.systemUptime

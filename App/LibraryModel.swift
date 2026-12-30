@@ -9,9 +9,9 @@ import SwiftUI
     @Published var query: LibraryQuery?
     @Published var catalogSeq: Int64 = -1
     @Published var gallery: PhotoWindow?
+    @Published var libraryBrowse = LibraryBrowse()
     @Published var selection = SelectionCounts(assets: 0, photos: 0)
     @Published var libraryInfo: LibraryInfo?
-    @Published var albums: [AlbumSummary] = []
     @Published var transferTargets: [TransferTarget] = []
     @Published var history = LibraryHistory()
     var historyRequests: [HistoryFamily: UUID] = [:]
@@ -19,6 +19,7 @@ import SwiftUI
     var registry = WindowRegistry()
     var refreshReads: Task<Void, Never>?
     var galleryRequest: GalleryLayout?
+    var galleryScene: UUID?
     var grouping: Grouping = .all
     private var effectViewVersion: String?
     @Published var errorMessage: String?
@@ -58,6 +59,7 @@ import SwiftUI
     @Published private(set) var gallerySelectionPending = false
     private var gallerySelectionSequence: UInt64 = 0
     var previewWork: Task<Void, Never>?
+    var opening: Task<Void, Never>?
     private var browseGeneration: UInt64 = 0
     var preservingDiagnostic = false
     private var publishedRevision: UInt64 = 0
@@ -436,6 +438,29 @@ private extension LibraryModel {
         }
     }
 
+    func retirePresentation(at revision: UInt64) {
+        browseWork?.cancel()
+        gallerySelectionWork?.cancel()
+        organizationNavigationWork?.cancel()
+        previewWork?.cancel()
+        publishedRevision = max(publishedRevision, revision)
+        refreshReads?.cancel()
+        resetWindows()
+        view = nil
+        progress.value = nil
+        effectViewVersion = nil
+        retireSessionPresentations(at: revision)
+    }
+
+    func releaseAppleBarriers(_ barriers: Set<UUID>) {
+        for token in barriers {
+            shell?.presentationEpoch.resumeContentAdmission(token)
+            appleAuthorizationBarriers.remove(token)
+        }
+    }
+}
+
+extension LibraryModel {
     func recoverRuntime(after revision: UInt64, error: BridgeRuntimeRetired) async {
         guard runtimeRecovery == .idle, let runtime, let executeEffect else { return }
         runtimeRecovery = .opening
@@ -477,6 +502,7 @@ private extension LibraryModel {
                 } else {
                     notifyPhotoChange()
                 }
+                browse(libraryBrowse.options)
                 runtimeSceneEpoch &+= 1
                 errorMessage = error.userFacingMessage
             } catch {
@@ -486,29 +512,6 @@ private extension LibraryModel {
         }
     }
 
-    func retirePresentation(at revision: UInt64) {
-        browseWork?.cancel()
-        gallerySelectionWork?.cancel()
-        organizationNavigationWork?.cancel()
-        previewWork?.cancel()
-        publishedRevision = max(publishedRevision, revision)
-        refreshReads?.cancel()
-        resetWindows()
-        view = nil
-        progress.value = nil
-        effectViewVersion = nil
-        retireSessionPresentations(at: revision)
-    }
-
-    func releaseAppleBarriers(_ barriers: Set<UUID>) {
-        for token in barriers {
-            shell?.presentationEpoch.resumeContentAdmission(token)
-            appleAuthorizationBarriers.remove(token)
-        }
-    }
-}
-
-extension LibraryModel {
     func resolveRequests(
         _ initial: [EffectRequest], context: ContentPresentationContext?, publishing: Bool = true
     ) async throws {

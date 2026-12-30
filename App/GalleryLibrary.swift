@@ -1,6 +1,224 @@
 import SuwopShell
 import SwiftUI
 
+struct LibraryBrowse: Equatable {
+    var filter = PhotoFilter.all
+    var destination: GalleryDestinationKey?
+    var originalMatch: OriginalMatchFilter?
+    var sort = PhotoSort.newest
+    var grouping = Grouping.all
+
+    var isFiltered: Bool {
+        filter != .all || destination != nil || originalMatch != nil
+    }
+
+    var unfiltered: Self {
+        Self(sort: sort, grouping: grouping)
+    }
+
+    func showsSamePhotos(as other: Self) -> Bool {
+        filter == other.filter && destination == other.destination && originalMatch == other.originalMatch
+    }
+
+    var options: BrowserOptions {
+        BrowserOptions(
+            destination: destination,
+            filter: filter,
+            originalMatch: originalMatch,
+            query: "",
+            sort: sort,
+            timeZone: TimeZone.current.identifier
+        )
+    }
+}
+
+/// Owns the bars. The system builds a toolbar and its menus from scratch each time this is evaluated,
+/// so the photos, counts and progress follow the model in views of their own.
+struct GalleryLibrary: View {
+    struct Inputs: Equatable {
+        let isEmpty: Bool
+        let destinations: [GalleryStorageChoice]
+
+        @MainActor init(_ model: LibraryModel) {
+            isEmpty = model.browser?.total == 0 && !model.isBusy
+            destinations = model.galleryStorageChoices
+        }
+    }
+
+    let model: LibraryModel
+    let navigation: GalleryNavigation
+    let inputs: Inputs
+    @Binding var browse: LibraryBrowse
+    @Binding var selecting: Bool
+    @Binding var sheet: GallerySheet?
+    let open: (ViewerRequest) -> Void
+    @State private var confirmsIndexing = false
+    @Environment(\.verticalSizeClass) private var height
+
+    private var hasTimelineAbove: Bool {
+        height == .compact
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if inputs.isEmpty {
+                    EmptyLibrary(model: model)
+                } else {
+                    LibraryFollower(model: model, value: \.gallery) { shared in
+                        SceneGallery(model: model, shared: shared) { window in
+                            LibraryPhotos(
+                                model: model,
+                                window: window,
+                                navigation: navigation,
+                                browse: $browse,
+                                selecting: $selecting,
+                                open: open
+                            )
+                        }
+                    }
+                }
+            }
+            .navigationTitle(browse.filter == .all ? "ライブラリ" : browse.filter.title)
+            .modifier(LibrarySubtitle(model: model, navigation: navigation))
+            .leadingTitle()
+            .toolbar { toolbar }
+            .safeAreaBar(edge: .bottom) {
+                VStack(spacing: 8) {
+                    LibraryActivity(model: model)
+                    if selecting {
+                        GallerySelectionBar(model: model)
+                    } else if !inputs.isEmpty, !hasTimelineAbove {
+                        timeline.padding(.horizontal).padding(.bottom, 8)
+                    }
+                }
+            }
+            .tabBarHidden(selecting)
+        }
+        .confirmationDialog("原本をダウンロードして照合しますか？", isPresented: $confirmsIndexing, titleVisibility: .visible) {
+            Button("原本を照合") { model.indexOriginals() }
+        } message: {
+            Text("""
+            未照合の原本は \(model.pendingAppleCount.formatted()) 件です。\
+            iCloud・Amazon Photos 上の原本を取得する場合があります。元の写真は変更しません。
+            """)
+        }
+    }
+
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        if hasTimelineAbove, !selecting, !inputs.isEmpty {
+            ToolbarItem(placement: .navigation) { timeline.frame(width: 260) }
+                .sharedBackgroundVisibility(.hidden)
+        }
+        if !inputs.isEmpty || selecting {
+            if browse.grouping.showsPhotos {
+                GallerySelectionToolbar(model: model, window: { model.gallery }, selecting: $selecting)
+            }
+            ToolbarItem(placement: .primaryAction) {
+                LibraryFilterMenu(model: model, destinations: inputs.destinations, browse: $browse)
+            }
+        }
+        ToolbarItem(placement: .primaryAction) {
+            LibraryOptionsMenu(
+                model: model,
+                isAlone: inputs.isEmpty && !selecting,
+                sort: $browse.sort,
+                sheet: $sheet,
+                confirmsIndexing: $confirmsIndexing
+            )
+        }
+    }
+
+    private var timeline: some View {
+        Picker("日付別表示", selection: $browse.grouping) {
+            ForEach(Grouping.timeline, id: \.self) { Text($0.title).tag($0) }
+        }
+        .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 360)
+        .disabled(browse.sort == .name)
+        #if os(macOS)
+            .padding(4).glassEffect()
+        #endif
+    }
+}
+
+private struct LibraryPhotos: View {
+    let model: LibraryModel
+    let window: PhotoWindow
+    let navigation: GalleryNavigation
+    @Binding var browse: LibraryBrowse
+    @Binding var selecting: Bool
+    let open: (ViewerRequest) -> Void
+
+    var body: some View {
+        if !window.grouping.showsPhotos {
+            TimelineCards(model: model, window: window, navigation: navigation) { start in
+                let next: Grouping = window.grouping == .years ? .months : .days
+                navigation.jump(to: start, in: next)
+                browse.grouping = next
+            }
+            .id(ObjectIdentifier(window))
+        } else {
+            WindowedPhotoGrid(
+                model: model,
+                window: window,
+                selecting: selecting,
+                beginSelection: { selecting = true },
+                navigation: navigation,
+                tap: { tile in
+                    if selecting {
+                        model.select(tile, selected: !tile.selected)
+                    } else {
+                        open(ViewerRequest(tile, navigation: navigation))
+                    }
+                }
+            )
+            .id(ownScrollView(window))
+        }
+    }
+}
+
+private extension LibraryPhotos {
+    /// A lazy stack does not report which rows are in sight once other days take it over.
+    func ownScrollView(_ window: PhotoWindow) -> PhotoWindow? {
+        window.grouping == .all ? nil : window
+    }
+}
+
+private struct EmptyLibrary: View {
+    let model: LibraryModel
+
+    var body: some View {
+        GeometryReader { geometry in
+            ScrollView {
+                ContentUnavailableView {
+                    Label("写真をここから見つけよう", systemImage: "photo.on.rectangle")
+                } description: {
+                    Text("Apple Photos の写真を表示するか、Immich に接続してください。")
+                } actions: {
+                    Button("Apple Photos を表示") { model.refresh(requestPermission: true) }
+                        .buttonStyle(.borderedProminent)
+                    Button("Immich に接続") { model.showSettings = true }.buttonStyle(.bordered)
+                }.frame(minHeight: geometry.size.height)
+            }
+        }
+    }
+}
+
+private struct LibrarySubtitle: ViewModifier {
+    @ObservedObject var model: LibraryModel
+    let navigation: GalleryNavigation
+
+    func body(content: Content) -> some View {
+        content.navigationSubtitle(subtitle)
+    }
+
+    /// The title is larger without a subtitle, so the line stays while the photos are being counted.
+    private var subtitle: String {
+        guard model.browser?.total != 0 || model.isBusy else { return "" }
+        return navigation.day?.formatted(date: .long, time: .omitted) ?? model.galleryPhotoCount ?? " "
+    }
+}
+
 struct LibraryBar: View {
     let model: LibraryModel
     let selecting: Bool

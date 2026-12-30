@@ -25,8 +25,8 @@ extension PhotoAuthorizationTests {
         XCTAssertNotEqual(originals[0].sha1, originals[2].sha1)
 
         try tapDuplicateControl(app.buttons["galleryOptions"], in: app)
-        let index = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "未照合の原本を照合（")).firstMatch
-        try tapDuplicateControl(index, in: app)
+        try tapDuplicateControl(app.buttons["原本の照合"], in: app)
+        try tapDuplicateControl(app.buttons["未照合の原本を照合…"], in: app)
         try tapDuplicateControl(app.buttons["原本を照合"], in: app)
         try tapDuplicateControl(app.buttons["Verify Duplicate Evidence"], in: app)
         XCTAssertEqual(try duplicateOriginals(app, step: "indexed"), originals)
