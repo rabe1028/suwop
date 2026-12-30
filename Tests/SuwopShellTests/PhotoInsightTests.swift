@@ -52,16 +52,21 @@ extension VisionTests.PhotoInsightTests {
         #expect(plain.keptScene()?.labels.contains(.qrCodes) == false)
     }
 
+    @Test(.enabled(if: VisionTests.readsText)) func theTextOfAPictureIsRead() async throws {
+        let picture = try DrawnPicture()
+        picture.write(["領収書", "Blue Bottle Coffee"])
+        #expect(try await PhotoInsight.text(picture.image()).keptText() == "領収書\nBlue Bottle Coffee")
+    }
+
     @Test func whatAPictureShowsIsKeptAndFound() async throws {
         let library = try await InsightLibrary(photos: ["receipt", "beach"])
         defer { library.remove() }
-        let picture = try DrawnPicture()
-        picture.write(["領収書", "Blue Bottle Coffee"])
         let page = try await library.store.pendingInsights(.text, version: 1)
         #expect(Set(page.assets.map(\.key.assetID)) == ["receipt", "beach"])
         #expect(try await library.found(as: .receipts).isEmpty)
 
-        let text = try await PhotoInsight.text(picture.image())
+        let lines = ["領収書", "Blue Bottle Coffee"].map { PhotoTextLine(text: $0, confidence: 1) }
+        let text = PhotoInsight.outcome(.lines(lines, truncated: false))
         let scene = PhotoInsight.outcome([VisionLabel(identifier: "receipt", confidence: 0.95)], hasQRCode: false)
         let results = page.assets.flatMap { asset in
             let outcomes = asset.key.assetID == "receipt" ? [text, scene] : [PhotoInsight.outcome(.noText)]
