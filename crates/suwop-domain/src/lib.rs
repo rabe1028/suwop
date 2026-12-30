@@ -1,4 +1,7 @@
 pub mod fingerprint;
+pub mod folding;
+pub mod insight;
+pub mod metadata;
 pub mod model;
 pub mod presence;
 pub mod protection;

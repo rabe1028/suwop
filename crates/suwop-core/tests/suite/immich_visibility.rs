@@ -857,6 +857,7 @@ fn album_membership_needs_verification_after_unlock() -> Result<(), String> {
     let scan = || Event::Refresh {
         permission: false,
         now: 1_800_000_000.0,
+        time_zone: None,
     };
     shell.run(&c, scan())?;
     shell.run(&c, Event::RefreshAlbums)?;

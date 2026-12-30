@@ -23,12 +23,13 @@ use crate::{
 pub(crate) const CHANGED: &str = "読み出し中に写真が変更されました。";
 
 /// Hydrate one freshly enumerated owned asset: its sidecar inventory and
-/// stack membership, bound to the operation's access epoch.
+/// stack membership, bound to the operation's access epoch. Its keywords come
+/// along when the details were read.
 pub(crate) async fn hydrate(
     session: &Session,
     io: &ReadIo<'_>,
     asset: &Asset,
-) -> Result<StoredAsset, String> {
+) -> Result<(StoredAsset, Option<Vec<String>>), String> {
     let files = if session.version.uses_cursor() {
         session.files(io.ctx(), &asset.id).await.ok()
     } else {
@@ -36,7 +37,7 @@ pub(crate) async fn hydrate(
     };
     io.check(&[])?;
     let mut hydrated = asset.clone();
-    session.hydrate_stack(io.ctx(), &mut hydrated).await;
+    let keywords = session.read_details(io.ctx(), &mut hydrated).await;
     io.check(&[])?;
     let mut record = hydrated.record(&session.scope, None, files.as_deref());
     // Immich 2.7 excludes hidden motion assets from full-sync. Read only
@@ -68,7 +69,7 @@ pub(crate) async fn hydrate(
             hydrated.complete_live(&mut record, &video);
         }
     }
-    Ok(record)
+    Ok((record, keywords))
 }
 
 pub(crate) struct ImmichBackend {

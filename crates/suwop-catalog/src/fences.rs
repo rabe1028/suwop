@@ -235,7 +235,7 @@ impl WriteTx<'_> {
             )?
             .execute(params![hard, soft, operate, pk])?;
         self.refresh_eligibility(pk)?;
-        self.project(pk, k)
+        self.project(pk)
     }
     pub fn set_full_access(&mut self, scope: ScopeId, full: bool) -> Result<()> {
         // An unchanged PhotoKit token grants access without finishing a scan.

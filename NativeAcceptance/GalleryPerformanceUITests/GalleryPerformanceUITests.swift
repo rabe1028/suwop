@@ -41,12 +41,12 @@ final class GalleryPerformanceUITests: XCTestCase {
         app.buttons["写真を閉じる"].tap()
 
         app.tabBars.buttons["検索"].tap()
-        let searchField = app.textFields["photoSearch"]
+        let searchField = app.searchFields.firstMatch
         XCTAssertTrue(searchField.waitForExistence(timeout: 30))
         searchField.tap()
         let searchInput = ProcessInfo.processInfo.systemUptime
         searchField.typeText("q")
-        XCTAssertTrue(app.staticTexts["3 枚の写真・ビデオ"].waitForExistence(timeout: 180))
+        XCTAssertTrue(app.staticTexts["一致した写真 3 枚"].waitForExistence(timeout: 180))
         assertOrder([2, 1, 0], in: app)
         let searchRaster = rendered(
             app.buttons["photo-2"],
@@ -60,6 +60,9 @@ final class GalleryPerformanceUITests: XCTestCase {
         XCTAssertTrue(countLabel.waitForExistence(timeout: 180))
         XCTAssertTrue(newest.wait(for: \.isHittable, toEqual: true, timeout: 30))
         app.buttons["galleryOptions"].tap()
+        let sortMenu = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "並べ替え")).firstMatch
+        XCTAssertTrue(sortMenu.waitForExistence(timeout: 30))
+        sortMenu.tap()
         let oldestOrder = app.buttons["古い順"].firstMatch
         XCTAssertTrue(oldestOrder.waitForExistence(timeout: 30))
         let sortSelection = ProcessInfo.processInfo.systemUptime

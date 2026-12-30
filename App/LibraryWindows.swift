@@ -1,19 +1,14 @@
 import Foundation
 import SuwopShell
 
-@Observable @MainActor final class GalleryNavigation {
-    var returnCursor: Cursor?
-}
-
-struct LibraryHistory {
+@MainActor struct LibraryHistory {
     struct Page {
         let after: Int64?
         let window: JournalWindow
     }
 
     var pages: [HistoryFamily: Page] = [:]
-    var trashWindow = TrashWindow()
-    var trashAfter: Int64?
+    let trash = RowPages<TrashRow>()
     var trashCounts: TrashCounts?
 
     subscript(family: HistoryFamily) -> [JournalEntry]? {
@@ -23,7 +18,7 @@ struct LibraryHistory {
 
 extension LibraryModel {
     var trashRows: [TrashRow] {
-        history.trashWindow.rows
+        history.trash.rows
     }
 
     var trashCounts: TrashCounts? {
@@ -32,6 +27,7 @@ extension LibraryModel {
 
     func resetWindows() {
         refreshReads?.cancel()
+        opening?.cancel()
         gallery?.close()
         gallery = nil
         galleryRequest = nil
@@ -40,13 +36,10 @@ extension LibraryModel {
         catalogSeq = -1
         selection = SelectionCounts(assets: 0, photos: 0)
         libraryInfo = nil
-        albums = []
-        detail = nil
-        receipts = []
+        details.withdraw()
         transferTargets = []
         history = LibraryHistory()
         historyRequests = [:]
-        trashRequest = nil
     }
 
     func updateWindows(_ snapshot: RuntimeSnapshot) {
@@ -107,6 +100,7 @@ extension LibraryModel {
                 libraryInfo = summary
                 selection = values.0
                 transferTargets = values.1
+                forgetDisconnectedStorage()
             } catch {
                 if !Task.isCancelled {
                     errorMessage = error.userFacingMessage
@@ -133,6 +127,21 @@ extension LibraryModel {
         return window
     }
 
+    func show(_ next: LibraryBrowse) {
+        let previous = libraryBrowse
+        guard next != previous else { return }
+        libraryBrowse = next
+        browseSettings.map(next.remember)
+        if previous.grouping != next.grouping {
+            openGallery(next.grouping)
+        }
+        browse(next.options)
+        if next.unordered != previous.unordered, selection.photos > 0 || gallerySelectionPending {
+            keepSelection(shownBy: next.options)
+        }
+    }
+
+    /// The photos on screen stay until the ones that replace them can be drawn.
     func openGallery(_ grouping: Grouping) {
         self.grouping = grouping
         guard let query, let spec = view?.browser else { return }
@@ -141,25 +150,21 @@ extension LibraryModel {
         if let previous, previous == (try? Wire.encoder().encode(request)) {
             return
         }
-        gallery?.close()
         galleryRequest = request
         let window = makeWindow(request, reader: query)
-        gallery = window
-        Task { await window.reload() }
-    }
-
-    func readAlbums(after: AlbumCursor? = nil) async {
-        guard let query else { return }
-        do {
-            let rows = try await query.albums(.init(after: after, limit: 100))
-            try Task.checkCancellation()
-            if self.query === query {
-                albums = rows
-            }
-        } catch {
-            if !Task.isCancelled {
-                errorMessage = error.userFacingMessage
-            }
+        opening?.cancel()
+        guard let shown = gallery, shown.layout != nil else {
+            gallery?.close()
+            gallery = window
+            opening = Task { await window.reload() }
+            return
+        }
+        window.resize(shown.width)
+        opening = Task {
+            await window.open()
+            guard !Task.isCancelled else { return window.close() }
+            gallery = window
+            shown.close()
         }
     }
 
@@ -180,25 +185,19 @@ extension LibraryModel {
         }
     }
 
-    func readTrash(after: Int64? = nil) async {
-        guard let query else { return }
-        let token = UUID()
-        trashRequest = token
-        do {
+    func readTrash() async {
+        await reading { query in
             let summary = try await query.trashSummary()
-            var page = TrashWindow()
-            if let scope = summary.verified ?? summary.scopes.first?.key {
-                page = try await query.trashWindow(.init(after: after, limit: 100, scope: scope))
-            }
             try Task.checkCancellation()
-            guard self.query === query, trashRequest == token else { return }
-            history.trashCounts = summary
-            history.trashAfter = after
-            history.trashWindow = page
-        } catch {
-            if !Task.isCancelled {
-                errorMessage = error.userFacingMessage
+            if self.query === query {
+                history.trashCounts = summary
             }
         }
+        await reload(history.trash, trashPage)
+    }
+
+    func trashPage(_ query: LibraryQuery, after last: TrashRow?, limit: Int64) async throws -> [TrashRow] {
+        guard let scope = trashCounts?.verified ?? trashCounts?.scopes.first?.key else { return [] }
+        return try await query.trashWindow(.init(after: last?.ordinal, limit: limit, scope: scope)).rows
     }
 }

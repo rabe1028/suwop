@@ -4,6 +4,7 @@ mod api;
 mod engine;
 mod inference;
 mod inference_jobs;
+mod insights;
 mod jobs;
 mod worker;
 

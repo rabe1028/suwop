@@ -1,5 +1,5 @@
 context: semantic
-title: Semantic search settings
+title: Photo content analysis settings
 language: ja
 isolated: true
 entries:
@@ -12,54 +12,50 @@ states:
       all:
         - {role: button, label: ライブラリ, selected: true}
         - {role: button, label: 検索}
-  name-search:
-    title: Name and date search
+  search:
+    title: One search field that offers the content analysis
+    only: {language: ja, text_size: L}
+    identify:
+      all: [{role: button, id: contentAnalysis}]
+      none: [{role: button, id: resumeInference}]
+    expect:
+      - {role: searchField}
+      - {role: staticText, label: 写真を検索}
+  analysis-256:
+    title: Content analysis, 256 dimensions, paused
     only: {language: ja, text_size: L}
     identify:
       all:
-        - {role: button, label: 名前・日付, selected: true}
-        - {role: textField, id: photoSearch}
-  content-256:
-    title: Content search, 256 dimensions, analysis paused
-    only: {language: ja, text_size: L}
-    identify:
-      all:
-        - {role: button, label: 写真の内容, selected: true}
-        - {role: button, id: resumeInference, label: 解析を開始・再開}
+        - {role: button, id: resumeInference, label: 解析を再開}
+        - {role: button, id: semanticDimensions, label: 精度と容量、256次元・容量を節約}
     forbid:
       - {role: button, id: pauseInference}
-    expect:
-      - {role: textField, id: semanticQuery}
-      - {role: button, id: semanticDimensions, label: 精度と容量、256次元・容量を節約}
-  content-512:
-    title: Content search, 512 dimensions, no index yet
+  analysis-512:
+    title: Content analysis, 512 dimensions, no index yet
     only: {language: ja, text_size: L}
     identify:
       all:
-        - {role: button, label: 写真の内容, selected: true}
         - {role: button, id: resumeInference, label: 解析を開始}
+        - {role: button, id: semanticDimensions, label: 精度と容量、512次元・情報量を優先}
     forbid:
-      - {role: button, id: semanticSearch, enabled: true}
-    expect:
-      - {role: button, id: semanticSearch, enabled: false}
-      - {role: button, id: semanticDimensions, label: 精度と容量、512次元・情報量を優先}
+      - {role: button, id: pauseInference}
 transitions:
   - from: library
-    to: name-search
+    to: search
     name: Open search
     do: [{tap: {role: button, label: 検索}}]
-  - from: name-search
-    to: content-256
-    name: Search by content
-    do: [{tap: {role: button, label: 写真の内容}}]
-  - from: content-256
-    to: content-512
+  - from: search
+    to: analysis-256
+    name: Open the analysis settings
+    do: [{tap: {role: button, id: contentAnalysis}}]
+  - from: analysis-256
+    to: analysis-512
     name: Choose 512 dimensions
     do:
       - {tap: {role: button, id: semanticDimensions}}
       - {tap: {role: button, label: 512次元・情報量を優先}}
-  - from: content-512
-    to: content-256
+  - from: analysis-512
+    to: analysis-256
     name: Return to 256 dimensions
     do:
       - {tap: {role: button, id: semanticDimensions}}

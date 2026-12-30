@@ -49,6 +49,7 @@ fn authorize_video(
         Event::Refresh {
             permission: false,
             now: scan_now()?,
+            time_zone: None,
         },
     )?;
     shell.run(

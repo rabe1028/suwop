@@ -394,6 +394,7 @@ fn apple_facts_and_import_plan_are_domain_decisions() -> Result<(), String> {
         burst: true,
         shared: false,
         live: false,
+        metadata: None,
     });
     assert_eq!(described.deletion_blockers.len(), 2);
     let mut source = bundle(vec![a]);

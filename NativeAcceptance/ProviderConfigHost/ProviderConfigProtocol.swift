@@ -21,7 +21,7 @@ enum ProviderConfigAccount: String, CaseIterable {
     }
 
     func asset(revised: Bool) -> JSONValue {
-        let date = "2026-01-01T00:00:00.000Z"
+        let date = self == .accountA ? "2026-01-01T00:00:00.000Z" : "2026-03-01T00:00:00.000Z"
         return .object([
             "id": .string(Self.assetID),
             "ownerId": .string(ownerID),

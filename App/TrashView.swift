@@ -24,12 +24,6 @@ struct TrashView: View {
                 }.font(.caption).foregroundStyle(.secondary)
                 pendingOperations
                 HistoryNavigation(model: model, family: .trash)
-                if model.history.trashAfter != nil {
-                    Button("最初の写真に戻る") { Task { await model.readTrash() } }
-                }
-                if let next = model.history.trashWindow.next {
-                    Button("次の写真") { Task { await model.readTrash(after: next) } }
-                }
                 if model.trashCounts?.verified == nil {
                     Section {
                         Text("保存先に接続して一覧を確認してください。キャッシュの表示だけでは復元できません。")
@@ -46,12 +40,7 @@ struct TrashView: View {
                             .foregroundStyle(.secondary)
                     }
                     ForEach(items, id: \.identity.key) { item in row(item) }
-                    if selecting {
-                        Button("選択した \(selected.count) 件を復元") {
-                            model.changeTrash(Array(selected), action: .restore)
-                            selected.removeAll()
-                        }.disabled(selected.isEmpty || !canRestore)
-                    }
+                    MoreRows(model: model, pages: model.history.trash, read: model.trashPage)
                 }
                 if model.isBusy {
                     HStack { ProgressView(model.status)
@@ -60,6 +49,14 @@ struct TrashView: View {
                 }
                 if let error = model.errorMessage {
                     Text(error).foregroundStyle(.red).font(.callout)
+                }
+            }
+            .safeAreaBar(edge: .bottom) {
+                if selecting {
+                    Button("選択した \(selected.count) 件を復元") {
+                        model.changeTrash(Array(selected), action: .restore)
+                        selected.removeAll()
+                    }.disabled(selected.isEmpty || !canRestore).padding(12)
                 }
             }
             .task(id: model.catalogSeq) {
@@ -81,8 +78,9 @@ struct TrashView: View {
             .task { model.refreshTrash() }
             .onChange(of: items.map(\.identity.key)) { _, keys in selected.formIntersection(Set(keys)) }
         }
+        .showsLibraryErrors(of: model)
         #if os(macOS)
-        .frame(minWidth: 580, minHeight: 640)
+            .frame(minWidth: 580, minHeight: 640)
         #endif
     }
 
