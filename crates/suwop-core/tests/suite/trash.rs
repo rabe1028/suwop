@@ -9,6 +9,8 @@ use suwop_core::{
         TransferReceipt,
     },
     immich::{Asset, HttpRequest, HttpResponse, Session, Version},
+    query::LibrarySummary,
+    session::SessionSnapshot,
     trash::{TrashAction, TrashIdentity, TrashItem, TrashSnapshot},
 };
 const PHOTO: &str = "11111111-1111-4111-8111-111111111111";
@@ -543,6 +545,37 @@ fn cancelled_foreign_changed_and_disabled_trash_never_write() -> Result<(), Stri
         } else {
             assert!(core.view().error.is_some(), "mode {mode}");
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn only_a_submitted_change_withdraws_the_published_immich_access() -> Result<(), String> {
+    for (fault, expected) in [
+        (Some(Fault::Cancel), ScanAccess::Full),
+        (Some(Fault::Disabled), ScanAccess::Full),
+        (Some(Fault::LoseWrite), ScanAccess::Unavailable),
+        (None, ScanAccess::Unavailable),
+    ] {
+        let core = core(state(false)?);
+        let reader = suwop_core::app::Model {
+            access: core.access.clone(),
+            session: Some(session()),
+            ready: true,
+            ..suwop_core::app::Model::with_catalog(core.catalog.clone())
+        };
+        let published = || {
+            let session = SessionSnapshot::from_model(&reader);
+            core.catalog
+                .read(|tx| LibrarySummary {}.read(tx, &session, 0))
+                .map(|info| info.immich_access)
+                .map_err(|error| error.to_string())
+        };
+        let mut shell = Shell::new(false);
+        shell.faults.extend(fault);
+        assert_eq!(published()?, Some(ScanAccess::Full));
+        shell.run(&core, change(TrashAction::Trash))?;
+        assert_eq!(published()?, Some(expected), "{fault:?}");
     }
     Ok(())
 }

@@ -3188,13 +3188,15 @@ public struct LibraryInfo: Codable, Sendable {
     public var autoCopies: [CopyStatus]
     public var destinations: [GalleryDestination]
     public var hintProgress: HintProgress?
+    public var immichAccess: ScanAccess?
     public var pendingAppleCount: Int64
     public var scopes: [ScopeCount]
-    public init(appleAccess: ScanAccess, autoCopies: [CopyStatus] = [], destinations: [GalleryDestination] = [], hintProgress: HintProgress? = nil, pendingAppleCount: Int64, scopes: [ScopeCount] = []) {
+    public init(appleAccess: ScanAccess, autoCopies: [CopyStatus] = [], destinations: [GalleryDestination] = [], hintProgress: HintProgress? = nil, immichAccess: ScanAccess? = nil, pendingAppleCount: Int64, scopes: [ScopeCount] = []) {
         self.appleAccess = appleAccess
         self.autoCopies = autoCopies
         self.destinations = destinations
         self.hintProgress = hintProgress
+        self.immichAccess = immichAccess
         self.pendingAppleCount = pendingAppleCount
         self.scopes = scopes
     }
