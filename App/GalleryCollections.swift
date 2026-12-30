@@ -109,6 +109,12 @@ struct GalleryCollections: View {
     private var tools: some View {
         ScreenSection("整理") {
             VStack(spacing: 0) {
+                NavigationLink {
+                    PhotoMapScreen(model: model, sceneID: sceneID)
+                } label: {
+                    PanelRow(title: "写真を地図で見る", symbol: "map")
+                }.accessibilityIdentifier("photoMapCollection")
+                Divider().padding(.leading, 54)
                 Button { showsOrganization = true } label: {
                     PanelRow(title: "場所・思い出・重複コピー", symbol: "sparkle.magnifyingglass")
                 }.accessibilityIdentifier("organizationCollection")

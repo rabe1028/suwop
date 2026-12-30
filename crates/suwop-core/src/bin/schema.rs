@@ -49,6 +49,7 @@ struct Protocol {
     organization_records: suwop_core::query::OrganizationRecords,
     record_group_summary: suwop_core::query::RecordGroupSummary,
     record_entry: suwop_core::query::RecordEntry,
+    photo_map: suwop_core::query::PhotoMap,
     asset_tiles: suwop_core::query::AssetTiles,
     asset_tile: suwop_core::query::AssetTile,
     asset_metadata_entry: suwop_core::metadata::AssetMetadataEntry,

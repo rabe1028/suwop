@@ -54,6 +54,8 @@ extension RecordGroupSummary {
         case let .duplicate(value): value.signature
         case let .recollection(date): String(date.year)
         case let .place(value): String(value.cell)
+        case let .mapCell(value): "\(value.level)-\(value.row)-\(value.column)"
+        case let .nearby(value): "\(value.latitude),\(value.longitude)"
         case let .assets(value): value.ids.map(String.init).joined(separator: "-")
         }
     }

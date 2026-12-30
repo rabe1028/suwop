@@ -1,4 +1,6 @@
+mod map;
 mod members;
+pub use map::PhotoMap;
 pub use members::{AssetTile, AssetTiles};
 
 use super::{
@@ -71,6 +73,16 @@ pub enum RecordGroup {
         signature: String,
     },
     Recollection(OrganizationDate),
+    /// One square of a map with 2^level columns around the globe.
+    MapCell {
+        level: u8,
+        row: u32,
+        column: u32,
+    },
+    Nearby {
+        latitude: f64,
+        longitude: f64,
+    },
     /// Copies that a reply of `AssetTiles` named.
     Assets {
         ids: Vec<i64>,
@@ -85,6 +97,13 @@ impl RecordGroup {
                 let (start, end) = day(date).ok_or(StoreError::Invalid)?;
                 Group::Day(start, end)
             }
+            Self::MapCell { level, row, column } => {
+                Group::Area(map::cell(*level, *row, *column).ok_or(StoreError::Invalid)?)
+            }
+            Self::Nearby {
+                latitude,
+                longitude,
+            } => Group::Area(map::around(*latitude, *longitude).ok_or(StoreError::Invalid)?),
             Self::Assets { ids } => {
                 bounded(
                     u32::try_from(ids.len()).unwrap_or(u32::MAX),

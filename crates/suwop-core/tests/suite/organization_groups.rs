@@ -82,6 +82,16 @@ fn places(catalog: &Catalog, s: &SessionSnapshot) -> Result<Vec<RecordGroupSumma
     catalog.read(|tx| request.read(tx, s, 0))
 }
 
+fn map(latitude: f64, longitude: f64, span: f64) -> PhotoMap {
+    PhotoMap {
+        latitude,
+        longitude,
+        latitude_span: span,
+        longitude_span: span,
+        across: 6,
+    }
+}
+
 fn assert_grid_matches(
     catalog: &Catalog,
     session: &SessionSnapshot,
@@ -128,12 +138,20 @@ fn every_group_opens_as_exactly_the_photos_that_it_counts() -> Test {
         }
         .read(tx, &session, 0)
     })?;
+    let (world, city) = catalog.read(|tx| {
+        Ok((
+            map(0., 0., 360.).read(tx, &session, 0)?,
+            map(TOKYO.0, TOKYO.1, 0.2).read(tx, &session, 0)?,
+        ))
+    })?;
     let counts = |groups: &[RecordGroupSummary]| -> Vec<u32> {
         groups.iter().map(|group| group.count).collect()
     };
     assert_eq!(counts(&places), [3, 2, 1]);
     assert_eq!(counts(&dates), [2]);
-    for groups in [places, dates] {
+    assert_eq!(counts(&world), [6]);
+    assert_eq!(counts(&city), [2, 1]);
+    for groups in [places, dates, world, city] {
         assert_grid_matches(&catalog, &session, &groups)?;
     }
     Ok(())
@@ -216,12 +234,23 @@ fn archived_locked_and_closed_libraries_reach_no_group() -> Test {
             keys.iter().take(count).collect::<Vec<_>>()
         );
         assert_eq!(places(&catalog, &session)?.len(), count);
+        let clusters = catalog.read(|tx| map(0., 0., 360.).read(tx, &session, 0))?;
+        assert_eq!(
+            clusters.iter().map(|group| group.count).sum::<u32>(),
+            u32::try_from(count)?
+        );
+        assert_grid_matches(&catalog, &session, &clusters)?;
         for group in [IN_TOKYO, RecordGroup::Assets { ids: vec![1, 2, 3] }] {
             assert_eq!(page(&catalog, &session, within(group))?.tiles.len(), count);
         }
     }
     let apple = library(assets(&[(Some(0.), Some(TOKYO))]))?;
     assert!(places(&apple, &closed())?.is_empty());
+    assert!(
+        apple
+            .read(|tx| map(0., 0., 360.).read(tx, &closed(), 0))?
+            .is_empty()
+    );
     for group in [IN_TOKYO, RecordGroup::Assets { ids: vec![1] }] {
         let shown = |session| page(&apple, &session, within(group.clone()));
         assert!(shown(closed())?.tiles.is_empty());
@@ -244,7 +273,32 @@ fn a_running_scan_shows_only_the_copies_that_it_has_seen() -> Test {
     let places = places(&catalog, &closed())?;
     assert_eq!(places.len(), 1);
     assert_eq!(places[0].count, 1);
-    assert_grid_matches(&catalog, &closed(), &places)
+    assert_grid_matches(&catalog, &closed(), &places)?;
+    let clusters = catalog.read(|tx| map(0., 0., 360.).read(tx, &closed(), 0))?;
+    assert_eq!(
+        clusters.iter().map(|group| group.count).collect::<Vec<_>>(),
+        [1]
+    );
+    assert_grid_matches(&catalog, &closed(), &clusters)
+}
+
+#[test]
+fn a_map_joins_both_sides_of_the_date_line() -> Test {
+    let catalog = library(assets(&[
+        (Some(0.), Some((0.5, 179.9))),
+        (Some(1.), Some((0.5, 180.))),
+        (Some(2.), Some((0.5, -179.9))),
+        (Some(3.), Some((0.5, 170.))),
+    ]))?;
+    let clusters = catalog.read(|tx| map(0.5, 180., 2.).read(tx, &session(), 0))?;
+    assert_eq!(clusters.iter().map(|group| group.count).sum::<u32>(), 3);
+    assert_grid_matches(&catalog, &session(), &clusters)?;
+    let nearby = RecordGroup::Nearby {
+        latitude: 0.5,
+        longitude: 179.995,
+    };
+    assert_eq!(page(&catalog, &session(), within(nearby))?.tiles.len(), 1);
+    Ok(())
 }
 
 #[test]
@@ -266,5 +320,65 @@ fn group_requests_are_bounded() -> Test {
         let group = RecordGroup::Assets { ids: ids.collect() };
         assert!(page(&catalog, &session(), within(group)).is_err());
     }
+    assert!(
+        catalog
+            .read(|tx| map(0., 0., f64::NAN).read(tx, &session(), 0))
+            .is_err()
+    );
+    for group in [
+        RecordGroup::MapCell {
+            level: 3,
+            row: 0,
+            column: 8,
+        },
+        RecordGroup::Nearby {
+            latitude: 91.,
+            longitude: 0.,
+        },
+    ] {
+        assert!(page(&catalog, &session(), within(group)).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "manual scaling measurement"]
+fn groups_of_a_large_library_stay_quick() -> Test {
+    use std::{io::Write, time::Instant};
+    let photos: Vec<_> = (0..100_000_u32)
+        .map(|n| {
+            let (north, east) = (f64::from(n * 7919 % 1000), f64::from(n * 4729 % 1000));
+            let place = if n % 50 < 40 {
+                (35.5 + north / 5000., 139.5 + east / 5000.)
+            } else {
+                (north / 10. - 40., east / 3. - 170.)
+            };
+            (Some(-f64::from(n) / 27.), Some(place))
+        })
+        .collect();
+    let catalog = library(assets(&photos))?;
+    let session = session();
+    catalog.read(|tx| {
+        let report = |name: &str, started: Instant, rows: usize| {
+            let _ = writeln!(
+                std::io::stderr(),
+                "{name}: {rows} in {:?}",
+                started.elapsed()
+            );
+        };
+        for span in [360., 10., 0.5, 0.01, 360.] {
+            let started = Instant::now();
+            let clusters = map(35.6, 139.6, span).read(tx, &session, 0)?;
+            report(&format!("map {span}"), started, clusters.len());
+            let started = Instant::now();
+            let layout = GalleryLayout {
+                spec: within(clusters[0].group.clone()),
+                grouping: Grouping::All,
+            }
+            .read(tx, &session, 0)?;
+            report("layout of a cluster", started, layout.total as usize);
+        }
+        Ok(())
+    })?;
     Ok(())
 }

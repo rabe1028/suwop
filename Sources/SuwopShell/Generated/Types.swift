@@ -4677,6 +4677,21 @@ public struct PhotoInfo: Codable, Sendable {
     }
 }
 
+public struct PhotoMap: Codable, Sendable {
+    public var across: Int64
+    public var latitude: Double
+    public var latitudeSpan: Double
+    public var longitude: Double
+    public var longitudeSpan: Double
+    public init(across: Int64, latitude: Double, latitudeSpan: Double, longitude: Double, longitudeSpan: Double) {
+        self.across = across
+        self.latitude = latitude
+        self.latitudeSpan = latitudeSpan
+        self.longitude = longitude
+        self.longitudeSpan = longitudeSpan
+    }
+}
+
 public struct PhotoPosition: Codable, Sendable {
     public var index: Int64
     public var section: Int64?
@@ -5197,6 +5212,41 @@ public struct RecordGroupDuplicateData: Codable, Sendable {
     }
 }
 
+public struct RecordGroupMapCellData: Codable, Sendable {
+    public var column: Int64
+    public var level: Int64
+    public var row: Int64
+    public init(column: Int64, level: Int64, row: Int64) {
+        self.column = column
+        self.level = level
+        self.row = row
+    }
+    private enum CodingKeys: String, CodingKey { case column, level, row }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["column", "level", "row"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        column = try values.decode(Int64.self, forKey: .column)
+        level = try values.decode(Int64.self, forKey: .level)
+        row = try values.decode(Int64.self, forKey: .row)
+    }
+}
+
+public struct RecordGroupNearbyData: Codable, Sendable {
+    public var latitude: Double
+    public var longitude: Double
+    public init(latitude: Double, longitude: Double) {
+        self.latitude = latitude
+        self.longitude = longitude
+    }
+    private enum CodingKeys: String, CodingKey { case latitude, longitude }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["latitude", "longitude"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        latitude = try values.decode(Double.self, forKey: .latitude)
+        longitude = try values.decode(Double.self, forKey: .longitude)
+    }
+}
+
 public struct RecordGroupAssetsData: Codable, Sendable {
     public var ids: [Int64]
     public init(ids: [Int64] = []) {
@@ -5214,6 +5264,8 @@ public enum RecordGroup: Codable, Sendable {
     case `place`(RecordGroupPlaceData)
     case `duplicate`(RecordGroupDuplicateData)
     case `recollection`(OrganizationDate)
+    case `mapCell`(RecordGroupMapCellData)
+    case `nearby`(RecordGroupNearbyData)
     case `assets`(RecordGroupAssetsData)
     private enum CodingKeys: String, CodingKey { case type, data }
     public init(from decoder: any Decoder) throws {
@@ -5228,6 +5280,12 @@ public enum RecordGroup: Codable, Sendable {
         case "recollection":
             try requireSchemaKeys(decoder, allowed: ["type", "data"])
             self = .recollection(try values.decode(OrganizationDate.self, forKey: .data))
+        case "mapCell":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .mapCell(try values.decode(RecordGroupMapCellData.self, forKey: .data))
+        case "nearby":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .nearby(try values.decode(RecordGroupNearbyData.self, forKey: .data))
         case "assets":
             try requireSchemaKeys(decoder, allowed: ["type", "data"])
             self = .assets(try values.decode(RecordGroupAssetsData.self, forKey: .data))
@@ -5247,6 +5305,12 @@ public enum RecordGroup: Codable, Sendable {
             try values.encode(data, forKey: .data)
         case let .recollection(data):
             try values.encode("recollection", forKey: .type)
+            try values.encode(data, forKey: .data)
+        case let .mapCell(data):
+            try values.encode("mapCell", forKey: .type)
+            try values.encode(data, forKey: .data)
+        case let .nearby(data):
+            try values.encode("nearby", forKey: .type)
             try values.encode(data, forKey: .data)
         case let .assets(data):
             try values.encode("assets", forKey: .type)

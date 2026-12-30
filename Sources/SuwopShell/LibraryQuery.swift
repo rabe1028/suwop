@@ -199,6 +199,10 @@ public final class LibraryQuery: WindowReading {
         try await read(21, request)
     }
 
+    public func photoMap(_ request: PhotoMap) async throws -> [RecordGroupSummary] {
+        try await read(40, request)
+    }
+
     public func assetTiles(_ request: AssetTiles) async throws -> [AssetTile] {
         try await read(43, request)
     }

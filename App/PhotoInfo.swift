@@ -1,6 +1,11 @@
 import SuwopShell
 import SwiftUI
 
+enum PhotoInfoPage: Hashable {
+    case album(AlbumKey)
+    case nearby(PhotoPoint)
+}
+
 struct PhotoInfo: View {
     private let referenceKeys: Set<AssetKey>
     private let isLeaving: Bool
@@ -12,7 +17,8 @@ struct PhotoInfo: View {
     @State private var pendingMetadata: MetadataTarget?
     @State private var pendingKeywords: MetadataTarget?
     @State private var albums = PhotoAlbumList()
-    @State private var path: [AlbumKey] = []
+    @State private var path: [PhotoInfoPage] = []
+    @State private var sceneID = UUID().uuidString
     #if os(iOS)
         @State private var detent = PresentationDetent.medium
     #endif
@@ -49,7 +55,15 @@ struct PhotoInfo: View {
                 pendingTransfer = nil
             }
             .navigationTitle("情報").inlineTitle()
-            .navigationDestination(for: AlbumKey.self) { AlbumDetailView(model: model, key: $0) }
+            .navigationDestination(for: PhotoInfoPage.self) { page in
+                switch page {
+                case let .album(key): AlbumDetailView(model: model, key: key)
+                case let .nearby(point):
+                    NearbyPhotosScreen(
+                        model: model, latitude: point.latitude, longitude: point.longitude, sceneID: sceneID
+                    )
+                }
+            }
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } } }
             .sheet(item: $pendingMetadata) {
                 PhotoMetadataEditor(target: $0, model: model)

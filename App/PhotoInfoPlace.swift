@@ -15,6 +15,9 @@ struct PhotoPlaceSection: View {
             Section {
                 if showsMap {
                     PhotoPlaceMap(point: point, destination: destination)
+                    NavigationLink(value: PhotoInfoPage.nearby(point)) {
+                        Label("近くの写真", systemImage: "photo.on.rectangle.angled")
+                    }.accessibilityIdentifier("photoInfoNearby")
                 } else {
                     Link(destination: destination) { Label("撮影場所をマップで開く", systemImage: "map") }
                 }

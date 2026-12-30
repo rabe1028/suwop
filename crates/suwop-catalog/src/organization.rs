@@ -1,3 +1,7 @@
+mod map;
+
+pub use map::{MapCluster, MapGrid};
+
 use crate::{
     ReadTx, Result, assets,
     model::{AssetKey, StoredAsset},
@@ -10,7 +14,17 @@ pub enum Group {
     Place(i64),
     Duplicate(Vec<u8>),
     Day(i64, i64),
+    Area(Area),
     Assets(Vec<i64>),
+}
+
+/// The south and west edges belong to the area. It crosses the date line if `west > east`.
+#[derive(Debug, Clone, Copy)]
+pub struct Area {
+    pub south: f64,
+    pub west: f64,
+    pub north: f64,
+    pub east: f64,
 }
 
 /// How many photos a group shows and the newest of them.
@@ -28,6 +42,8 @@ pub struct DuplicateGroup {
     pub cover: Option<i64>,
 }
 
+const LONGITUDE: &str = "(CASE WHEN a.longitude>=180 THEN a.longitude-360 ELSE a.longitude END)";
+
 fn visible(current: u64, open: bool) -> String {
     format!(
         "a.eligible AND NOT a.is_offline AND a.operate_blocks=0 AND NOT a.duplicate_in_scan
@@ -36,6 +52,16 @@ fn visible(current: u64, open: bool) -> String {
         current.cast_signed(),
         u8::from(open),
     )
+}
+
+/// Cells hold whole rows of latitude, so only the latitude narrows the index.
+#[allow(clippy::cast_possible_truncation)]
+fn cell_rows(south: f64, north: f64) -> [Value; 2] {
+    let row = |latitude: f64| (latitude * 100.) as i64;
+    [
+        ((row(south) - 1) * 100_000 - 18_000).into(),
+        ((row(north) + 1) * 100_000 + 18_000).into(),
+    ]
 }
 
 impl Group {
@@ -52,6 +78,15 @@ impl Group {
             Self::Day(start, end) => {
                 args.extend([(*start).into(), (*end).into()]);
                 "a.captured_at>=? AND a.captured_at<?".into()
+            }
+            Self::Area(area) => {
+                args.extend(cell_rows(area.south, area.north));
+                args.extend([area.south, area.north, area.west, area.east].map(Value::Real));
+                let joined = if area.west > area.east { "OR" } else { "AND" };
+                format!(
+                    "a.geo_cell BETWEEN ? AND ? AND a.latitude>=? AND a.latitude<?
+                     AND ({LONGITUDE}>=? {joined} {LONGITUDE}<?)"
+                )
             }
             Self::Assets(ids) => {
                 let ids = ids.iter().map(i64::to_string).collect::<Vec<_>>();
