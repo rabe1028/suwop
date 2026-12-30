@@ -61,6 +61,7 @@ import SwiftUI
         ] {
             UserDefaults.standard.removeObject(forKey: key)
         }
+        SavedSearches.shared.searches.map(\.id).forEach(SavedSearches.shared.remove)
     }
 
     private func resetProcessState() {

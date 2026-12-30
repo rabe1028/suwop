@@ -13,6 +13,7 @@ struct PhotoSearchView: View {
     @State private var relatedNavigation = GalleryNavigation()
     @State private var album: AlbumKey?
     @State private var showsAnalysis = false
+    @State private var saving: SavedSearch?
     @FocusState private var typing: Bool
     @Environment(\.scenePhase) private var scenePhase
 
@@ -60,6 +61,7 @@ struct PhotoSearchView: View {
         .task(id: search.request(for: model)) { await search.answer(search.request(for: model), library: model) }
         .task(id: model.catalogSeq) { await search.refreshRelated(library: model) }
         .task(id: model.catalogSeq) { await search.refreshOutline(library: model) }
+        .sheet(item: $saving) { SavedSearchEditor(model: model, title: "検索を保存", search: $0) }
         .background {
             if let semantic = model.semanticSearch {
                 RelatedPhotoSearch(semantic: semantic, search: search, visible: visible)
@@ -145,6 +147,13 @@ struct PhotoSearchView: View {
                 related: search.relatedIsCurrent ? search.related : [],
                 selecting: $selecting
             )
+        }
+        if !search.phrase.isEmpty, !selecting {
+            ToolbarItem(placement: .primaryAction) {
+                Button("検索を保存", systemImage: "bookmark") {
+                    saving = SavedSearch(name: search.phrase.title, phrase: search.phrase, sort: search.sort)
+                }.accessibilityIdentifier("saveSearch")
+            }
         }
         if model.semanticSearch != nil, !selecting {
             ToolbarItem(placement: .primaryAction) {

@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum CollectionSection: String, CaseIterable, Codable {
-    case pins, days, albums, people, memories, trips, map, kinds, recents, tools
+    case pins, days, albums, people, savedSearches, memories, trips, map, kinds, recents, tools
 
     var title: String {
         switch self {
@@ -9,12 +9,22 @@ enum CollectionSection: String, CaseIterable, Codable {
         case .days: MomentKind.days.title
         case .albums: "アルバム"
         case .people: "人物"
+        case .savedSearches: "保存した検索"
         case .memories: MomentKind.memories.title
         case .trips: MomentKind.trips.title
         case .map: "地図"
         case .kinds: "種類"
         case .recents: "最近表示した項目"
         case .tools: "整理"
+        }
+    }
+
+    var moments: MomentKind? {
+        switch self {
+        case .days: .days
+        case .memories: .memories
+        case .trips: .trips
+        default: nil
         }
     }
 }

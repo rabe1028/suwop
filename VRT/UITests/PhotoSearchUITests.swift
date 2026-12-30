@@ -154,6 +154,39 @@ final class PhotoSearchUITests: XCTestCase, LibraryDriving {
         XCTAssertTrue(matches("40").waitUntilAbsent(timeout: 10), "The chosen kind still applies")
     }
 
+    @MainActor func testASavedSearchOpensFromCollectionsUntilItIsDeleted() {
+        openLibrary()
+        let collections = app.tabBars.buttons["コレクション"]
+        collections.tap()
+        XCTAssertTrue(app.navigationBars["コレクション"].waitUntilPresent(timeout: 10))
+        openSearch(for: "京都")
+        XCTAssertTrue(matches("40").waitUntilPresent(timeout: 15))
+        app.typeText("\n")
+        XCTAssertTrue(app.keyboards.firstMatch.waitUntilAbsent(timeout: 10))
+        app.buttons["saveSearch"].firstMatch.tap()
+        let editor = app.navigationBars["検索を保存"]
+        XCTAssertTrue(editor.buttons["保存"].waitUntilReady(timeout: 10))
+        editor.buttons["保存"].tap()
+        XCTAssertTrue(editor.waitUntilAbsent(timeout: 10))
+
+        collections.tap()
+        XCTAssertTrue(app.navigationBars["コレクション"].waitUntilPresent(timeout: 10))
+        let saved = app.buttons["savedSearch"].firstMatch
+        for _ in 0 ..< 6 where !(saved.exists && saved.isHittable) {
+            app.swipeUp()
+        }
+        saved.tap()
+        XCTAssertTrue(app.navigationBars["京都"].waitUntilPresent(timeout: 10))
+        XCTAssertTrue(app.staticTexts["40 枚"].waitUntilPresent(timeout: 10))
+
+        app.buttons["savedSearchActions"].firstMatch.tap()
+        app.buttons["検索を削除"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["保存した検索を削除しますか？"].waitUntilPresent(timeout: 10))
+        app.buttons["検索を削除"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["コレクション"].waitUntilPresent(timeout: 10))
+        XCTAssertTrue(saved.waitUntilAbsent(timeout: 10))
+    }
+
     @MainActor private func matches(_ count: String) -> XCUIElement {
         app.staticTexts.matching(identifier: "searchMatchCount")
             .matching(NSPredicate(format: "label == %@", "一致した写真 \(count) 枚")).firstMatch
