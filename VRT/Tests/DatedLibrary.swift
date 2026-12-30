@@ -23,7 +23,9 @@ import XCTest
         }
     }
 
-    func collect(_ photos: [Int], access: ScanAccess = .full) async throws {
+    func collect(
+        _ photos: [Int], access: ScanAccess = .full, collections: [StoredCollection] = []
+    ) async throws {
         try await run(["type": .string("refreshAlbums")]) { effect in
             guard effect == "appleAlbums" else { throw CancellationError() }
             let album = StoredAlbum(
@@ -32,7 +34,9 @@ import XCTest
                 permissions: AlbumPermissions(add: true, delete: true, remove: true, rename: true),
                 title: "Album"
             )
-            return try .from(AlbumSnapshot(access: access, albums: [album], provider: .apple, scope: "test"))
+            return try .from(AlbumSnapshot(
+                access: access, albums: [album], collections: collections, provider: .apple, scope: "test"
+            ))
         }
     }
 

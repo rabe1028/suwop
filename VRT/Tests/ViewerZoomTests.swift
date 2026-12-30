@@ -18,11 +18,11 @@ import XCTest
         let library = try await library()
         _ = try await open(library)
         try await enlarge()
-        library.model.fetchThumbnail = { _, _, _ in throw SuwopError("offline") }
+        library.model.fetchThumbnail = { _, _, _, _ in throw SuwopError("offline") }
         library.model.invalidateThumbnails()
         try await eventually { self.reports == [true, false] }
 
-        library.model.fetchThumbnail = { _, _, _ in Self.picture }
+        library.model.fetchThumbnail = { _, _, _, _ in Self.picture }
         library.model.invalidateThumbnails()
         try await enlarge()
         XCTAssertEqual(reports, [true, false, true])
@@ -30,14 +30,14 @@ import XCTest
 
     func testAPageWithoutAPictureCanBeTapped() async throws {
         let library = try await library()
-        library.model.fetchThumbnail = { _, _, _ in
+        library.model.fetchThumbnail = { _, _, _, _ in
             try await Task.sleep(for: .seconds(60))
             return Self.picture
         }
         _ = try await open(library)
         try await tap()
 
-        library.model.fetchThumbnail = { _, _, _ in throw SuwopError("offline") }
+        library.model.fetchThumbnail = { _, _, _, _ in throw SuwopError("offline") }
         library.model.invalidateThumbnails()
         try await tap()
         XCTAssertEqual(reports, [])
@@ -48,7 +48,7 @@ import XCTest
         let photos = try await open(library)
         try await enlarge()
         photos.show(1)
-        library.model.fetchThumbnail = { _, _, _ in throw SuwopError("offline") }
+        library.model.fetchThumbnail = { _, _, _, _ in throw SuwopError("offline") }
         library.model.invalidateThumbnails()
         try await tap()
         XCTAssertEqual(reports, [true])
@@ -56,7 +56,7 @@ import XCTest
 
     private func library() async throws -> DatedLibrary {
         let library = try await DatedLibrary([0, 1])
-        library.model.fetchThumbnail = { _, _, _ in Self.picture }
+        library.model.fetchThumbnail = { _, _, _, _ in Self.picture }
         return library
     }
 

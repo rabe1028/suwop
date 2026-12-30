@@ -52,7 +52,7 @@ import SwiftUI
     }
 
     static func forgetSettings() {
-        for key in ["galleryDensity", "recentPhotoSearches"] {
+        for key in ["galleryDensity", PhotoFraming.setting, "recentPhotoSearches"] {
             UserDefaults.standard.removeObject(forKey: key)
         }
     }

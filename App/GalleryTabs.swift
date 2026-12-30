@@ -53,6 +53,7 @@ private struct LibraryFollowing<Value: Equatable>: ViewModifier {
         @ObservedObject var model: LibraryModel
         let sceneID: String
         @AppStorage("galleryDensity") private var density = 3
+        @AppStorage(PhotoFraming.setting) private var framing = PhotoFraming.square
         @State private var showProgress = false
         @State private var hasRaster = false
         @State private var mounting = false
@@ -154,8 +155,14 @@ private struct LibraryFollowing<Value: Equatable>: ViewModifier {
                                     row: offset / window.width + 1,
                                     column: offset % window.width
                                 ) {
-                                    TileImage(photo: tile, model: model, selected: tile.selected, selecting: false)
-                                        .frame(width: edge, height: edge)
+                                    TileImage(
+                                        photo: tile,
+                                        model: model,
+                                        framing: framing,
+                                        selected: tile.selected,
+                                        selecting: false
+                                    )
+                                    .frame(width: edge, height: edge)
                                 }
                             }
                         }

@@ -48,6 +48,7 @@ struct LibraryOptionsMenu: View {
     @Binding var sheet: GallerySheet?
     @Binding var confirmsIndexing: Bool
     @AppStorage("galleryDensity") private var density = 3
+    @AppStorage(PhotoFraming.setting) private var framing = PhotoFraming.square
     @AppStorage("autoIndexApple") private var indexes = true
     @AppStorage("autoIndexCloud") private var downloads = false
 
@@ -78,6 +79,11 @@ struct LibraryOptionsMenu: View {
                     .choice("標準", 3, in: $density),
                     .choice("多く表示", 5, in: $density),
                 ]),
+                .menu(
+                    "写真の収め方",
+                    symbol: "aspectratio",
+                    PhotoFraming.allCases.map { .choice($0.title, $0, in: $framing) }
+                ),
             ]),
             .section([
                 .action("ファイルを取り込む…", symbol: "square.and.arrow.down", isEnabled: offer.isIdle) { sheet = .importFiles

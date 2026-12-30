@@ -6,6 +6,7 @@ struct AlbumDetailView: View {
     let key: AlbumKey
     var collection: StoredCollection?
     @State private var value: AlbumSummary?
+    @State private var found: StoredCollection?
     @State private var viewer: ViewerRequest?
     @State private var navigation = GalleryNavigation()
     @State private var sceneID = UUID().uuidString
@@ -15,6 +16,10 @@ struct AlbumDetailView: View {
     @State private var renaming = false
     @State private var deleting = false
     @State private var title = ""
+
+    private var node: StoredCollection? {
+        found ?? collection
+    }
 
     var body: some View {
         content
@@ -27,6 +32,7 @@ struct AlbumDetailView: View {
             .task(id: model.catalogSeq) {
                 await model.reading { value = try await $0.albums(.init(key: key, limit: 1)).first }
             }
+            .task(id: model.catalogSeq) { await model.reading { found = try await $0.collection(key) } }
             .task(id: model.catalogSeq) { await model.forgetStale(from: $selected, adding: false, album: key) }
             .sheet(item: $sheet) { sheet in
                 Group {
@@ -125,14 +131,10 @@ struct AlbumDetailView: View {
                 title = value.title
                 renaming = true
             }.disabled(!value.permissions.rename)
-            if let collection {
-                if collection.abilities.contains(.reorderPhotos) {
-                    Button("写真の順序を変更", systemImage: "arrow.up.arrow.down") { sheet = .ordering }
-                }
-                if collection.abilities.contains(.move) {
-                    Button("フォルダーへ移動", systemImage: "folder") { sheet = .moving }
-                }
-                CollectionCapabilitiesView(model: model, node: collection)
+            if let node {
+                AlbumArrangement(model: model, node: node, order: { sheet = .ordering }, move: { sheet = .moving })
+                    .disabled(!value.fullAccess)
+                AlbumOrigin(node: node)
             }
             Divider()
             Button("アルバムを削除", systemImage: "trash", role: .destructive) { deleting = true }

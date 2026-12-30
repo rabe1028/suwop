@@ -38,7 +38,7 @@ struct CollectionBrowserView: View {
                     .accessibilityIdentifier("reorderCollections")
                 }
                 if let node {
-                    CollectionCapabilitiesView(model: model, node: node)
+                    CollectionCapabilitiesView(node: node)
                     Button("フォルダー名を変更") { title = node.title
                         renaming = true
                     }.disabled(!node.abilities.contains(.rename) || model.isBusy)
@@ -213,7 +213,6 @@ struct CollectionMoveView: View {
 }
 
 struct CollectionCapabilitiesView: View {
-    @ObservedObject var model: LibraryModel
     let node: StoredCollection
     private var externalURL: URL? {
         node.externalUrl.flatMap(URL.init(string:))
@@ -227,20 +226,7 @@ struct CollectionCapabilitiesView: View {
             if let url = externalURL {
                 Link("Immich でアルバムを開く", destination: url)
             }
-            if node.abilities.contains(.dateOrder) {
-                Menu("撮影日時の順序") {
-                    Button("古い写真から") { setOrder(.asc) }
-                    Button("新しい写真から") { setOrder(.desc) }
-                }.disabled(model.isBusy).accessibilityIdentifier("albumDateOrder")
-            }
         }
-    }
-
-    private func setOrder(_ order: AlbumDateOrder) {
-        model.editCollection(
-            provider: node.key.provider,
-            edit: CollectionEdit(action: .setDateOrder, index: 0, key: node.key, order: order)
-        )
     }
 }
 

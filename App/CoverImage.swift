@@ -8,7 +8,7 @@ struct CoverImage: View {
     @State private var imageIdentifier = ""
 
     private var identifier: String {
-        cover.map(model.tileID) ?? ""
+        cover.map { model.tileID($0, framing: .square) } ?? ""
     }
 
     private var raster: PlatformImage? {
@@ -33,7 +33,7 @@ struct CoverImage: View {
             .task(id: identifier) {
                 let identifier = identifier
                 guard let cover else { return }
-                let loaded = try? await model.thumbnail(cover)
+                let loaded = try? await model.thumbnail(cover, framing: .square)
                 if !Task.isCancelled, identifier == self.identifier {
                     imageIdentifier = identifier
                     image = loaded
