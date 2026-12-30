@@ -178,7 +178,7 @@ struct WindowedPhotoGrid<Header: View>: View {
     @ViewBuilder private func line(_ row: Int, edge: CGFloat) -> some View {
         if let band = window.band(at: row), row == band.id {
             if window.grouping != .all {
-                PhotoDayHeader(section: band.section, selecting: selecting) { selectDay(band) }
+                PhotoDayHeader(section: band.section, sort: window.spec.sort, selecting: selecting) { selectDay(band) }
             }
         } else {
             HStack(spacing: PhotoGridMetrics.spacing) {
@@ -190,6 +190,7 @@ struct WindowedPhotoGrid<Header: View>: View {
                             framing: framing,
                             selected: isSelected(tile),
                             selecting: selecting,
+                            sort: window.spec.sort,
                             beginSelection: beginSelection,
                             tap: tap
                         ).frame(width: edge, height: edge)
@@ -411,6 +412,7 @@ private struct RowPlace: View {
 
 private struct PhotoDayHeader: View {
     let section: DateSection
+    let sort: PhotoSort
     let selecting: Bool
     let selectDay: () -> Void
 
@@ -428,7 +430,7 @@ private struct PhotoDayHeader: View {
     }
 
     private var title: String {
-        guard let instant = section.start.instant else { return "撮影日不明" }
+        guard let instant = section.start.instant else { return sort.unknownDate }
         return Date(timeIntervalSince1970: instant).formatted(.dateTime.year().month().day().weekday())
     }
 }

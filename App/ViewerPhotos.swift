@@ -102,6 +102,15 @@ import SuwopShell
         return detail.photo
     }
 
+    /// The place in an order by date added carries that date, so the day of the photo waits for its details.
+    func captureDate(in model: LibraryModel) -> Date? {
+        if let source = photo(in: model).flatMap(model.displayedSource) {
+            return source.capturedAt
+        }
+        guard !source.specification(library: model.view?.browser).sort.ordersByAddition else { return nil }
+        return shown?.cursor.instant.map(Date.init(timeIntervalSince1970:))
+    }
+
     func open(_ model: LibraryModel) async {
         guard let query = model.query, source.list == nil, !source.isReview else { return }
         let spec = source.specification(library: model.view?.browser)

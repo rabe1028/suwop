@@ -196,7 +196,7 @@ private extension PhotoViewer {
 
     var title: some View {
         VStack(spacing: 1) {
-            Text(captureDate?.formatted(date: .abbreviated, time: .omitted) ?? "撮影日不明")
+            Text(captureDate?.formatted(date: .abbreviated, time: .omitted) ?? (photo == nil ? " " : "撮影日不明"))
                 .font(.subheadline.bold())
             HStack(spacing: 6) {
                 if let captureDate {
@@ -215,10 +215,7 @@ private extension PhotoViewer {
     }
 
     var captureDate: Date? {
-        if let source = photo.flatMap(model.displayedSource) {
-            return source.capturedAt
-        }
-        return photos.shown?.cursor.instant.map(Date.init(timeIntervalSince1970:))
+        photos.captureDate(in: model)
     }
 
     var footer: some View {

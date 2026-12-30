@@ -8,6 +8,7 @@ struct PhotoTileButton: View {
     let selected: Bool
     let selecting: Bool
     var related = false
+    var sort = PhotoSort.newest
     var beginSelection: (() -> Void)?
     let tap: (PhotoTile) -> Void
 
@@ -24,7 +25,7 @@ struct PhotoTileButton: View {
             .accessibilityElement(children: .ignore)
         }.buttonStyle(.plain)
             .photoZoomSource(framing == .square ? zoomPlace : nil)
-            .accessibilityLabel(tile.spokenTitle)
+            .accessibilityLabel(tile.spokenTitle(orderedBy: sort))
             .accessibilityIdentifier(
                 "\(related ? "related" : "photo")-\(tile.candidate?.assetID ?? tile.preview.key.assetID)"
             )

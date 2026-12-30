@@ -123,6 +123,7 @@ struct SpokenTitleTests {
         let instant = 1_780_270_200.0
         let date = Date(timeIntervalSince1970: instant).formatted(date: .long, time: .shortened)
         #expect(photo(1, instant: instant).spokenTitle == "写真、\(date)、Apple のみ")
+        #expect(photo(1, instant: instant).spokenTitle(orderedBy: .addedOldest) == "写真、追加日 \(date)、Apple のみ")
         #expect(photo(1, badges: 1, playback: .video, presence: .both).spokenTitle
             == "ビデオ、お気に入り、Apple・Immichに原本あり")
         #expect(photo(1, badges: 8).spokenTitle == "RAW 写真、Apple のみ")

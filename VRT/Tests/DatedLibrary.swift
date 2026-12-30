@@ -9,17 +9,21 @@ import XCTest
     let root = FixtureCatalog.directory()
     private let runtime: RustRuntime
 
-    init(_ photos: [Int], favorites: Set<Int> = []) async throws {
+    init(_ photos: [Int], favorites: Set<Int> = [], facts: [Int: AssetMetadata] = [:]) async throws {
         runtime = try RustRuntime(root: root)
         _ = try await runtime.update(.object(["type": .string("initialize"), "scope": .string("test")]))
         model = LibraryModel(runtime: runtime) { _ in throw CancellationError() }
-        try await contain(photos, favorites: favorites)
+        try await contain(photos, favorites: favorites, facts: facts)
     }
 
-    func contain(_ photos: [Int], favorites: Set<Int> = []) async throws {
+    func contain(
+        _ photos: [Int], favorites: Set<Int> = [], facts: [Int: AssetMetadata] = [:]
+    ) async throws {
         var unread = photos.map { Self.asset($0, isFavorite: favorites.contains($0)) }
         try await run(LibraryModel.refreshEvent(requestPermission: false)) { effect in
-            try Self.reply(to: effect, unread: &unread)
+            guard case var .object(page) = try Self.reply(to: effect, unread: &unread) else { return .null }
+            page["metadata"] = try .from(facts.map { AssetMetadataEntry(key: Self.key($0), metadata: $1) })
+            return .object(page)
         }
     }
 

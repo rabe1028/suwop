@@ -5,13 +5,14 @@ import SwiftUI
     struct Month: Equatable {
         let first: Int
         let start: Cursor
+        let unknownDate: String
 
         static func == (one: Self, other: Self) -> Bool {
             one.first == other.first && one.start.id == other.start.id
         }
 
         var title: String {
-            guard let instant = start.instant else { return "撮影日不明" }
+            guard let instant = start.instant else { return unknownDate }
             return Date(timeIntervalSince1970: instant).formatted(.dateTime.year().month())
         }
 
@@ -36,7 +37,7 @@ import SwiftUI
         var first = 0
         months = sections.map { section in
             defer { first += Int(section.count) }
-            return Month(first: first, start: section.start)
+            return Month(first: first, start: section.start, unknownDate: window.spec.sort.unknownDate)
         }
     }
 
