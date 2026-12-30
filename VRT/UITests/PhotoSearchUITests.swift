@@ -17,7 +17,7 @@ final class PhotoSearchUITests: XCTestCase, LibraryDriving {
         let field = app.searchFields.firstMatch
         field.typeTextWhenFocused("2026年")
         let month = monthChip("12月")
-        XCTAssertTrue(month.waitUntilReady(timeout: 15))
+        reach(month)
         app.buttons["selectPhotos"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["0 件を選択"].waitUntilPresent(timeout: 10))
 
@@ -29,6 +29,7 @@ final class PhotoSearchUITests: XCTestCase, LibraryDriving {
 
         photo(at: 1).tap()
         XCTAssertTrue(waitUntilUI(timeout: 10) { selectedCount == 1 })
+        reach(monthChip("9月"))
         monthChip("9月").tap()
         XCTAssertTrue(waitUntilUI(timeout: 10) { selectedCount == 0 })
     }
@@ -95,6 +96,18 @@ final class PhotoSearchUITests: XCTestCase, LibraryDriving {
         XCTAssertTrue(app.buttons["related-photo-\(last)"].isHittable, "Nothing pulls the photos back to the top")
     }
 
+    /// The choices are in one row that is wider than the screen.
+    @MainActor private func reach(_ chip: XCUIElement) {
+        XCTAssertTrue(chip.waitUntilPresent(timeout: 15))
+        for _ in 0 ..< 8 where !app.frame.contains(chip.frame) {
+            let distance: CGFloat = chip.frame.minX < 0 ? 160 : -160
+            let start = app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: app.frame.midX - distance / 2, dy: chip.frame.midY))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: distance, dy: 0)))
+        }
+        XCTAssertTrue(chip.waitUntilReady(timeout: 10))
+    }
+
     @MainActor private func monthChip(_ month: String) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", month)).firstMatch
     }
@@ -128,17 +141,17 @@ final class PhotoSearchUITests: XCTestCase, LibraryDriving {
         XCTAssertTrue(matches("40").waitUntilPresent(timeout: 10))
         let videos = app.buttons
             .matching(NSPredicate(format: "label BEGINSWITH %@ AND NOT label CONTAINS %@", "ビデオ", "、")).firstMatch
-        XCTAssertTrue(videos.waitUntilReady(timeout: 10))
+        reach(videos)
         videos.tap()
-        XCTAssertTrue(waitUntilUI(timeout: 10) { app.searchFields.firstMatch.value as? String == "京都 ビデオ" })
         XCTAssertTrue(matches("40").waitUntilAbsent(timeout: 10))
-        XCTAssertTrue(album.waitUntilReady(timeout: 10))
+        XCTAssertTrue(videos.waitUntilAbsent(timeout: 10), "A chosen kind moves into the search field")
+        reach(album)
         album.tap()
         XCTAssertTrue(app.navigationBars["京都旅行"].waitUntilPresent(timeout: 10))
         XCTAssertTrue(photo(at: 5).waitUntilReady(timeout: 10))
         app.navigationBars.buttons["BackButton"].firstMatch.tap()
         XCTAssertTrue(app.navigationBars["検索"].waitUntilPresent(timeout: 10))
-        XCTAssertEqual(app.searchFields.firstMatch.value as? String, "京都 ビデオ")
+        XCTAssertTrue(matches("40").waitUntilAbsent(timeout: 10), "The chosen kind still applies")
     }
 
     @MainActor private func matches(_ count: String) -> XCUIElement {

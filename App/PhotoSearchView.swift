@@ -38,7 +38,9 @@ struct PhotoSearchView: View {
                     }
                 }
         }
-        .searchable(text: $search.typed, prompt: "例：去年の夏の海")
+        .searchable(text: $search.typed, tokens: $search.tokens, prompt: "例：去年の夏の海") {
+            Label($0.title, systemImage: $0.symbol)
+        }
         .searchFocused($typing)
         .searchPresentationToolbarBehavior(.avoidHidingContent)
         .onSubmit(of: .search) { search.remember() }

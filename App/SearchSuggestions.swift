@@ -8,7 +8,7 @@ struct SearchSuggestions: View {
 
     private var hasNoSuggestion: Bool {
         guard let outline = search.answer?.outline else { return false }
-        return search.recent.texts.isEmpty && outline.kinds.isEmpty && outline.periods.isEmpty
+        return search.recent.phrases.isEmpty && outline.kinds.isEmpty && outline.periods.isEmpty
     }
 
     var body: some View {
@@ -21,11 +21,11 @@ struct SearchSuggestions: View {
                         description: Text("日付、種類、アルバム、名前、写っているものを、ひとつの欄で探せます。")
                     )
                 }
-                if !search.recent.texts.isEmpty {
+                if !search.recent.phrases.isEmpty {
                     recent
                 }
-                if let kinds = search.answer?.outline.kinds, !kinds.isEmpty {
-                    mediaKinds(kinds)
+                if let choices = search.answer?.outline.choices(besides: []), !choices.isEmpty {
+                    kinds(choices)
                 }
                 if let periods = search.answer?.outline.periods, !periods.isEmpty {
                     years(periods)
@@ -43,9 +43,9 @@ struct SearchSuggestions: View {
         ScreenSection(title: "最近の検索") {
             Button("消去") { search.forgetRecent() }.accessibilityLabel("最近の検索を消去")
         } content: {
-            ForEach(search.recent.texts, id: \.self) { text in
-                Button { search.typed = text } label: {
-                    Label(text, systemImage: "clock.arrow.circlepath")
+            ForEach(search.recent.phrases, id: \.self) { phrase in
+                Button { search.ask(phrase) } label: {
+                    Label(phrase.title, systemImage: "clock.arrow.circlepath")
                         .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
                         .contentShape(.rect)
                 }.buttonStyle(.plain)
@@ -53,16 +53,26 @@ struct SearchSuggestions: View {
         }
     }
 
-    private func mediaKinds(_ kinds: [SearchKind]) -> some View {
+    private func kinds(_ choices: [SearchKindChoice]) -> some View {
         ScreenSection("種類") {
             ReadableGrid(narrowest: 150, limit: 280, spacing: 8, rowSpacing: 8) {
-                ForEach(kinds, id: \.filter) { kind in
-                    Button { search.typed = kind.filter.title } label: {
-                        MediaKindLabel(filter: kind.filter, count: kind.count)
-                    }.buttonStyle(.plain)
-                }
+                ForEach(choices) { tile(.condition($0.condition), count: $0.count) }
             }
         }
+    }
+
+    private func tile(_ token: SearchToken, count: Int64) -> some View {
+        Button { search.narrow(by: token) } label: {
+            HStack {
+                Label(token.title, systemImage: token.symbol)
+                Spacer()
+                Text(count.formatted()).foregroundStyle(.secondary)
+            }
+            .font(.subheadline)
+            .padding(12)
+            .panel(cornerRadius: 12)
+            .accessibilityElement(children: .combine)
+        }.buttonStyle(.plain)
     }
 
     private func years(_ periods: [SearchPeriod]) -> some View {

@@ -5,7 +5,7 @@ struct SearchResultHeader: View {
     private nonisolated static let space = "searchResultHeader"
 
     @ObservedObject var model: LibraryModel
-    let search: PhotoSearch
+    @Bindable var search: PhotoSearch
     let answer: PhotoSearch.Answer
     let metrics: PhotoGridMetrics
     let navigation: GalleryNavigation
@@ -39,9 +39,7 @@ struct SearchResultHeader: View {
                 Text(failure).font(.caption).foregroundStyle(.secondary).padding(.horizontal)
             }
             if total > 0 {
-                Text("一致した写真 \(total.formatted()) 枚").font(.headline).padding(.horizontal)
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier("searchMatchCount")
+                matches
             }
             if foundNothing {
                 nothingFound
@@ -69,28 +67,51 @@ struct SearchResultHeader: View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 ForEach(answer.outline.albums, id: \.key) { album in
-                    chip(album.title, count: album.visibleCount, symbol: "rectangle.stack") { openAlbum(album.key) }
+                    SearchChip(title: album.title, count: album.visibleCount, symbol: "rectangle.stack") {
+                        openAlbum(album.key)
+                    }
                 }
-                ForEach(answer.outline.kinds, id: \.filter) { kind in
-                    chip(kind.filter.title, count: kind.count, symbol: kind.filter.symbol) {
-                        search.narrow(by: kind.filter.title)
+                ForEach(answer.outline.choices(besides: answer.request.phrase.tokens)) { choice in
+                    SearchChip(title: choice.condition.title, count: choice.count, symbol: choice.condition.symbol) {
+                        search.narrow(by: .condition(choice.condition))
                     }
                 }
                 ForEach(answer.outline.periods, id: \.phrase) { period in
-                    chip(period.phrase, count: period.count, symbol: "calendar") { search.narrow(by: period.phrase) }
+                    SearchChip(title: period.phrase, count: period.count, symbol: "calendar") {
+                        search.narrow(by: period.phrase)
+                    }
                 }
             }.padding(.horizontal)
         }
         .scrollIndicators(.hidden)
     }
 
-    private func chip(_ title: String, count: Int64, symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label {
-                Text("\(Text(verbatim: title))  \(Text(count.formatted()).foregroundStyle(.secondary))")
-            } icon: { Image(systemName: symbol) }
-        }
-        .buttonStyle(.bordered).buttonBorderShape(.capsule).font(.subheadline).tint(.primary)
+    private var matches: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("一致した写真 \(total.formatted()) 枚").font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("searchMatchCount")
+                Spacer()
+                order
+            }
+            if let fields = answer.outline.fields, !fields.isEmpty {
+                Text("一致した内容：" + fields.map { "\($0.field.title) \($0.count.formatted())" }.joined(separator: "・"))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("searchMatchFields")
+            }
+        }.padding(.horizontal)
+    }
+
+    private var order: some View {
+        Menu {
+            Picker("並べ替え", selection: $search.sort) {
+                ForEach(answer.request.phrase.sorts, id: \.self) { Text($0.title).tag($0) }
+            }.pickerStyle(.inline)
+        } label: { Label(answer.request.sort.title, systemImage: "arrow.up.arrow.down").font(.subheadline) }
+            .fixedSize()
+            .accessibilityLabel("並べ替え：\(answer.request.sort.title)")
+            .accessibilityIdentifier("searchSort")
     }
 
     private var relatedPhotos: some View {
@@ -141,7 +162,7 @@ struct SearchResultHeader: View {
 
     private var nothingFound: some View {
         VStack(spacing: 24) {
-            ContentUnavailableView.search(text: answer.request.text)
+            ContentUnavailableView.search(text: answer.request.phrase.title)
             if let semantic = model.semanticSearch {
                 ContentSearchPrompt(semantic: semantic, openAnalysis: openAnalysis).padding(.horizontal)
             }
