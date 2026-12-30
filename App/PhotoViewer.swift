@@ -16,6 +16,7 @@ struct PhotoViewer: View {
     @State private var chrome = true
     @State private var enlarged = false
     @State private var confirmingShare = false
+    @State private var slideshow: SlideshowPhotos?
     @State private var liveText = LiveText()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.protectionSceneID) private var inheritedSceneID
@@ -73,7 +74,7 @@ struct PhotoViewer: View {
     }
 
     private var presentation: some View {
-        screen
+        content
             .foregroundStyle(.white)
             .environment(\.colorScheme, .dark)
             .preferredColorScheme(.dark)
@@ -101,6 +102,20 @@ struct PhotoViewer: View {
                 """)
             }
             .libraryErrorAlert(model)
+    }
+
+    /// The photo that a slideshow ends on stays on screen.
+    @ViewBuilder private var content: some View {
+        if let slideshow {
+            SlideshowView(model: model, photos: slideshow, at: photos.shown) { last in
+                self.slideshow = nil
+                if let last {
+                    photos.turned(to: last, at: photos.index ?? 0)
+                }
+            }
+        } else {
+            screen
+        }
     }
 
     private func showChrome(_ shown: Bool) {
@@ -245,7 +260,8 @@ private extension PhotoViewer {
                         record: photos.record,
                         sceneID: protectionOwner,
                         share: { confirmingShare = true },
-                        present: { sheet = $0 }
+                        present: { sheet = $0 },
+                        startSlideshow: { slideshow = .init(photos.source, library: model.view?.browser) }
                     )
                     .buttonStyle(.plain)
                     .padding(.horizontal, 8).padding(.vertical, 2)

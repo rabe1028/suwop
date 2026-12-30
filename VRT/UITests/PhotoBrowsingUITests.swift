@@ -163,6 +163,19 @@ final class PhotoBrowsingUITests: XCTestCase, LibraryDriving {
         app.buttons[choice].firstMatch.tap()
     }
 
+    @MainActor func testTheLibraryPlaysAsASlideshow() {
+        openLibrary()
+        app.buttons["galleryOptions"].tap()
+        app.buttons["スライドショー"].firstMatch.tap()
+        let end = app.buttons["スライドショーを終了"]
+        if !end.waitUntilPresent(timeout: 10) {
+            app.tap()
+        }
+        XCTAssertTrue(end.waitUntilReady(timeout: 10))
+        end.tap()
+        XCTAssertTrue(photo(at: 0).waitUntilReady(timeout: 10))
+    }
+
     @MainActor func testHeldDragSelectsPhotosPastTheScreen() {
         openLibrary()
         app.buttons["選択"].firstMatch.tap()

@@ -268,6 +268,7 @@ targets:
       - path: VRT/Tests/SemanticSearchBackgroundTests.swift
       - path: VRT/Tests/SemanticSearchLifecycleTests.swift
       - path: VRT/Tests/SemanticSearchSchedulingTests.swift
+      - path: VRT/Tests/SlideshowTests.swift
       - path: VRT/Tests/StagedRasterAuthorityTests.swift
       - path: VRT/Tests/SuggestionReadTests.swift
       - path: VRT/Tests/TimelineMonthsTests.swift

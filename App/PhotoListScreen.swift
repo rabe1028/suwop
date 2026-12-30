@@ -71,15 +71,26 @@ struct PhotoListScreen: View {
         .navigationTitle(title)
         .navigationSubtitle(window?.layout.map { "\($0.total.formatted()) 枚" } ?? "")
         .toolbar {
-            if let window {
-                GallerySelectionToolbar(model: model, window: { window }, selecting: selection)
+            if !selecting {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("スライドショー", systemImage: "play.rectangle", action: startSlideshow)
+                        .accessibilityIdentifier("startSlideshow")
+                        .disabled((window?.layout?.total ?? 0) == 0)
+                }
             }
+            GallerySelectionToolbar(model: model, window: { window }, selecting: selection)
         }
-        .safeAreaBar(edge: .bottom) { LibraryBar(model: model, selecting: selecting) }
+        .safeAreaBar(edge: .bottom) {
+            LibraryBar(model: model, selecting: selecting, spec: { spec }, open: { viewer = $0 })
+        }
         .tabBarHidden(selecting)
         .photoViewer($viewer, model: model, sceneID: sceneID)
         .task(id: ListedPhotos.Question(spec, reader: model.query)) { await photos.follow(model, spec: spec) }
         .onDisappear { selection.wrappedValue = false }
+    }
+
+    private func startSlideshow() {
+        Task { viewer = await model.slideshow(ofEvery: spec) }
     }
 
     private func tap(_ tile: PhotoTile) {

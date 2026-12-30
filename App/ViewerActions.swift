@@ -8,6 +8,7 @@ struct ViewerActions: View {
     let sceneID: String
     let share: () -> Void
     let present: (ViewerSheet) -> Void
+    let startSlideshow: () -> Void
 
     private var isDisabled: Bool {
         photo.map(model.isReadOnlyPresentation) ?? true || model.isBusy
@@ -82,6 +83,9 @@ struct ViewerActions: View {
 
 private extension ViewerActions {
     @ViewBuilder func edits() -> some View {
+        Button("スライドショー", systemImage: "play.rectangle", action: startSlideshow)
+            .accessibilityIdentifier("startSlideshow")
+        Divider()
         if let source {
             PhotoDuplicateMenu { destination, current in
                 model.duplicatePhoto(from: source.key, to: destination, current: current)
