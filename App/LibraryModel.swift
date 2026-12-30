@@ -10,6 +10,7 @@ import SwiftUI
     @Published var catalogSeq: Int64 = -1
     @Published var gallery: PhotoWindow?
     @Published var libraryBrowse = LibraryBrowse()
+    var browseSettings: UserDefaults?
     @Published var selection = SelectionCounts(assets: 0, photos: 0)
     @Published var libraryInfo: LibraryInfo?
     @Published var transferTargets: [TransferTarget] = []
@@ -182,6 +183,7 @@ import SwiftUI
             nativeShell.runtime = runtime
             shell = nativeShell
             semanticSearch = .connected(to: nativeShell, library: self)
+            rememberBrowsing(in: .standard)
             installEffectExecutor { operation, context in
                 try await nativeShell.execute(operation, context: context)
             }

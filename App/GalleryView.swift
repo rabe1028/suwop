@@ -22,6 +22,7 @@ struct LibraryCommands: Commands {
         CommandGroup(after: .textEditing) {
             Button("写真を検索") { section = .search }.keyboardShortcut("f").disabled(section == nil)
         }
+        LibraryViewCommands()
     }
 }
 
@@ -106,6 +107,7 @@ struct InteractiveGallery: View {
         }
         .tabViewSearchActivation(.searchTabSelection)
         .focusedSceneValue(\.gallerySection, $section)
+        .focusedSceneValue(\.libraryBrowse, section == .library ? $browse : nil)
         .onChange(of: section) { _, _ in selecting.wrappedValue = false }
         .modifier(LibraryBrowsing(model: model, navigation: navigation, browse: $browse))
         .modifier(GalleryPresentations(model: model, sceneID: sceneID, sheet: $sheet))

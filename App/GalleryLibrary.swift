@@ -1,37 +1,6 @@
 import SuwopShell
 import SwiftUI
 
-struct LibraryBrowse: Equatable {
-    var filter = PhotoFilter.all
-    var destination: GalleryDestinationKey?
-    var originalMatch: OriginalMatchFilter?
-    var sort = PhotoSort.newest
-    var grouping = Grouping.all
-
-    var isFiltered: Bool {
-        filter != .all || destination != nil || originalMatch != nil
-    }
-
-    var unfiltered: Self {
-        Self(sort: sort, grouping: grouping)
-    }
-
-    func showsSamePhotos(as other: Self) -> Bool {
-        filter == other.filter && destination == other.destination && originalMatch == other.originalMatch
-    }
-
-    var options: BrowserOptions {
-        BrowserOptions(
-            destination: destination,
-            filter: filter,
-            originalMatch: originalMatch,
-            query: "",
-            sort: sort,
-            timeZone: TimeZone.current.identifier
-        )
-    }
-}
-
 /// Owns the bars. The system builds a toolbar and its menus from scratch each time this is evaluated,
 /// so the photos, counts and progress follow the model in views of their own.
 struct GalleryLibrary: View {
@@ -53,6 +22,8 @@ struct GalleryLibrary: View {
     @Binding var sheet: GallerySheet?
     let open: (ViewerRequest) -> Void
     @State private var confirmsIndexing = false
+    @State private var choosesConditions = false
+    @State private var kinds = KindCounts()
     @Environment(\.verticalSizeClass) private var height
 
     private var hasTimelineAbove: Bool {
@@ -79,7 +50,7 @@ struct GalleryLibrary: View {
                     }
                 }
             }
-            .navigationTitle(browse.filter == .all ? "ライブラリ" : browse.filter.title)
+            .navigationTitle(browse.title ?? "ライブラリ")
             .modifier(LibrarySubtitle(model: model, navigation: navigation))
             .leadingTitle()
             .toolbar { toolbar }
@@ -88,13 +59,18 @@ struct GalleryLibrary: View {
                     LibraryActivity(model: model)
                     if selecting {
                         GallerySelectionBar(model: model)
-                    } else if !inputs.isEmpty, !hasTimelineAbove {
-                        timeline.padding(.horizontal).padding(.bottom, 8)
+                    } else if !inputs.isEmpty {
+                        LibraryConditionBar(destinations: inputs.destinations, browse: $browse)
+                        if !hasTimelineAbove {
+                            timeline.padding(.horizontal).padding(.bottom, 8)
+                        }
                     }
                 }
             }
             .tabBarHidden(selecting)
         }
+        .modifier(KindCounting(model: model, counts: kinds, spec: browse.options))
+        .sheet(isPresented: $choosesConditions) { LibraryConditionsView(model: model, browse: $browse) }
         .confirmationDialog("原本をダウンロードして照合しますか？", isPresented: $confirmsIndexing, titleVisibility: .visible) {
             Button("原本を照合") { model.indexOriginals() }
         } message: {
@@ -115,7 +91,13 @@ struct GalleryLibrary: View {
                 GallerySelectionToolbar(model: model, window: { model.gallery }, selecting: $selecting)
             }
             ToolbarItem(placement: .primaryAction) {
-                LibraryFilterMenu(model: model, destinations: inputs.destinations, browse: $browse)
+                LibraryFilterMenu(
+                    model: model,
+                    destinations: inputs.destinations,
+                    kinds: kinds,
+                    browse: $browse,
+                    choosesConditions: $choosesConditions
+                )
             }
         }
         ToolbarItem(placement: .primaryAction) {

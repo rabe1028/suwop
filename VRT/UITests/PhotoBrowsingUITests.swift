@@ -125,7 +125,7 @@ final class PhotoBrowsingUITests: XCTestCase, LibraryDriving {
     @MainActor func testAFilterWithoutPhotosIsLeftWithOneTap() {
         openLibrary()
         app.buttons["galleryFilter"].firstMatch.tap()
-        app.buttons["RAW"].firstMatch.tap()
+        app.buttons["編集済み"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["写真が見つかりません"].waitUntilPresent(timeout: 10))
         let screen = XCTAttachment(screenshot: app.screenshot())
         screen.lifetime = .keepAlways

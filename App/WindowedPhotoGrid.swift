@@ -446,6 +446,12 @@ struct GalleryEmptyResults: View {
             } actions: {
                 if window == model.gallery, model.libraryBrowse.isFiltered {
                     Button("絞り込みを解除") { model.show(model.libraryBrowse.unfiltered) }
+                } else if window == model.gallery, model.libraryBrowse.hidesScreenshots {
+                    Button("スクリーンショットを表示") {
+                        var next = model.libraryBrowse
+                        next.hidesScreenshots = false
+                        model.show(next)
+                    }
                 }
             }
         }
