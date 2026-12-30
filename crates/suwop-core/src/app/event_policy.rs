@@ -303,6 +303,7 @@ impl Event {
             | Self::UnhideApple { .. }
             | Self::InspectAppleVisibility { .. }
             | Self::InspectMetadata { .. }
+            | Self::ReadMetadata { .. }
             | Self::InspectImport { .. }
             | Self::ImportStaged { .. }
             | Self::RefreshAlbums

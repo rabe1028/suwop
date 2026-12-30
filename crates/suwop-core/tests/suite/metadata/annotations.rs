@@ -569,6 +569,50 @@ fn a_tag_whose_id_is_no_id_never_becomes_a_route() -> Result<(), String> {
 }
 
 #[test]
+fn a_long_caption_can_be_edited_once_all_of_it_was_read() -> Result<(), String> {
+    for provider in [Provider::Apple, Provider::Immich] {
+        let core = core(provider, ScanAccess::Full);
+        let mut library = Library::new(provider);
+        let long = "長い説明".repeat(1_000);
+        library.facts.caption = Some(long.clone());
+        let page = AssetMetadataEntry {
+            key: library.asset.key.clone(),
+            metadata: library.facts.clone().paged(),
+        };
+        core.catalog
+            .write(|tx| tx.put_metadata(&[page]))
+            .map_err(|e| format!("{e:?}"))?;
+        assert_eq!(stored(&core, &library)?.caption_truncated, Some(true));
+        let change = || {
+            let text = "短い説明".to_owned();
+            match provider {
+                Provider::Apple => MetadataEdit::Caption { text },
+                _ => MetadataEdit::Description { text },
+            }
+        };
+        edit(&core, &mut library, change())?;
+        assert!(core.view().error.is_some());
+        assert!(library.writes.is_empty() && record(&core, EDIT).is_err());
+
+        let keys = vec![library.asset.key.clone()];
+        drive(&core, &mut library, Event::ReadMetadata { keys })?;
+        assert_eq!(core.view().error, None);
+        assert_eq!(library.writes, [] as [String; 0]);
+        let read = stored(&core, &library)?;
+        assert_eq!(read.caption.as_ref(), Some(&long));
+        assert_eq!(read.caption_truncated, None);
+
+        edit(&core, &mut library, change())?;
+        assert_eq!(core.view().error, None);
+        assert_eq!(library.facts.caption.as_deref(), Some("短い説明"));
+        undo(&core, &mut library)?;
+        assert_eq!(core.view().error, None);
+        assert_eq!(library.facts.caption, Some(long));
+    }
+    Ok(())
+}
+
+#[test]
 fn a_key_that_may_not_attach_tags_leaves_no_trace_and_no_lock() -> Result<(), String> {
     let core = core(Provider::Immich, ScanAccess::Full);
     let mut library = Library::new(Provider::Immich);

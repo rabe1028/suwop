@@ -441,6 +441,9 @@ impl Runtime<'_> {
             Event::EditMetadata { keys, edit, id } => {
                 Box::pin(async move { self.edit_metadata(&keys, &edit, &id, None).await })
             }
+            Event::ReadMetadata { keys } => {
+                Box::pin(async move { self.read_metadata(&keys).await })
+            }
             Event::InspectMetadata { operation_id } => {
                 Box::pin(async move { self.inspect_metadata(&operation_id).await })
             }
@@ -645,6 +648,7 @@ impl Runtime<'_> {
             } => Box::pin(async move { self.favorite(&keys, value, &expected_apple).await }),
             event @ (Event::EditMetadata { .. }
             | Event::InspectMetadata { .. }
+            | Event::ReadMetadata { .. }
             | Event::RestoreMetadata { .. }) => self.execute_metadata_event(event),
             Event::EditCollection { provider, edit } => {
                 Box::pin(async move { self.edit_collection(provider, &edit).await })
