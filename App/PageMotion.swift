@@ -48,16 +48,14 @@ enum PageMotion: Equatable {
 extension LibraryModel {
     typealias MotionSource = @MainActor (LibraryModel, AssetKey) async throws -> PageMotion
 
-    func pageMotion(
-        _ media: PageMedia, from read: MotionSource = LibraryModel.readShellMotion
-    ) async throws -> PageMotion {
+    func pageMotion(_ media: PageMedia) async throws -> PageMotion {
         guard !isReadOnly(media.key) else { throw CancellationError() }
         if let known = PageMotion(known: media) {
             return known
         }
         let context = shell?.beginWorkflow()
         let revision = try await validateImageRevision(self, media.key, context, nil)
-        let motion = try await read(self, media.key)
+        let motion = try await fetchMotion(self, media.key)
         _ = try await validateImageRevision(self, media.key, context, revision)
         try Task.checkCancellation()
         return motion

@@ -103,7 +103,7 @@ transitions:
       - wait: {role: button, id: changeDisplayedImmichArchive}
         expect: [{role: button, id: changeDisplayedImmichArchive, label: {contains: アーカイブ}}]
       - {tap: {role: button, id: changeDisplayedImmichArchive}}
-      - wait: {role: button, id: confirmImmichArchive}
+      - wait: {role: button, id: confirmImmichArchive, enabled: true}
         expect:
           - {role: staticText, id: immichArchiveSelectedItemDisclosure,
              label: {contains: 選択した項目の Immich の表示先だけを変更します。}}
@@ -138,7 +138,7 @@ transitions:
       - wait: {role: button, id: changeDisplayedImmichArchive}
         expect: [{role: button, id: changeDisplayedImmichArchive, label: {contains: アーカイブ}}]
       - {tap: {role: button, id: changeDisplayedImmichArchive}}
-      - wait: {role: button, id: confirmImmichArchive}
+      - wait: {role: button, id: confirmImmichArchive, enabled: true}
         expect:
           - {role: staticText, id: immichArchiveSelectedItemDisclosure,
              label: {contains: 選択した項目の Immich の表示先だけを変更します。}}
@@ -177,7 +177,7 @@ transitions:
       - wait: {role: button, id: changeDisplayedImmichArchive}
         expect: [{role: button, id: changeDisplayedImmichArchive, label: {contains: タイムライン}}]
       - {tap: {role: button, id: changeDisplayedImmichArchive}}
-      - wait: {role: button, id: confirmImmichArchive}
+      - wait: {role: button, id: confirmImmichArchive, enabled: true}
         expect:
           - {role: staticText, id: immichArchiveSelectedItemDisclosure,
              label: {contains: 選択した項目の Immich の表示先だけを変更します。}}
