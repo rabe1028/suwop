@@ -21,6 +21,7 @@ enum Kind {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Phrase {
+    text: String,
     term: Term,
     kind: Kind,
 }
@@ -28,6 +29,7 @@ pub(crate) struct Phrase {
 impl Phrase {
     fn words(text: &str) -> Self {
         Self {
+            text: text.to_owned(),
             term: Term {
                 text: Some(same_kana(text)),
                 ..Term::default()
@@ -38,12 +40,14 @@ impl Phrase {
 
     fn condition(term: Term) -> Self {
         Self {
+            text: String::new(),
             term,
             kind: Kind::Condition,
         }
     }
 
     fn or_named(mut self, text: &str) -> Self {
+        text.clone_into(&mut self.text);
         self.term.text = Some(same_kana(text));
         self
     }
@@ -113,6 +117,62 @@ pub(crate) fn day(value: i32) -> Option<NaiveDate> {
         u32::try_from(value / 100 % 100).ok()?,
         u32::try_from(value % 100).ok()?,
     )
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Content {
+    pub(crate) text: String,
+    pub(crate) terms: Vec<Term>,
+}
+
+/// "夏の海" is about "海", and "夏" alone is about "夏".
+fn subject(phrases: &[Phrase], describes: impl Fn(&Phrase) -> bool) -> Kind {
+    if phrases
+        .iter()
+        .any(|phrase| phrase.kind == Kind::Words && describes(phrase))
+    {
+        Kind::Words
+    } else {
+        Kind::Pictured
+    }
+}
+
+/// "写真" is searched as a word only while it stands alone, so another phrase widens the search.
+pub(crate) fn can_be_narrowed(phrases: &[Phrase]) -> bool {
+    phrases.is_empty() || !phrases.iter().all(|phrase| words::is_filler(&phrase.text))
+}
+
+pub(crate) fn titles(phrases: &[Phrase]) -> Vec<String> {
+    let subject = subject(phrases, |_| true);
+    phrases
+        .iter()
+        .filter(|phrase| phrase.kind == subject)
+        .filter_map(|phrase| phrase.term.text.clone())
+        .collect()
+}
+
+pub(crate) fn content(phrases: Vec<Phrase>) -> Content {
+    let subject = subject(&phrases, |phrase| !is_file_name(&phrase.text));
+    let mut content = Content::default();
+    for phrase in phrases {
+        if phrase.kind == subject && !is_file_name(&phrase.text) {
+            if !content.text.is_empty() {
+                content.text.push(' ');
+            }
+            content.text.push_str(&phrase.text);
+        } else {
+            content.terms.push(phrase.term);
+        }
+    }
+    content
+}
+
+fn is_file_name(word: &str) -> bool {
+    word.is_ascii()
+        && (word.len() < 2
+            || word
+                .bytes()
+                .any(|byte| byte.is_ascii_digit() || matches!(byte, b'_' | b'.')))
 }
 
 fn read(word: &str, today: Option<NaiveDate>) -> Vec<Phrase> {

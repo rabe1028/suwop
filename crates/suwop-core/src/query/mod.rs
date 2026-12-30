@@ -59,6 +59,9 @@ pub struct GalleryPage {
 #[serde(rename_all = "camelCase")]
 pub struct PhotoTiles {
     pub ids: Vec<i64>,
+    /// Leaves out photos that no longer meet the conditions of this search. Its content is not compared.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spec: Option<BrowserOptions>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

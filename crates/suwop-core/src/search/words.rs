@@ -127,6 +127,10 @@ fn yearly(word: &str) -> Option<(Phrase, &str)> {
     })
 }
 
+pub(super) fn is_filler(word: &str) -> bool {
+    FILLERS.contains(&word)
+}
+
 fn filler(word: &str) -> Option<(Phrase, &str)> {
     FILLERS.iter().find_map(|name| {
         let rest = after(word, name)?;

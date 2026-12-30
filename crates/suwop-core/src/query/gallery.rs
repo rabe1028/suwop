@@ -168,10 +168,15 @@ impl PhotoTiles {
         if self.ids.len() > 512 {
             return Err(StoreError::Invalid);
         }
-        let b = browse(tx, session, &BrowserOptions::default(), Grouping::All)?;
+        let tiles = if let Some(spec) = &self.spec {
+            let conditions = super::search::conditions(tx, session, spec)?;
+            conditions.tiles(&conditions.matching(&self.ids)?)?
+        } else {
+            browse(tx, session, &BrowserOptions::default(), Grouping::All)?.tiles(&self.ids)?
+        };
         Ok(TilePage {
             seq,
-            tiles: b.tiles(&self.ids)?.into_iter().map(Into::into).collect(),
+            tiles: tiles.into_iter().map(Into::into).collect(),
         })
     }
 }

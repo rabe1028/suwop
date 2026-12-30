@@ -1,6 +1,16 @@
 import Foundation
 import Observation
 
+extension PhotoWindow: nonisolated Hashable {
+    public nonisolated static func == (lhs: PhotoWindow, rhs: PhotoWindow) -> Bool {
+        lhs === rhs
+    }
+
+    public nonisolated func hash(into hasher: inout Hasher) {
+        hasher.combine(ObjectIdentifier(self))
+    }
+}
+
 @Observable @MainActor public final class PhotoWindow {
     public struct Band: Identifiable {
         public let id: Int
@@ -8,8 +18,9 @@ import Observation
         public let end: Int
     }
 
+    /// Counted in photos of a section, so pages stay valid when the number of columns changes.
     struct Page: Hashable {
-        let band: Int
+        let section: Int
         let offset: Int
     }
 
@@ -18,7 +29,8 @@ import Observation
     public private(set) var failure: String?
     public private(set) var rowsApplied = 0
     private(set) var pages: [Page: [PhotoTile]] = [:]
-    private let query: any WindowReading
+    private var former: PhotoRows?
+    let query: any WindowReading
     private let request: GalleryLayout
     private let precache: @MainActor ([PreviewRef], Bool) -> Void
     private let preloadFirstRow: Bool
@@ -48,24 +60,42 @@ import Observation
         self.measured = measured
     }
 
+    isolated deinit {
+        close()
+    }
+
     public private(set) var width = 4
     public var grouping: Grouping {
         request.grouping
     }
 
+    public var spec: BrowserOptions {
+        request.spec
+    }
+
     public func resize(_ columns: Int) {
         guard columns > 0, width != columns else { return }
         width = columns
-        // In the ungrouped timeline page offsets and the section's row
-        // zero do not depend on width. Only reflow a current snapshot:
-        // a delta in flight must not patch a reflowed, stale viewport.
-        if grouping == .all, let layout, pendingSeq <= layout.seq, bands.count == 1, let first = bands.first {
-            let section = first.section
-            bands = [Band(id: 0, section: section, end: 1 + (Int(section.count) + width - 1) / width)]
-            schedule()
-        } else if layout != nil {
+        former = nil
+        bands = stack(bands.map(\.section), on: [])
+        schedule()
+        // A delta in flight must not patch a reflowed, stale viewport.
+        if let layout, pendingSeq > layout.seq {
             Task { await reload() }
         }
+    }
+
+    private func stack(_ sections: [DateSection], on bands: [Band]) -> [Band] {
+        sections.reduce(into: bands) { bands, section in
+            let start = bands.last?.end ?? 0
+            bands.append(Band(id: start, section: section, end: start + 1 + (Int(section.count) + width - 1) / width))
+        }
+    }
+
+    /// An answer from a later catalog tells that its layout is still to come.
+    private func confirms(_ seq: Int64) -> Bool {
+        pendingSeq = max(pendingSeq, seq)
+        return seq == layout?.seq
     }
 
     public func row(for cursor: Cursor) async -> Int? {
@@ -74,17 +104,17 @@ import Observation
         var lookup = PositionOf(cursor: cursor, grouping: grouping, spec: request.spec)
         var key: Int64?
         if grouping != .all {
-            guard let hint = try? await query.sectionHint(lookup), hint.seq == seq else { return nil }
+            guard let hint = try? await query.sectionHint(lookup), confirms(hint.seq) else { return nil }
             key = hint.key
         }
         while generation == version, layout?.seq == seq, !Task.isCancelled {
-            if let band = bands.first(where: { $0.section.key == key }) {
-                guard let band = try? await anchored(band, version: version, seq: seq) else { return nil }
+            if let place = bands.firstIndex(where: { $0.section.key == key }) {
+                guard let band = try? await anchored(bands[place], version: version, seq: seq) else { return nil }
                 lookup.anchors = [band.section.start] + band.section.anchors
                 guard let position = try? await query.position(lookup),
-                      generation == version, layout?.seq == seq, position.seq == seq,
+                      generation == version, layout?.seq == seq, confirms(position.seq),
                       position.section == key, position.index < band.section.count else { return nil }
-                return band.id + 1 + Int(position.index) / width
+                return bands[place].id + 1 + Int(position.index) / width
             }
             guard let after else { return nil }
             let count = bands.count
@@ -108,43 +138,15 @@ import Observation
         return loaded + (remaining + width - 1) / width + Int(layout.sections) - bands.count
     }
 
-    public func band(at row: Int) -> Band? {
-        bands.last { $0.id <= row && row < $0.end }
-    }
-
-    private func page(at row: Int, column: Int = 0) -> Page? {
-        guard let band = band(at: row), row > band.id else { return nil }
-        let index = (row - band.id - 1) * width + column
-        guard index < band.section.count else { return nil }
-        return Page(band: band.id, offset: index / 256 * 256)
-    }
-
-    public func tile(row: Int, column: Int) -> PhotoTile? {
-        guard let key = page(at: row, column: column), let tiles = pages[key] else { return nil }
-        let index = (row - key.band - 1) * width + column - key.offset
-        return tiles.indices.contains(index) ? tiles[index] : nil
-    }
-
-    public var visibleTile: PhotoTile? {
-        for row in visible {
-            if let tile = tile(row: row, column: 0) {
-                return tile
-            }
-        }
-        return nil
-    }
-
     private func append(_ page: SectionPage) {
-        for section in page.sections {
-            let start = bands.last?.end ?? 0
-            bands.append(Band(id: start, section: section, end: start + 1 + (Int(section.count) + width - 1) / width))
-        }
+        bands = stack(page.sections, on: bands)
         after = page.next
     }
 
     public func close() {
         generation += 1
         clearPages()
+        former = nil
         layout = nil
         bands = []
         after = nil
@@ -163,16 +165,12 @@ import Observation
             // Once started, the window owns the reload until close or commit.
             while generation == version {
                 let result = try await query.layout(request)
-                let page = DateSections(grouping: request.grouping, limit: 16, spec: request.spec)
                 // The grant can open between layout and sections, even
                 // when the first layout said there were no visible photos.
-                let first = if grouping == .all {
-                    try await query.openingSections(page)
-                } else {
-                    try await query.sections(page)
-                }
+                let first = try await openingSections()
                 guard generation == version else { return }
-                guard result.seq == first.seq, result.seq >= pendingSeq else { continue }
+                guard let first, result.seq == first.seq, result.seq >= pendingSeq else { continue }
+                keepDrawnRows()
                 clearPages()
                 layout = result
                 bands = []
@@ -185,6 +183,13 @@ import Observation
                 return
             }
         } catch { failure = error.userFacingMessage }
+    }
+
+    /// Reloads can follow each other before the photos of the first one are read.
+    private func keepDrawnRows() {
+        if former == nil || visibleTile != nil {
+            former = rows
+        }
     }
 
     public func approach(_ row: Int) {
@@ -240,10 +245,14 @@ import Observation
         for key in wanted where pages[key] == nil && !fetching.contains(key) {
             // The next scroll event can supersede speculative pages. Prioritize
             // the visible page and leave reader slots for layout and selection.
-            guard fetching.isEmpty, let band = band(at: key.band) else { return }
+            guard fetching.isEmpty, bands.indices.contains(key.section) else { return }
             fetching.insert(key)
             let version = generation
+            let band = bands[key.section]
             Task { await fetch(band, key: key, version: version) }
+        }
+        if former != nil, wanted.allSatisfy({ pages[$0] != nil }) {
+            former = nil
         }
     }
 
@@ -275,7 +284,7 @@ import Observation
         if anchor <= original.section.anchors.count {
             cursor = anchor == 0 ? original.section.start : original.section.anchors[anchor - 1]
         } else if let prior = pages.keys.filter({
-            $0.band == key.band && $0.offset < key.offset && key.offset - $0.offset < 4096
+            $0.section == key.section && $0.offset < key.offset && key.offset - $0.offset < 4096
         }).max(by: { $0.offset < $1.offset }), let first = pages[prior]?.first {
             // A resident page is a valid seek cursor on this revision.
             // Carry it forward on a swipe without paying for *all* distant
@@ -328,6 +337,7 @@ import Observation
         } catch {
             guard version == generation else { return }
             fetching.remove(key)
+            former = nil
             failure = error.userFacingMessage
         }
     }
@@ -343,7 +353,7 @@ import Observation
     }
 
     private func distance(_ key: Page) -> Int {
-        abs(key.band + key.offset / width - (visible.first ?? 0))
+        abs(bands[key.section].id + key.offset / width - (visible.first ?? 0))
     }
 
     /// Keep the metadata page cache independent of native image demand.
@@ -352,11 +362,12 @@ import Observation
         var needed = Set<Page>()
         if let first = visible.first, let last = visible.last {
             for row in visible + [first - 1, last + 1, last + 2] {
-                guard let band = band(at: row), row > band.id else { continue }
+                guard let section = rows.section(at: row), row > bands[section].id else { continue }
+                let band = bands[section]
                 let start = (row - band.id - 1) * width
                 let end = min(start + width, Int(band.section.count))
                 for offset in stride(from: start / 32 * 32, to: end, by: 32) {
-                    needed.insert(Page(band: band.id, offset: offset))
+                    needed.insert(Page(section: section, offset: offset))
                 }
             }
         }
@@ -364,7 +375,7 @@ import Observation
             release(block)
         }
         for block in needed where warming[block] == nil {
-            let page = Page(band: block.band, offset: block.offset / 256 * 256)
+            let page = Page(section: block.section, offset: block.offset / 256 * 256)
             guard let tiles = pages[page] else { continue }
             let refs = tiles.dropFirst(block.offset - page.offset).prefix(32).map(\.preview)
             guard !refs.isEmpty else { continue }
@@ -381,7 +392,7 @@ import Observation
 
     private func remove(_ key: Page) {
         pages[key] = nil
-        for block in Array(warming.keys) where block.band == key.band && block.offset / 256 == key.offset / 256 {
+        for block in Array(warming.keys) where block.section == key.section && block.offset / 256 == key.offset / 256 {
             release(block)
         }
     }
@@ -395,10 +406,69 @@ import Observation
     }
 }
 
-extension PhotoWindow {
-    public func refresh(sinceLayoutBelow seq: Int64) async {
+public extension PhotoWindow {
+    var isOutdated: Bool {
+        loading || pendingSeq > (layout?.seq ?? -1)
+    }
+
+    private var rows: PhotoRows {
+        PhotoRows(bands: bands, pages: pages, width: width)
+    }
+
+    private func page(at row: Int, column: Int = 0) -> Page? {
+        rows.page(at: row, column: column)
+    }
+
+    func band(at row: Int) -> Band? {
+        rows.band(at: row)
+    }
+
+    func tile(row: Int, column: Int) -> PhotoTile? {
+        rows.tile(row: row, column: column)
+    }
+
+    func hasPhoto(row: Int, column: Int) -> Bool {
+        page(at: row, column: column) != nil
+    }
+
+    func drawnTile(row: Int, column: Int) -> PhotoTile? {
+        tile(row: row, column: column) ?? former?.tile(row: row, column: column)
+    }
+
+    var visibleTile: PhotoTile? {
+        for row in visible {
+            if let tile = tile(row: row, column: 0) {
+                return tile
+            }
+        }
+        return nil
+    }
+
+    /// Loads the first photos too, so this window can replace another one without an empty frame.
+    func open() async {
+        await reload()
+        guard grouping == .all || grouping == .days, fetching.isEmpty, let band = bands.first,
+              let key = page(at: band.id + 1), pages[key] == nil
+        else {
+            return
+        }
+        if visible.isEmpty {
+            visible = [band.id + 1]
+        }
+        wanted = [key]
+        fetching.insert(key)
+        await fetch(band, key: key, version: generation)
+    }
+
+    func refresh(sinceLayoutBelow seq: Int64) async {
         pendingSeq = max(pendingSeq, seq)
-        guard !loading, let since = layout?.seq, since < seq else { return }
+        guard let since = layout?.seq else {
+            if failure != nil {
+                await reload()
+            }
+            return
+        }
+        guard !loading, since < seq else { return }
         let version = generation
         let visiblePages = visible.flatMap { row in (0 ..< width).compactMap { page(at: row, column: $0) } }
         // Pages that finish loading during the query were not in its input.
@@ -421,6 +491,7 @@ extension PhotoWindow {
                 }
                 return
             }
+            recover()
             switch reply {
             case let .unchanged(change): layout?.seq = change.seq
             case .layout: await reload()
@@ -428,6 +499,14 @@ extension PhotoWindow {
                 await patch(change, keys: keys)
             }
         } catch { failure = error.userFacingMessage }
+    }
+
+    /// Pages that could not be read are asked for again as soon as the catalog answers.
+    private func recover() {
+        if failure != nil {
+            failure = nil
+            schedule()
+        }
     }
 
     private func patch(_ change: WindowDeltaReplyRowsData, keys: Set<Page>) async {
@@ -448,7 +527,7 @@ extension PhotoWindow {
                 let previous = tile.preview
                 let next = update.preview
                 if previous.key != next.key || previous.revision != next.revision || previous.cacheId != next.cacheId {
-                    release(Page(band: key.band, offset: key.offset + index / 32 * 32))
+                    release(Page(section: key.section, offset: key.offset + index / 32 * 32))
                 }
                 patched[index] = update
                 changed = true
@@ -464,5 +543,43 @@ extension PhotoWindow {
         }
         rowsApplied += 1
         schedule()
+    }
+}
+
+private struct PhotoRows {
+    let bands: [PhotoWindow.Band]
+    let pages: [PhotoWindow.Page: [PhotoTile]]
+    let width: Int
+
+    /// Years of days can be loaded, and every tile on screen asks for its section.
+    func section(at row: Int) -> Int? {
+        var known = bands.indices
+        while let middle = known.isEmpty ? nil : known.lowerBound + known.count / 2 {
+            if row < bands[middle].id {
+                known = known.lowerBound ..< middle
+            } else if row >= bands[middle].end {
+                known = middle + 1 ..< known.upperBound
+            } else {
+                return middle
+            }
+        }
+        return nil
+    }
+
+    func band(at row: Int) -> PhotoWindow.Band? {
+        section(at: row).map { bands[$0] }
+    }
+
+    func page(at row: Int, column: Int) -> PhotoWindow.Page? {
+        guard let section = section(at: row), row > bands[section].id else { return nil }
+        let index = (row - bands[section].id - 1) * width + column
+        guard index < bands[section].section.count else { return nil }
+        return PhotoWindow.Page(section: section, offset: index / 256 * 256)
+    }
+
+    func tile(row: Int, column: Int) -> PhotoTile? {
+        guard let key = page(at: row, column: column), let tiles = pages[key] else { return nil }
+        let index = (row - bands[key.section].id - 1) * width + column - key.offset
+        return tiles.indices.contains(index) ? tiles[index] : nil
     }
 }

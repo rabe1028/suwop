@@ -56,6 +56,7 @@ extension StoredAsset: Identifiable { public var id: String {
     key.id
 } }
 extension AssetKey: Identifiable {}
+extension PhotoTile: Identifiable {}
 extension PhotoResource: Identifiable {}
 extension TransferReceipt: Identifiable {}
 extension MetadataTarget: Identifiable {}
@@ -108,6 +109,20 @@ public extension PhotoSort {
         case .oldest: "古い順"
         case .name: "名前順"
         }
+    }
+}
+
+public extension PhotoTile {
+    var spokenTitle: String {
+        let kind = switch playback {
+        case .video: "ビデオ"
+        case .live: "Live Photo"
+        case nil: badges & 8 != 0 ? "RAW 写真" : "写真"
+        }
+        let date = cursor.instant.map {
+            Date(timeIntervalSince1970: $0).formatted(date: .long, time: .shortened)
+        }
+        return [kind, date, badges & 1 != 0 ? "お気に入り" : nil, presence.title].compactMap(\.self).joined(separator: "、")
     }
 }
 

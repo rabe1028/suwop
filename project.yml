@@ -235,6 +235,7 @@ targets:
       - path: VRT/Tests/PrivateVideoRenewalOrderingTests.swift
       - path: VRT/Tests/PrivateVideoRenewalQuiescenceTests.swift
       - path: VRT/Tests/PrivateVideoRenewalTests.swift
+      - path: VRT/Tests/RowPagesTests.swift
       - path: VRT/Tests/SemanticSearchBackgroundTests.swift
       - path: VRT/Tests/SemanticSearchLifecycleTests.swift
       - path: VRT/Tests/SemanticSearchSchedulingTests.swift
@@ -269,8 +270,8 @@ targets:
     platform: macOS
     deploymentTarget: '27.0'
     sources:
-      - App/WindowedPhotoGrid.swift
       - NativeAcceptance/GalleryPerformanceHost/MacWindowHost.swift
+      - NativeAcceptance/GalleryPerformanceHost/PerformancePhotoGrid.swift
       - NativeAcceptance/GalleryPerformanceHost/SeededWindow.swift
     dependencies:
       - package: SuwopShell

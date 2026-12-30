@@ -1,3 +1,4 @@
+mod nearest;
 mod totals;
 
 use crate::{
@@ -460,6 +461,38 @@ impl Browse<'_> {
         Ok((page.len() == limit as usize).then_some(page))
     }
 
+    /// These photos without the ones that a walk through this window would not reach.
+    pub fn matching(&self, ids: &[i64]) -> Result<Vec<i64>> {
+        if self.criteria.album.is_some() {
+            return Err(StoreError::Invalid);
+        }
+        let mut stmt = self.tx.db.prepare_cached(&format!(
+            "SELECT scope_mask,presence_class,local_day FROM photo WHERE {} AND id=?",
+            self.predicate
+        ))?;
+        let mut found = vec![];
+        for &id in ids {
+            let args = self.args.iter().cloned().chain([Value::Integer(id)]);
+            let mut rows = stmt.query(params_from_iter(args))?;
+            if let Some(row) = rows.next()?
+                && self.shows(id, row.get(0)?, row.get(1)?, row.get(2)?)?
+            {
+                found.push(id);
+            }
+        }
+        Ok(found)
+    }
+
+    /// What the predicate cannot decide about a row that it accepted.
+    fn shows(&self, id: i64, mask: i64, class: u8, section: Option<i64>) -> Result<bool> {
+        if !self.matches_scan(id, mask, section)? {
+            return Ok(false);
+        }
+        self.criteria.allowed.as_ref().map_or(Ok(true), |allowed| {
+            Ok(allowed.contains(&self.visible_presence(id, class, mask)?))
+        })
+    }
+
     pub fn visit(
         &self,
         from: Option<&Seek>,
@@ -579,14 +612,8 @@ impl Browse<'_> {
         let mut stmt = self.tx.db.prepare_cached(sql)?;
         let mut rows = stmt.query(params_from_iter(args))?;
         while let Some(r) = rows.next()? {
-            if !self.matches_scan(r.get(3)?, r.get(4)?, r.get(0)?)? {
+            if !self.shows(r.get(3)?, r.get(4)?, r.get(5)?, r.get(0)?)? {
                 continue;
-            }
-            if let Some(allowed) = &self.criteria.allowed {
-                let p = self.visible_presence(r.get(3)?, r.get(5)?, r.get(4)?)?;
-                if !allowed.contains(&p) {
-                    continue;
-                }
             }
             let seek = Seek {
                 ordinal: r.get(6)?,
@@ -916,12 +943,7 @@ impl Browse<'_> {
         let mut rows = stmt.query(params_from_iter(args))?;
         while let Some(r) = rows.next()? {
             let id = r.get(0)?;
-            if !self.matches_scan(id, r.get(2)?, r.get(4)?)? {
-                continue;
-            }
-            if let Some(allowed) = &self.criteria.allowed
-                && !allowed.contains(&self.visible_presence(id, r.get(3)?, r.get(2)?)?)
-            {
+            if !self.shows(id, r.get(2)?, r.get(3)?, r.get(4)?)? {
                 continue;
             }
             if !visit(
@@ -1079,69 +1101,6 @@ impl ReadTx<'_> {
         limit: u32,
     ) -> Result<Vec<(i64, T)>> {
         self.db.prepare_cached("SELECT ordinal,body FROM trash_item WHERE scope_id=(SELECT id FROM scope WHERE provider=? AND name=?) AND ordinal>? ORDER BY ordinal LIMIT ?")?.query_map(params![provider as u8,name,after.unwrap_or(i64::MIN),limit],|r|Ok((r.get(0)?,r.get::<_,String>(1)?)))?.map(|r|{let (n,body)=r?;Ok((n,serde_json::from_str(&body)?))}).collect()
-    }
-    pub fn semantic(
-        &self,
-        key: &str,
-        vector: &[f32],
-        limit: u32,
-        open: bool,
-    ) -> Result<Vec<(AssetKey, f32, i64)>> {
-        let norm = vector.iter().map(|x| x * x).sum::<f32>().sqrt();
-        if !(1..=100).contains(&limit)
-            || !(1..=4096).contains(&vector.len())
-            || !norm.is_finite()
-            || norm == 0.
-        {
-            return Err(StoreError::Invalid);
-        }
-        let (generation,dims):(i64,u32)=self.db.query_row("SELECT active,json_extract(json,'$.dimensions') FROM models WHERE id=? AND active IS NOT NULL",[key],|r|Ok((r.get(0)?,r.get(1)?)))?;
-        let dims = dims as usize;
-        if dims != vector.len() {
-            return Err(StoreError::Invalid);
-        }
-        let unit: Vec<_> = vector.iter().map(|x| x / norm).collect();
-        let mut stmt=self.db.prepare_cached("SELECT j.id,v.scale,v.codes FROM jobs j JOIN index_vectors v ON v.job=j.id AND v.shard=j.shard WHERE j.generation=? AND j.state='done'")?;
-        let mut rows = stmt.query([generation])?;
-        let mut best: Vec<(f32, i64)> = vec![];
-        while let Some(r) = rows.next()? {
-            let bytes = r.get_ref(2)?.as_blob().map_err(|_| StoreError::Storage)?;
-            if bytes.len() != dims {
-                return Err(StoreError::Storage);
-            }
-            let dot = unit
-                .iter()
-                .zip(bytes)
-                .map(|(x, b)| x * f32::from(b.cast_signed()))
-                .sum::<f32>();
-            let distance = 2. - 2. * dot * r.get::<_, f32>(1)?;
-            if !distance.is_finite() {
-                return Err(StoreError::Storage);
-            }
-            let item = (distance, r.get(0)?);
-            let at = best.partition_point(|v| *v < item);
-            if at < limit as usize {
-                best.insert(at, item);
-                best.truncate(limit as usize);
-            }
-        }
-        let mut out = vec![];
-        let mut lookup=self.db.prepare_cached("SELECT s.provider,s.name,a.native_id,a.photo_id FROM jobs j JOIN shards h ON h.id=j.shard CROSS JOIN asset a INDEXED BY asset_analysis ON a.analysis_id=j.asset AND a.analysis_revision=j.revision JOIN scope s ON a.scope_id=s.id WHERE j.id=? AND h.state='ready' AND a.analysis_ready AND a.photo_id IS NOT NULL AND (? OR s.provider<>0 OR EXISTS(SELECT 1 FROM scan_seen WHERE scope_id=a.scope_id AND asset_pk=a.pk))")?;
-        for (distance, job) in best {
-            let mut rows = lookup.query(params![job, open])?;
-            if let Some(r) = rows.next()? {
-                out.push((
-                    AssetKey {
-                        provider: assets::provider(r.get(0)?)?,
-                        scope: r.get(1)?,
-                        asset_id: r.get(2)?,
-                    },
-                    distance,
-                    r.get(3)?,
-                ));
-            }
-        }
-        Ok(out)
     }
 }
 #[cfg(feature = "test-support")]

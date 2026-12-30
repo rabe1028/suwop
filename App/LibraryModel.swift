@@ -12,11 +12,9 @@ import SwiftUI
     @Published var selection = SelectionCounts(assets: 0, photos: 0)
     @Published var libraryInfo: LibraryInfo?
     @Published var albums: [AlbumSummary] = []
-    @Published var receipts: [ReceiptSummary] = []
     @Published var transferTargets: [TransferTarget] = []
     @Published var history = LibraryHistory()
     var historyRequests: [HistoryFamily: UUID] = [:]
-    var trashRequest: UUID?
     @Published var detail: SuwopShell.PhotoInfo?
     let galleryNavigation = GalleryNavigation()
     var registry = WindowRegistry()
@@ -67,7 +65,7 @@ import SwiftUI
     var pendingInitialization = false
     var deferredRefreshes = LibraryDeferredRefreshes()
     var pendingConnectionEvents: [[String: JSONValue]] = []
-    private(set) var albumsRequested = false
+    var albumsRequested = false
     let thumbnails = NSCache<NSString, PlatformImage>()
     let previews = NSCache<NSString, PlatformImage>()
     let thumbnailLoads = ImageLoadQueue(width: 8)
@@ -245,15 +243,6 @@ import SwiftUI
             redactErrorAfterAccessChange()
         }
         notifyPhotoChange()
-    }
-
-    func refreshAlbums(preservingError: Bool = true) {
-        albumsRequested = true
-        if isBusy {
-            deferredRefreshes.albums = true
-        } else {
-            send(["type": .string("refreshAlbums")], preservingError: preservingError)
-        }
     }
 
     func browse(_ options: BrowserOptions) {

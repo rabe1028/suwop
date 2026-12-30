@@ -118,11 +118,14 @@ fn enable_read_only_previews(
 }
 impl PhotoDetail {
     pub fn read(&self, tx: &ReadTx<'_>, s: &SessionSnapshot, seq: u64) -> Result<PhotoInfo> {
-        let tile = PhotoTiles { ids: vec![self.id] }
-            .read(tx, s, seq)?
-            .tiles
-            .pop()
-            .ok_or(StoreError::Stale)?;
+        let tile = PhotoTiles {
+            ids: vec![self.id],
+            spec: None,
+        }
+        .read(tx, s, seq)?
+        .tiles
+        .pop()
+        .ok_or(StoreError::Stale)?;
         let mut library = library::roster(tx, s)?;
         let mut operation_keys = vec![];
         let mut descriptions = vec![];

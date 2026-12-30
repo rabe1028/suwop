@@ -25,6 +25,8 @@ struct Protocol {
     album_summary: suwop_core::query::AlbumSummary,
     semantic_hits: suwop_core::query::SemanticHits,
     semantic_hit: suwop_core::query::SemanticHit,
+    search_outline: suwop_core::query::SearchOutline,
+    search_outline_reply: suwop_core::query::SearchOutlineReply,
     selection_counts: suwop_core::query::SelectionCounts,
     receipts: suwop_core::query::Receipts,
     receipt_cursor: suwop_core::query::ReceiptCursor,
