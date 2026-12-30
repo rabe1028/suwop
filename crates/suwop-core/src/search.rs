@@ -115,6 +115,14 @@ pub(crate) fn interpret(query: &str, today: Option<NaiveDate>) -> Vec<Phrase> {
     phrases
 }
 
+/// Whether a search for this name also finds the name itself, and not only what it stands for,
+/// like the videos that "動画" stands for.
+pub(crate) fn finds_the_name(name: &str, today: Option<NaiveDate>) -> bool {
+    interpret(name, today)
+        .iter()
+        .all(|phrase| phrase.term.text.is_some())
+}
+
 fn is_photos(word: &str) -> bool {
     matches!(word, "photo" | "photos")
 }

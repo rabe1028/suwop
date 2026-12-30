@@ -54,6 +54,8 @@ struct Protocol {
     media_kind_tally: suwop_core::query::MediaKindTally,
     media_kind_reply: suwop_core::query::MediaKindReply,
     collection_lookup: suwop_core::query::CollectionLookup,
+    suggestion_search: suwop_core::query::SuggestionSearch,
+    suggestion_reply: suwop_core::query::SuggestionReply,
     insight_kind: suwop_core::analysis::InsightKind,
     insight_result: suwop_core::analysis::InsightResult,
     insight_page: suwop_core::analysis::InsightPage,

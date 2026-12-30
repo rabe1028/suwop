@@ -6,6 +6,7 @@ mod conditions;
 mod copies;
 mod gallery;
 mod sections;
+mod suggestions;
 use crate::{
     browser::BrowserOptions,
     domain::{AssetKey, Presence},
@@ -15,6 +16,7 @@ pub use conditions::*;
 pub use copies::*;
 pub use sections::SectionHint;
 use serde::{Deserialize, Serialize};
+pub use suggestions::*;
 pub use suwop_catalog::{Catalog, ReadTx, StoreError};
 type Result<T> = std::result::Result<T, StoreError>;
 

@@ -62,3 +62,5 @@ mod queries;
 mod search;
 #[cfg(feature = "test-support")]
 mod search_facts;
+#[cfg(feature = "test-support")]
+mod suggestions;

@@ -135,6 +135,7 @@ impl Reader {
                 32 => read!(SearchOutline),
                 31 => read!(suwop_core::query::shared_index::IndexExport),
                 30 => read!(suwop_core::query::RawGapSearch),
+                33 => read!(suwop_core::query::SuggestionSearch),
                 34 => read!(suwop_core::query::MediaKindTally),
                 35 => read!(suwop_core::query::CollectionLookup),
                 23 => read!(AssetRecord),
@@ -515,7 +516,7 @@ mod tests {
 
     #[test]
     fn every_query_rejects_oversize_input_before_decoding() {
-        assert_eq!(crate::input_limits::query_bytes(33), 0);
+        assert_eq!(crate::input_limits::query_bytes(36), 0);
         for kind in 1..=32 {
             let cap = crate::input_limits::query_bytes(kind);
             assert!(cap > 0 && cap <= 128 * 1024);

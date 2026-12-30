@@ -1,6 +1,8 @@
+mod common;
 mod names;
 mod nearest;
 mod totals;
+pub use common::{CommonAlbum, CommonFacet};
 pub use totals::Survey;
 
 use crate::{
@@ -161,6 +163,8 @@ pub struct Browse<'a> {
     predicate: String,
     args: Vec<Value>,
     scanning: bool,
+    /// The ids of the photos, once they are known.
+    settled: Option<String>,
     witnessed: std::cell::OnceCell<bool>,
 }
 impl ReadTx<'_> {
@@ -256,6 +260,7 @@ impl ReadTx<'_> {
         }
         Ok(Browse {
             scanning,
+            settled: None,
             witnessed: std::cell::OnceCell::new(),
             tx: self,
             criteria,

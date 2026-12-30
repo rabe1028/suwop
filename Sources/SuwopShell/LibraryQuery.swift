@@ -131,6 +131,10 @@ public final class LibraryQuery: WindowReading {
         try await read(32, request)
     }
 
+    public func suggestions(_ request: SuggestionSearch) async throws -> SuggestionReply {
+        try await read(33, request)
+    }
+
     public func mediaKinds(_ request: MediaKindTally) async throws -> MediaKindReply {
         try await read(34, request)
     }

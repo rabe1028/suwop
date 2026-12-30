@@ -5301,6 +5301,25 @@ public struct SearchPeriod: Codable, Sendable {
     }
 }
 
+public struct SearchSuggestion: Codable, Sendable {
+    public var album: AlbumKey?
+    public var axis: SuggestionAxis
+    public var count: Int64
+    public var kind: MediaKind?
+    public var label: SceneLabel?
+    public var person: PersonKey?
+    public var text: String
+    public init(album: AlbumKey? = nil, axis: SuggestionAxis, count: Int64, kind: MediaKind? = nil, label: SceneLabel? = nil, person: PersonKey? = nil, text: String) {
+        self.album = album
+        self.axis = axis
+        self.count = count
+        self.kind = kind
+        self.label = label
+        self.person = person
+        self.text = text
+    }
+}
+
 public struct SectionHint: Codable, Sendable {
     public var key: Int64?
     public var seq: Int64
@@ -5853,6 +5872,38 @@ public struct StoredCollection: Codable, Sendable {
         self.kind = kind
         self.parent = parent
         self.title = title
+    }
+}
+
+public enum SuggestionAxis: String, Codable, CaseIterable, Sendable {
+    case `person`
+    case `place`
+    case `keyword`
+    case `album`
+    case `kind`
+    case `label`
+    case `year`
+}
+
+public struct SuggestionReply: Codable, Sendable {
+    public var seq: Int64
+    public var suggestions: [SearchSuggestion]
+    public init(seq: Int64, suggestions: [SearchSuggestion] = []) {
+        self.seq = seq
+        self.suggestions = suggestions
+    }
+}
+
+public struct SuggestionSearch: Codable, Sendable {
+    public var axes: [SuggestionAxis]
+    public var limit: Int64
+    public var spec: BrowserOptions
+    public var word: String
+    public init(axes: [SuggestionAxis] = [], limit: Int64, spec: BrowserOptions, word: String) {
+        self.axes = axes
+        self.limit = limit
+        self.spec = spec
+        self.word = word
     }
 }
 

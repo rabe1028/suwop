@@ -37,12 +37,26 @@ impl Browse<'_> {
     }
 
     /// The photos of this window as a condition on `photo`.
-    fn population(&self) -> Result<(String, Vec<Value>)> {
+    pub(super) fn population(&self) -> Result<(String, Vec<Value>)> {
+        if let Some(settled) = &self.settled {
+            return Ok((LISTED.into(), vec![Value::Text(settled.clone())]));
+        }
         if self.criteria.album.is_none() && self.is_decided_by_sql() {
             return Ok((self.predicate.clone(), self.args.clone()));
         }
         let ids = serde_json::to_string(&self.visited()?)?;
         Ok((LISTED.into(), vec![Value::Text(ids)]))
+    }
+
+    /// Finds the photos once for many questions about them, unless every photo is meant.
+    pub fn settled(mut self) -> Result<Self> {
+        if !self.criteria.unfiltered() || self.scanning {
+            let (population, args) = self.population()?;
+            let sql = format!("SELECT json_group_array(id) FROM photo WHERE {population}");
+            let mut stmt = self.tx.db.prepare_cached(&sql)?;
+            self.settled = Some(stmt.query_row(params_from_iter(args), |row| row.get(0))?);
+        }
+        Ok(self)
     }
 
     fn visited(&self) -> Result<BTreeSet<i64>> {
@@ -136,7 +150,7 @@ fn line<'a>(row: &'a Row<'_>, column: usize) -> Result<&'a str> {
 }
 
 const LISTED: &str = "photo.id IN (SELECT value FROM json_each(?))";
-const TEXTS: &str = " LEFT JOIN photo_text words ON words.photo_id=photo.id";
+pub(super) const TEXTS: &str = " LEFT JOIN photo_text words ON words.photo_id=photo.id";
 
 #[derive(Debug)]
 pub struct Survey {
