@@ -3,8 +3,7 @@ import Foundation
 @testable import SuwopShell
 import Testing
 
-/// Vision fails one of several reads that start together before its model is prepared.
-@Suite(.serialized) struct PhotoTextReaderTests {
+extension VisionTests.PhotoTextReaderTests {
     private func page(_ lines: [String]) throws -> CGImage {
         let picture = try DrawnPicture()
         picture.write(lines)

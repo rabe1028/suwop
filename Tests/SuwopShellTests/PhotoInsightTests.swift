@@ -3,7 +3,7 @@ import Foundation
 @testable import SuwopShell
 import Testing
 
-struct PhotoInsightTests {
+extension VisionTests.PhotoInsightTests {
     private static let codeContent = "PRIVATE-TICKET-4821"
 
     private func pictureWithQRCode() throws -> CGImage {

@@ -3,7 +3,7 @@ import Foundation
 @testable import SuwopShell
 import Testing
 
-struct SceneClassifierTests {
+extension VisionTests.SceneClassifierTests {
     private func appScreen() throws -> CGImage {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent()
