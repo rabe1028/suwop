@@ -99,10 +99,9 @@ final class OrganizationPresentationTests: XCTestCase {
             partialCoverage: true,
             truncated: false
         )
-        let route = OrganizationGroupReference.person("server-person")
-        XCTAssertEqual(route.person(in: people)?.name, "SERVER-NAME")
+        XCTAssertEqual(people.person("server-person")?.name, "SERVER-NAME")
         people.groups = []
-        XCTAssertNil(route.person(in: people))
+        XCTAssertNil(people.person("server-person"))
     }
 
     @MainActor func testLeaveAndReopenNavigationOvertakesHeldNativeWorkflow() async throws {

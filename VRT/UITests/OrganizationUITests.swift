@@ -47,18 +47,19 @@ final class OrganizationUITests: XCTestCase {
         revealForCapture(person, in: app)
         attach(app, name: "organization-people-success-\(large ? "AX3" : "normal")")
         tapVisible(person, in: app)
-        let member = app.buttons["organizationMember-11111111-1111-4111-8111-111111111111"]
+        let member = app.buttons["photo-11111111-1111-4111-8111-111111111111"]
+        XCTAssertTrue(app.navigationBars["GENERATED VISIBLE PERSON"].waitUntilPresent(timeout: 10))
         tapVisible(member, in: app)
-        let closeReview = app.buttons["写真を閉じる"]
-        XCTAssertTrue(closeReview.waitUntilPresent(timeout: 10))
-        XCTAssertFalse(app.buttons["previewSource"].exists)
-        guard dismissReview(closeReview, in: app) else { return }
+        let closeViewer = app.buttons["写真を閉じる"]
+        XCTAssertTrue(closeViewer.waitUntilPresent(timeout: 10))
+        XCTAssertTrue(app.buttons["写真の保存先と情報"].exists)
+        guard dismissReview(closeViewer, in: app) else { return }
         let memberBack = app.navigationBars.buttons.matching(
             NSPredicate(format: "identifier == %@ AND label == %@", "BackButton", "見つける")
         ).firstMatch
         guard tapWhenReady(memberBack, in: app, name: "People member-list back button") else { return }
         guard member.waitUntilAbsent(timeout: 10) else {
-            failTransition("The People member list did not return to the browser", in: app)
+            failTransition("The photos of the person did not return to the browser", in: app)
             return
         }
 
@@ -179,32 +180,28 @@ final class OrganizationUITests: XCTestCase {
         for (index, route) in routes.enumerated() {
             let group = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", route)).firstMatch
             tapVisible(group, in: app)
-            let member = app.buttons["organizationMember-a"]
-            XCTAssertTrue(
-                app.collectionViews["organizationMembers"].waitUntilPresent(timeout: 10),
-                "Group tap must open its physical member list"
-            )
-            if route == "organizationPlace-" {
-                let map = app.descendants(matching: .any)["organizationPlaceMap"].firstMatch
-                XCTAssertTrue(map.waitUntilPresent(timeout: 10))
-                XCTAssertTrue(map.label.contains("35.12"))
-                XCTAssertTrue(map.label.contains("139.12"))
-                attach(app, name: "organization-place-map-\(large ? "AX3" : "normal")")
+            let comparesCopies = route == "organizationDuplicate-"
+            let member = comparesCopies ? app.buttons["organizationMember-a"] : memberPhoto(in: app)
+            XCTAssertTrue(member.waitUntilPresent(timeout: 10), "Group tap must open what it holds")
+            if route == "organizationPlace-", !showPlaceMap(large: large, in: app) {
+                return
             }
-            reach(member, in: app)
             attach(app, name: "\(route)\(large ? "AX3" : "normal")-members")
-            tapVisible(member, in: app)
+            guard tapWhenReady(member, in: app, name: "Group member") else { return }
             let closeReview = app.buttons["写真を閉じる"]
             XCTAssertTrue(closeReview.waitUntilPresent(timeout: 10))
-            XCTAssertFalse(app.buttons["previewSource"].exists, "Review cannot switch to a different physical source")
-            XCTAssertFalse(app.buttons["写真の保存先と情報"].exists, "Review must not expose mutation-capable info")
+            XCTAssertEqual(
+                app.buttons["写真の保存先と情報"].exists,
+                !comparesCopies,
+                "Only the comparison of copies hides mutation-capable info"
+            )
             attach(app, name: "\(route)\(large ? "AX3" : "normal")-review")
             guard dismissReview(closeReview, in: app) else { return }
             XCTAssertTrue(member.waitUntilPresent(timeout: 10))
             guard fixtureAction("fixtureRevoke", in: app) else { return }
             XCTAssertTrue(app.staticTexts["このグループを表示できません"].waitUntilPresent(timeout: 10))
-            XCTAssertFalse(app.descendants(matching: .any)["organizationPlaceMap"].firstMatch.exists)
             XCTAssertFalse(app.buttons["organizationMember-a"].exists)
+            XCTAssertFalse(memberPhoto(in: app).exists)
             XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "ALPHA-PRIVATE"))
                 .firstMatch.exists)
             XCTAssertFalse(app.navigationBars.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "緯度"))
@@ -217,12 +214,12 @@ final class OrganizationUITests: XCTestCase {
     }
 
     @MainActor private func restoreOrganizationBrowser(in app: XCUIApplication) -> Bool {
-        let list = app.collectionViews["organizationMembers"]
+        let unavailable = app.staticTexts["このグループを表示できません"]
         let back = app.navigationBars.buttons.matching(
             NSPredicate(format: "identifier == %@ AND label == %@", "BackButton", "見つける")
         ).firstMatch
         guard tapWhenReady(back, in: app, name: "Organization browser back button") else { return false }
-        guard list.waitUntilAbsent(timeout: 10) else {
+        guard unavailable.waitUntilAbsent(timeout: 10) else {
             failTransition("The Organization member list did not return to the browser", in: app)
             return false
         }
@@ -360,6 +357,20 @@ extension OrganizationUITests {
 }
 
 private extension OrganizationUITests {
+    @MainActor func memberPhoto(in app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "identifier IN %@", ["photo-a", "photo-b"])).firstMatch
+    }
+
+    @MainActor func showPlaceMap(large: Bool, in app: XCUIApplication) -> Bool {
+        guard tapWhenReady(app.buttons["organizationPlace"], in: app, name: "Place map button") else { return false }
+        let map = app.descendants(matching: .any)["organizationPlaceMap"].firstMatch
+        XCTAssertTrue(map.waitUntilPresent(timeout: 10))
+        XCTAssertTrue(map.label.contains("35.12"))
+        XCTAssertTrue(map.label.contains("139.12"))
+        attach(app, name: "organization-place-map-\(large ? "AX3" : "normal")")
+        return tapWhenReady(app.buttons["閉じる"], in: app, name: "Place map close button")
+    }
+
     @MainActor func revealForCapture(_ element: XCUIElement, in app: XCUIApplication) {
         XCTAssertTrue(element.waitUntilPresent(timeout: 10))
         for _ in 0 ..< 12 {

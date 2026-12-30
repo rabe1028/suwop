@@ -254,6 +254,7 @@ targets:
       - path: VRT/Tests/PhotoConditionTests.swift
       - path: VRT/Tests/PhotoDetailRowsTests.swift
       - path: VRT/Tests/PhotoFramingTests.swift
+      - path: VRT/Tests/PhotoGroupTests.swift
       - path: VRT/Tests/PhotoInfoTests.swift
       - path: VRT/Tests/PhotoLabelsTests.swift
       - path: VRT/Tests/PhotoSearchTests.swift

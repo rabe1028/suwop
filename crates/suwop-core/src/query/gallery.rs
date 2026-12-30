@@ -34,20 +34,25 @@ impl From<&Cursor> for Seek {
         }
     }
 }
+impl PreviewRef {
+    pub(super) fn new(key: crate::domain::AssetKey, revision: String) -> Self {
+        let cache_id = crate::domain::hex(&Sha256::digest(
+            serde_json::json!([key, revision]).to_string(),
+        ));
+        Self {
+            key,
+            cache_id,
+            revision,
+        }
+    }
+}
 impl From<Tile> for PhotoTile {
     fn from(t: Tile) -> Self {
-        let cache_id = crate::domain::hex(&Sha256::digest(
-            serde_json::json!([t.key, t.revision]).to_string(),
-        ));
         Self {
             id: t.cursor.id,
             candidate: t.candidate,
             cursor: t.cursor.into(),
-            preview: PreviewRef {
-                key: t.key,
-                revision: t.revision,
-                cache_id,
-            },
+            preview: PreviewRef::new(t.key, t.revision),
             badges: t.badges,
             selected: t.selected,
             presence: t.presence,
@@ -114,8 +119,13 @@ pub(super) fn browse_terms<'a>(
     };
     let (current, full) = super::masks(tx, session)?;
     let album = super::albums::resolve(tx, spec.source.as_ref(), session)?;
+    let group = match &spec.source {
+        Some(super::WindowSource::Records(group)) => Some(group.resolve()?),
+        _ => None,
+    };
     tx.browse(Criteria {
         album,
+        group,
         apple_ok: session.apple_ok,
         current,
         full,

@@ -58,6 +58,7 @@ pub enum WindowSource {
     Gallery,
     Album(AlbumKey),
     AlbumCandidates(AlbumKey),
+    Records(super::RecordGroup),
 }
 use suwop_catalog::browse::{AlbumAccess, AlbumRow, AlbumWindow};
 

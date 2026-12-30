@@ -199,6 +199,10 @@ public final class LibraryQuery: WindowReading {
         try await read(21, request)
     }
 
+    public func assetTiles(_ request: AssetTiles) async throws -> [AssetTile] {
+        try await read(43, request)
+    }
+
     public func sharedIndexPage(after: Int64) async throws -> IndexPage {
         try await read(31, IndexExport(after: after))
     }

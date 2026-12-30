@@ -950,6 +950,24 @@ public struct AssetReply: Codable, Sendable {
     }
 }
 
+public struct AssetTile: Codable, Sendable {
+    public var asset: Int64
+    public var key: AssetKey
+    public var tile: PhotoTile
+    public init(asset: Int64, key: AssetKey, tile: PhotoTile) {
+        self.asset = asset
+        self.key = key
+        self.tile = tile
+    }
+}
+
+public struct AssetTiles: Codable, Sendable {
+    public var keys: [AssetKey]
+    public init(keys: [AssetKey] = []) {
+        self.keys = keys
+    }
+}
+
 public struct Batch: Codable, Sendable {
     public var formatVersion: Int64
     public var id: String
@@ -5145,9 +5163,11 @@ public struct Receipts: Codable, Sendable {
 public struct RecordEntry: Codable, Sendable {
     public var member: OrganizationMember
     public var ordinal: Int64
-    public init(member: OrganizationMember, ordinal: Int64) {
+    public var preview: PreviewRef
+    public init(member: OrganizationMember, ordinal: Int64, preview: PreviewRef) {
         self.member = member
         self.ordinal = ordinal
+        self.preview = preview
     }
 }
 
@@ -5177,10 +5197,24 @@ public struct RecordGroupDuplicateData: Codable, Sendable {
     }
 }
 
+public struct RecordGroupAssetsData: Codable, Sendable {
+    public var ids: [Int64]
+    public init(ids: [Int64] = []) {
+        self.ids = ids
+    }
+    private enum CodingKeys: String, CodingKey { case ids }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["ids"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        ids = try values.decode([Int64].self, forKey: .ids)
+    }
+}
+
 public enum RecordGroup: Codable, Sendable {
     case `place`(RecordGroupPlaceData)
     case `duplicate`(RecordGroupDuplicateData)
     case `recollection`(OrganizationDate)
+    case `assets`(RecordGroupAssetsData)
     private enum CodingKeys: String, CodingKey { case type, data }
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -5194,6 +5228,9 @@ public enum RecordGroup: Codable, Sendable {
         case "recollection":
             try requireSchemaKeys(decoder, allowed: ["type", "data"])
             self = .recollection(try values.decode(OrganizationDate.self, forKey: .data))
+        case "assets":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .assets(try values.decode(RecordGroupAssetsData.self, forKey: .data))
         default:
             throw DecodingError.dataCorruptedError(forKey: .type, in: values,
                 debugDescription: "Unknown enum tag")
@@ -5211,17 +5248,22 @@ public enum RecordGroup: Codable, Sendable {
         case let .recollection(data):
             try values.encode("recollection", forKey: .type)
             try values.encode(data, forKey: .data)
+        case let .assets(data):
+            try values.encode("assets", forKey: .type)
+            try values.encode(data, forKey: .data)
         }
     }
 }
 
 public struct RecordGroupSummary: Codable, Sendable {
     public var count: Int64
+    public var cover: PreviewRef?
     public var group: RecordGroup
     public var latitude: Double?
     public var longitude: Double?
-    public init(count: Int64, group: RecordGroup, latitude: Double? = nil, longitude: Double? = nil) {
+    public init(count: Int64, cover: PreviewRef? = nil, group: RecordGroup, latitude: Double? = nil, longitude: Double? = nil) {
         self.count = count
+        self.cover = cover
         self.group = group
         self.latitude = latitude
         self.longitude = longitude
@@ -6532,6 +6574,7 @@ public enum WindowSource: Codable, Sendable {
     case `gallery`
     case `album`(AlbumKey)
     case `albumCandidates`(AlbumKey)
+    case `records`(RecordGroup)
     private enum CodingKeys: String, CodingKey { case type, data }
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -6545,6 +6588,9 @@ public enum WindowSource: Codable, Sendable {
         case "albumCandidates":
             try requireSchemaKeys(decoder, allowed: ["type", "data"])
             self = .albumCandidates(try values.decode(AlbumKey.self, forKey: .data))
+        case "records":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .records(try values.decode(RecordGroup.self, forKey: .data))
         default:
             throw DecodingError.dataCorruptedError(forKey: .type, in: values,
                 debugDescription: "Unknown enum tag")
@@ -6560,6 +6606,9 @@ public enum WindowSource: Codable, Sendable {
             try values.encode(data, forKey: .data)
         case let .albumCandidates(data):
             try values.encode("albumCandidates", forKey: .type)
+            try values.encode(data, forKey: .data)
+        case let .records(data):
+            try values.encode("records", forKey: .type)
             try values.encode(data, forKey: .data)
         }
     }

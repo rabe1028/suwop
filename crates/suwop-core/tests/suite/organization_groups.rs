@@ -1,0 +1,270 @@
+use super::queries::page;
+use suwop_catalog::{Upsert, fixture::CatalogFixture};
+use suwop_core::{
+    browser::BrowserOptions,
+    domain::{AssetKey, LibrarySnapshot, Provider, ScanAccess, StoredAsset},
+    immich_visibility::ImmichVisibility,
+    organization::OrganizationDate,
+    query::*,
+    session::SessionSnapshot,
+    synthetic,
+};
+
+type Test = Result<(), Box<dyn std::error::Error>>;
+type Place = (f64, f64);
+const DAY: f64 = 86_400.;
+/// Noon of 2025-01-01 in UTC, which is the zone of a new catalog.
+const NEW_YEAR: f64 = 1_735_732_800.;
+const TOKYO: Place = (35.681, 139.767);
+const OSAKA: Place = (34.693, 135.502);
+const IN_TOKYO: RecordGroup = RecordGroup::Place { cell: 356_813_977 };
+
+fn session() -> SessionSnapshot {
+    SessionSnapshot {
+        albums: vec![(Provider::Apple, "apple".into(), ScanAccess::Full)].into(),
+        current: 7,
+        full: 7,
+        ready: true,
+        apple_ok: true,
+        ..Default::default()
+    }
+}
+
+fn closed() -> SessionSnapshot {
+    SessionSnapshot {
+        apple_ok: false,
+        ..session()
+    }
+}
+
+fn assets(photos: &[(Option<f64>, Option<Place>)]) -> Vec<StoredAsset> {
+    synthetic::gallery_batch(0, photos.len())
+        .into_iter()
+        .zip(photos)
+        .enumerate()
+        .map(|(index, (mut asset, (day, place)))| {
+            asset.captured_at = day.map(|day| NEW_YEAR + day * DAY);
+            asset.latitude = place.map(|place| place.0);
+            asset.longitude = place.map(|place| place.1);
+            asset.resources[0].sha1 = Some(format!("{index:040x}"));
+            asset
+        })
+        .collect()
+}
+
+fn library(assets: Vec<StoredAsset>) -> Result<std::sync::Arc<Catalog>, StoreError> {
+    let provider = assets[0].key.provider;
+    let scope = assets[0].key.scope.clone();
+    CatalogFixture::new()
+        .snapshot(LibrarySnapshot {
+            provider,
+            scope,
+            assets,
+            access: ScanAccess::Full,
+            scanned_at: Some(NEW_YEAR),
+        })
+        .build()
+        .map_err(|_| StoreError::Storage)
+}
+
+fn within(group: RecordGroup) -> BrowserOptions {
+    BrowserOptions {
+        source: Some(WindowSource::Records(group)),
+        ..Default::default()
+    }
+}
+
+fn places(catalog: &Catalog, s: &SessionSnapshot) -> Result<Vec<RecordGroupSummary>, StoreError> {
+    let request = OrganizationPlaces {
+        after: None,
+        limit: 100,
+    };
+    catalog.read(|tx| request.read(tx, s, 0))
+}
+
+fn assert_grid_matches(
+    catalog: &Catalog,
+    session: &SessionSnapshot,
+    groups: &[RecordGroupSummary],
+) -> Test {
+    for group in groups {
+        let tiles = page(catalog, session, within(group.group.clone()))?.tiles;
+        assert_eq!(
+            u32::try_from(tiles.len()),
+            Ok(group.count),
+            "{:?}",
+            group.group
+        );
+        assert_eq!(
+            tiles.first().map(|tile| &tile.preview.key),
+            group.cover.as_ref().map(|cover| &cover.key)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn every_group_opens_as_exactly_the_photos_that_it_counts() -> Test {
+    let catalog = library(assets(&[
+        (Some(0.), Some(TOKYO)),
+        (Some(0.1), Some(TOKYO)),
+        (Some(1.), Some((35.689, 139.701))),
+        (Some(2.), Some(OSAKA)),
+        (Some(-366.), Some(OSAKA)),
+        (Some(-365.9), None),
+        (None, Some(OSAKA)),
+        (None, None),
+    ]))?;
+    let session = session();
+    let places = places(&catalog, &session)?;
+    let dates = catalog.read(|tx| {
+        OrganizationRecollections {
+            reference: OrganizationDate {
+                year: 2025,
+                month: 1,
+                day: 1,
+                time_zone: "UTC".into(),
+            },
+        }
+        .read(tx, &session, 0)
+    })?;
+    let counts = |groups: &[RecordGroupSummary]| -> Vec<u32> {
+        groups.iter().map(|group| group.count).collect()
+    };
+    assert_eq!(counts(&places), [3, 2, 1]);
+    assert_eq!(counts(&dates), [2]);
+    for groups in [places, dates] {
+        assert_grid_matches(&catalog, &session, &groups)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_viewer_stays_inside_the_group() -> Test {
+    let catalog = library(assets(&[
+        (Some(0.), Some(TOKYO)),
+        (Some(1.), Some(OSAKA)),
+        (Some(2.), Some(TOKYO)),
+        (Some(3.), Some(OSAKA)),
+    ]))?;
+    let spec = within(IN_TOKYO);
+    let tiles = page(&catalog, &session(), spec.clone())?.tiles;
+    assert_eq!(tiles.len(), 2);
+    let shown = catalog.read(|tx| {
+        ViewerPage {
+            spec,
+            cursor: tiles[0].cursor.clone(),
+            before: 8,
+            after: 8,
+        }
+        .read(tx, &session(), 0)
+    })?;
+    assert_eq!(
+        shown.items.iter().map(|item| item.id).collect::<Vec<_>>(),
+        tiles.iter().map(|tile| tile.id).collect::<Vec<_>>()
+    );
+    Ok(())
+}
+
+#[test]
+fn any_changed_photo_reopens_a_group() -> Test {
+    let mut photos = assets(&[(Some(0.), Some(TOKYO)), (Some(1.), Some(TOKYO))]);
+    let catalog = library(photos.clone())?;
+    let since = catalog.seq().0;
+    photos[0].latitude = Some(OSAKA.0);
+    catalog.write(|tx| {
+        let scope = tx.scope(Provider::Apple, "apple")?;
+        tx.upsert_assets(scope, &photos[..1], Upsert::Verified)
+    })?;
+    let delta = |spec| WindowDelta {
+        spec,
+        grouping: Grouping::All,
+        since,
+        visible: vec![1, 2],
+    };
+    assert!(matches!(
+        delta(within(IN_TOKYO)).read(&catalog, &session())?,
+        WindowDeltaReply::Layout { .. }
+    ));
+    assert!(matches!(
+        delta(BrowserOptions::default()).read(&catalog, &session())?,
+        WindowDeltaReply::Rows { .. }
+    ));
+    Ok(())
+}
+
+#[test]
+fn archived_locked_and_closed_libraries_reach_no_group() -> Test {
+    let mut remote = assets(&[(Some(0.), Some(TOKYO)); 3]);
+    for asset in &mut remote {
+        asset.key.provider = Provider::Immich;
+        asset.key.scope = "immich".into();
+    }
+    remote[1].immich_visibility = Some(ImmichVisibility::Archive);
+    remote[2].immich_visibility = Some(ImmichVisibility::Locked);
+    let keys: Vec<_> = remote.iter().map(|asset| asset.key.clone()).collect();
+    let catalog = library(remote)?;
+    let disconnected = SessionSnapshot {
+        current: 0,
+        full: 0,
+        ..session()
+    };
+    for (session, count) in [(session(), 1), (closed(), 1), (disconnected, 0)] {
+        let tiles = catalog.read(|tx| AssetTiles { keys: keys.clone() }.read(tx, &session, 0))?;
+        assert_eq!(
+            tiles.iter().map(|tile| &tile.key).collect::<Vec<_>>(),
+            keys.iter().take(count).collect::<Vec<_>>()
+        );
+        assert_eq!(places(&catalog, &session)?.len(), count);
+        for group in [IN_TOKYO, RecordGroup::Assets { ids: vec![1, 2, 3] }] {
+            assert_eq!(page(&catalog, &session, within(group))?.tiles.len(), count);
+        }
+    }
+    let apple = library(assets(&[(Some(0.), Some(TOKYO))]))?;
+    assert!(places(&apple, &closed())?.is_empty());
+    for group in [IN_TOKYO, RecordGroup::Assets { ids: vec![1] }] {
+        let shown = |session| page(&apple, &session, within(group.clone()));
+        assert!(shown(closed())?.tiles.is_empty());
+        assert_eq!(shown(session())?.tiles.len(), 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_running_scan_shows_only_the_copies_that_it_has_seen() -> Test {
+    let photos = assets(&[(Some(0.), Some(TOKYO)), (Some(1.), Some(TOKYO))]);
+    let catalog = Catalog::open_temp()?;
+    catalog.write(|tx| {
+        let scope = tx.scope(Provider::Apple, "apple")?;
+        tx.upsert_assets(scope, &photos, Upsert::Verified)?;
+        let scan = tx.begin_scan(scope)?;
+        tx.scan_batch(scan, &photos[..1], &[])?;
+        Ok(())
+    })?;
+    let places = places(&catalog, &closed())?;
+    assert_eq!(places.len(), 1);
+    assert_eq!(places[0].count, 1);
+    assert_grid_matches(&catalog, &closed(), &places)
+}
+
+#[test]
+fn group_requests_are_bounded() -> Test {
+    let catalog = library(assets(&[(Some(0.), Some(TOKYO))]))?;
+    let key = |index: usize| AssetKey {
+        provider: Provider::Apple,
+        scope: "apple".into(),
+        asset_id: index.to_string(),
+    };
+    for count in [0, 101] {
+        let keys = (0..count).map(key).collect();
+        assert!(
+            catalog
+                .read(|tx| AssetTiles { keys }.read(tx, &session(), 0))
+                .is_err()
+        );
+        let ids = (0..count).map(|id| i64::try_from(id).unwrap_or_default());
+        let group = RecordGroup::Assets { ids: ids.collect() };
+        assert!(page(&catalog, &session(), within(group)).is_err());
+    }
+    Ok(())
+}

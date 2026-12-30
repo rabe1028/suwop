@@ -30,13 +30,21 @@ extension LibraryModel {
     }
 }
 
-enum OrganizationGroupReference {
-    case group(RecordGroupSummary, String)
-    case person(String)
+extension OrganizationPeopleView {
+    func person(_ id: String) -> OrganizationPersonGroup? {
+        groups.first { $0.id == id }
+    }
+}
 
-    func person(in people: OrganizationPeopleView?) -> OrganizationPersonGroup? {
-        guard case let .person(id) = self else { return nil }
-        return people?.groups.first { $0.id == id }
+extension OrganizationPersonGroup {
+    var title: String {
+        name.isEmpty ? "名前のない人物" : name
+    }
+}
+
+extension BrowserOptions {
+    static func records(_ group: RecordGroup) -> Self {
+        .init(filter: .all, query: "", sort: .newest, source: .records(group))
     }
 }
 
@@ -46,6 +54,7 @@ extension RecordGroupSummary {
         case let .duplicate(value): value.signature
         case let .recollection(date): String(date.year)
         case let .place(value): String(value.cell)
+        case let .assets(value): value.ids.map(String.init).joined(separator: "-")
         }
     }
 }

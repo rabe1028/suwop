@@ -10,6 +10,7 @@ use crate::{
     choice::Choice,
     materialize::{day, zone},
     model::{AssetKey, Presence, Provider},
+    organization::Group,
     presence,
     search::{self, Columns, Term},
 };
@@ -43,6 +44,7 @@ pub struct Criteria {
     pub terms: Vec<Term>,
     pub choices: Vec<Choice>,
     pub allowed: Option<Vec<Presence>>,
+    pub group: Option<Group>,
 }
 
 impl Criteria {
@@ -55,6 +57,7 @@ impl Criteria {
             && self.terms.is_empty()
             && self.choices.is_empty()
             && self.allowed.is_none()
+            && self.group.is_none()
     }
 
     fn by_name(&self) -> bool {
@@ -257,6 +260,9 @@ impl ReadTx<'_> {
             predicate = format!(
                 "(({predicate}) OR EXISTS(SELECT 1 FROM asset seen JOIN scan_seen x ON x.scope_id=seen.scope_id AND x.asset_pk=seen.pk JOIN scope ss ON ss.id=seen.scope_id WHERE seen.photo_id=photo.id AND seen.eligible AND ss.provider=0))"
             );
+        }
+        if let Some(group) = &criteria.group {
+            predicate.push_str(&group.photos(criteria.current, criteria.apple_ok, &mut args));
         }
         Ok(Browse {
             scanning,

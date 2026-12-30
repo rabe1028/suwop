@@ -1,4 +1,3 @@
-import MapKit
 import SuwopShell
 import SwiftUI
 
@@ -61,7 +60,10 @@ struct OrganizationBrowserView: View {
                     .foregroundStyle(.secondary)
                 ForEach(places.rows, id: \.identifier) { row in
                     if let latitude = row.latitude, let longitude = row.longitude {
-                        link(row, title: coordinate(latitude, longitude), prefix: "organizationPlace")
+                        let title = coordinate(latitude, longitude)
+                        link(row, title: title, prefix: "organizationPlace") {
+                            OrganizationPhotosScreen(model: model, group: row, title: title, sceneID: sceneID)
+                        }
                     }
                 }
                 MoreRows(model: model, pages: places, read: placePage)
@@ -74,7 +76,10 @@ struct OrganizationBrowserView: View {
                     Text("\(reference.month)月\(reference.day)日 · \(reference.timeZone)").font(.caption)
                 }
                 ForEach(dates, id: \.identifier) { row in
-                    link(row, title: "\(row.identifier)年", prefix: "organizationRecollection")
+                    let title = "\(row.identifier)年"
+                    link(row, title: title, prefix: "organizationRecollection") {
+                        OrganizationPhotosScreen(model: model, group: row, title: title, sceneID: sceneID)
+                    }
                 }
                 if dates.isEmpty {
                     Text("過去の同じ日に撮影した写真はありません")
@@ -84,7 +89,9 @@ struct OrganizationBrowserView: View {
                 Text("登録された原本情報が一致するコピーです。写真の編集・説明・アルバムなどは異なる場合があります。ここでは確認だけ行い、削除・統合は行いません。")
                     .foregroundStyle(.secondary)
                 ForEach(duplicates.rows, id: \.identifier) { row in
-                    link(row, title: "一致する原本", prefix: "organizationDuplicate")
+                    link(row, title: "一致する原本", unit: "コピー", prefix: "organizationDuplicate") {
+                        OrganizationCopiesScreen(model: model, group: row, sceneID: sceneID)
+                    }
                 }
                 MoreRows(model: model, pages: duplicates, read: duplicatePage)
                 if duplicates.rows.isEmpty {
@@ -130,10 +137,10 @@ struct OrganizationBrowserView: View {
             }
             ForEach(people.groups, id: \.id) { person in
                 NavigationLink {
-                    members(.person(person.id))
+                    OrganizationPersonScreen(model: model, id: person.id, sceneID: sceneID)
                 } label: {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(person.name.isEmpty ? "名前のない人物" : person.name).fixedSize(horizontal: false, vertical: true)
+                        Text(person.title).fixedSize(horizontal: false, vertical: true)
                         Text("表示できるコピー \(person.members.count) 件")
                             .font(.caption).foregroundStyle(.secondary)
                     }
@@ -145,172 +152,38 @@ struct OrganizationBrowserView: View {
         } header: { Label("Immich の人物", systemImage: "person.2") }
     }
 
-    private func link(_ row: RecordGroupSummary, title: String, prefix: String) -> some View {
-        NavigationLink { members(.group(row, title)) } label: { groupLabel(title, count: Int(row.count)) }
-            .accessibilityIdentifier("\(prefix)-\(row.identifier)")
+    private func link(
+        _ row: RecordGroupSummary,
+        title: String,
+        unit: String = "枚",
+        prefix: String,
+        @ViewBuilder destination: @escaping () -> some View
+    ) -> some View {
+        NavigationLink(destination: destination) {
+            OrganizationRow(model: model, cover: row.cover, title: title, detail: "\(row.count.formatted()) \(unit)")
+        }.accessibilityIdentifier("\(prefix)-\(row.identifier)")
     }
 
     private func coordinate(_ latitude: Double, _ longitude: Double) -> String {
         "緯度 \(latitude.formatted(.number.precision(.fractionLength(2))))、経度 \(longitude.formatted(.number.precision(.fractionLength(2))))"
     }
+}
 
-    private func groupLabel(_ title: String, count: Int) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).fixedSize(horizontal: false, vertical: true)
-            Text("\(count) コピー").font(.caption).foregroundStyle(.secondary)
+struct OrganizationRow: View {
+    let model: LibraryModel
+    let cover: PreviewRef?
+    let title: String
+    let detail: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            CoverImage(model: model, cover: cover).frame(width: 56, height: 56).clipShape(.rect(cornerRadius: 8))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).fixedSize(horizontal: false, vertical: true)
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-    }
-
-    private func members(_ reference: OrganizationGroupReference) -> some View {
-        OrganizationMembersView(model: model, reference: reference, sceneID: sceneID)
-    }
-}
-
-private struct OrganizationMembersView: View {
-    @ObservedObject var model: LibraryModel
-    let reference: OrganizationGroupReference
-    let sceneID: String
-
-    /// The browser can lose its navigation link when access changes. Keep
-    /// the review on the visible destination, independent of its list rows.
-    private struct Review: Identifiable {
-        let member: OrganizationMember
-        var id: String {
-            member.key.id
-        }
-    }
-
-    @State private var reviewing: Review?
-
-    @State private var pages = RowPages<RecordEntry>()
-
-    private var members: [OrganizationMember] {
-        switch reference {
-        case .group: pages.rows.map(\.member)
-        case .person: reference.person(in: model.view?.people)?.members ?? []
-        }
-    }
-
-    private var title: String {
-        switch reference {
-        case let .group(_, label): label
-        case .person: reference.person(in: model.view?.people)?.name ?? "写真"
-        }
-    }
-
-    var body: some View {
-        List {
-            if members.isEmpty {
-                OrganizationUnavailableContent(title: "このグループを表示できません")
-            } else {
-                if case let .group(place, _) = reference, let lat = place.latitude, let lon = place.longitude {
-                    Section {
-                        Map(initialPosition: .region(MKCoordinateRegion(
-                            center: CLLocationCoordinate2D(latitude: lat, longitude: lon),
-                            span: MKCoordinateSpan(latitudeDelta: 0.04, longitudeDelta: 0.04)
-                        )), interactionModes: []) {
-                            Marker("おおよその撮影エリア", coordinate: CLLocationCoordinate2D(
-                                latitude: lat, longitude: lon
-                            ))
-                        }
-                        .frame(height: 200)
-                        .accessibilityLabel("おおよその撮影エリア。\(title)")
-                        .accessibilityIdentifier("organizationPlaceMap")
-                        Text("マーカーは近い座標でまとめたエリアの代表位置です。個々の写真の正確な撮影地点を示しません。")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                ForEach(Array(members.enumerated()), id: \.offset) { _, member in
-                    memberButton(member)
-                }
-                MoreRows(model: model, pages: pages, read: memberPage)
-            }
-        }
-        .accessibilityIdentifier("organizationMembers")
-        .navigationTitle(members.isEmpty ? "写真" : title)
-        .sheet(item: $reviewing) { review in
-            OrganizationMemberReview(model: model, member: review.member, sceneID: sceneID)
-        }
-        .task(id: model.catalogSeq) {
-            pages.removeAll()
-            await model.reload(pages, memberPage)
-        }
-    }
-
-    private func memberPage(
-        _ query: LibraryQuery, after last: RecordEntry?, limit: Int64
-    ) async throws -> [RecordEntry] {
-        guard case let .group(group, _) = reference else { return [] }
-        return try await query.organizationRecords(.init(after: last?.ordinal, group: group.group, limit: limit))
-    }
-
-    private func memberButton(_ member: OrganizationMember) -> some View {
-        Button {
-            Task {
-                guard await model.organizationMemberIsCurrent(member), let runtime = model.runtime else { return }
-                do {
-                    let snapshot = try await runtime.choosePreview(anchor: member.key, key: member.key)
-                    model.publish(snapshot)
-                    if snapshot.view.error == nil, await model.organizationMemberIsCurrent(member) {
-                        reviewing = Review(member: member)
-                    }
-                } catch { model.errorMessage = error.userFacingMessage }
-            }
-        } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(member.name).fixedSize(horizontal: false, vertical: true)
-                Text(member.key.provider.title).font(.caption).foregroundStyle(.secondary)
-            }
-        }.disabled(model.isBusy)
-            .accessibilityIdentifier("organizationMember-\(member.key.assetID)")
-    }
-}
-
-private struct OrganizationUnavailableContent: View {
-    let title: String
-    var body: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "photo").font(.largeTitle).foregroundStyle(.secondary)
-            Text(title).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
-            Text("写真やアクセス権限が変わりました。戻って整理情報を更新してください。")
-                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        }
-        .multilineTextAlignment(.center)
-        .frame(maxWidth: .infinity)
-        .padding()
-    }
-}
-
-private struct OrganizationMemberReview: View {
-    @ObservedObject var model: LibraryModel
-    let member: OrganizationMember
-    let sceneID: String
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var validation: (seq: Int64, current: Bool)?
-
-    var body: some View {
-        let seq = model.catalogSeq
-        Group {
-            if validation?.seq != seq {
-                ProgressView()
-            } else if validation?.current == true {
-                PhotoViewer(model: model, key: member.key, source: .review, sceneID: sceneID)
-            } else {
-                ScrollView {
-                    VStack(spacing: 16) {
-                        OrganizationUnavailableContent(title: "このコピーを表示できません")
-                        Button("閉じる") { dismiss() }
-                    }.padding()
-                }
-            }
-        }
-        .task(id: seq) {
-            let current = await model.organizationMemberIsCurrent(member)
-            guard !Task.isCancelled, model.catalogSeq == seq else { return }
-            validation = (seq, current)
-        }
     }
 }
