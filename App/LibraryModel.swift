@@ -87,6 +87,7 @@ import SwiftUI
     var fetchThumbnail: @MainActor (LibraryModel, AssetKey, Bool, PhotoFraming) async throws
         -> PlatformImage = loadShellThumbnail
     var fetchDetail: @MainActor (LibraryModel, AssetKey) async throws -> PlatformImage = loadShellDetail
+    var fetchMotion: MotionSource = readShellMotion
     var validateImageRevision: @MainActor (LibraryModel, AssetKey, ContentPresentationContext?, String?) async throws
         -> String? = validateShellImageRevision
     var cachedImage: @MainActor (AssetKey, NSString, NSCache<NSString, PlatformImage>) -> PlatformImage? = cachedRaster

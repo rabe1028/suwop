@@ -34,14 +34,16 @@ import XCTest
     func testReadOnlyPhotoIsNeverAskedForItsEffect() async throws {
         let library = try await DatedLibrary([0])
         let photo = media(.apple, .live)
-        let motion = try await library.model.pageMotion(photo) { _, _ in .loop }
+        library.model.fetchMotion = { _, _ in .loop }
+        let motion = try await library.model.pageMotion(photo)
         XCTAssertEqual(motion, .loop)
         try library.makeReadOnly(0)
+        library.model.fetchMotion = { _, _ in
+            XCTFail("The photo must not be read")
+            return .loop
+        }
         do {
-            _ = try await library.model.pageMotion(photo) { _, _ in
-                XCTFail("The photo must not be read")
-                return .loop
-            }
+            _ = try await library.model.pageMotion(photo)
             XCTFail("The effect must not be used")
         } catch {}
     }

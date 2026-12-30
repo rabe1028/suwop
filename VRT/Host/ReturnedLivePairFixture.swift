@@ -112,6 +112,7 @@ import UIKit
                 try await execute(op, context: context)
             }
         )
+        library.fetchMotion = { _, _ in .live }
         model = library
         library.immichLocked.waitForTimer = { [timers] in await timers.wait($0) }
         library.send(["type": .string("initialize"), "scope": .string(state.appleScope)])
