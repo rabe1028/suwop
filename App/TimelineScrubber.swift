@@ -68,6 +68,10 @@ extension Date {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var timelineRest: Duration = .seconds(1.5)
+}
+
 struct TimelineScrubber: View {
     private struct Contents: Equatable {
         let shown: Bool
@@ -91,6 +95,7 @@ struct TimelineScrubber: View {
     let lastRow: Int
     let moving: Bool
     let scroll: (Target) -> Void
+    @Environment(\.timelineRest) private var rest
     @State private var months = TimelineMonths()
     @State private var shown = false
     @GestureState private var hold: Hold?
@@ -140,7 +145,7 @@ struct TimelineScrubber: View {
             if moving || hold != nil {
                 shown = true
             } else {
-                try? await Task.sleep(for: .seconds(1.5))
+                try? await Task.sleep(for: rest)
                 if !Task.isCancelled {
                     shown = false
                 }
