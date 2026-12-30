@@ -116,9 +116,14 @@ struct ViewerPhotoPage: View {
                 wantsDetail = true
             }
         }
+        if isShown, playback.media?.photo == tile.id, playback.motion == .live {
+            picture.pressed = playback.press
+        }
         if isShown, let movie = playback.player(on: tile.id) {
             picture.movie = movie.player
         } else if isShown {
+            picture.live = playback.live(on: tile.id)
+            picture.isLivePlaying = picture.live?.isPlaying == true
             picture.liveText = liveText
             picture.isTextHighlighted = liveText.isHighlighted
         }

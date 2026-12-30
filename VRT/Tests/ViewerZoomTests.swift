@@ -54,6 +54,33 @@ import XCTest
         XCTAssertEqual(reports, [true])
     }
 
+    func testAMovingPictureIsEnlargedByADoubleClickAndMovesWhileItIsHeld() async throws {
+        var presses: [Bool] = []
+        window = OffscreenWindow(ZoomableImage(
+            image: Self.picture,
+            label: "",
+            identifier: "",
+            tapped: { self.taps += 1 },
+            zoomed: { self.reports.append($0) },
+            pressed: { presses.append($0) }
+        ))
+        try await tap()
+        try await enlarge()
+        XCTAssertEqual(presses, [])
+
+        try window?.send(.leftMouseDown, at: CGPoint(x: 150, y: 10))
+        try await eventually { presses == [true] }
+        try window?.send(.leftMouseUp, at: CGPoint(x: 150, y: 10))
+        try await eventually { presses == [true, false] }
+
+        try window?.send(.leftMouseDown, at: CGPoint(x: 150, y: 10))
+        try window?.send(.leftMouseDragged, at: CGPoint(x: 150, y: 40))
+        try await Task.sleep(for: .milliseconds(500))
+        try window?.send(.leftMouseUp, at: CGPoint(x: 150, y: 40))
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(presses, [true, false], "A drag moves the enlarged picture")
+    }
+
     private func library() async throws -> DatedLibrary {
         let library = try await DatedLibrary([0, 1])
         library.model.fetchThumbnail = { _, _, _, _ in Self.picture }

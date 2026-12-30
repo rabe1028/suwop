@@ -196,13 +196,16 @@ import XCTest
     private func playback(_ load: @escaping PagePlayback.Load) -> PagePlayback {
         PagePlayback(
             sound: PlaybackSound(othersArePlaying: { false }, activate: { self.soundChanges.append($0) }),
+            describe: { _ in .video },
             load: load
         )
     }
 
     private func movie(_ item: AVPlayerItem? = nil) throws -> PageMovie {
         try PageMovie(
-            item: item ?? AVPlayerItem(url: PrivateVideoFixture.mediaURL(container: "mov")),
+            content: .movie(
+                item ?? AVPlayerItem(url: PrivateVideoFixture.mediaURL(container: "mov")), repeats: false
+            ),
             isPermitted: { self.permitted },
             isCurrent: { self.current },
             discard: { self.discarded += 1 }
@@ -210,7 +213,8 @@ import XCTest
     }
 
     private func media(_ photo: Int64, identifier: String = "1") -> PageMedia {
-        PageMedia(photo: photo, key: DatedLibrary.key(Int(photo)), identifier: identifier, kind: .video)
+        let key = DatedLibrary.key(Int(photo))
+        return PageMedia(photo: photo, key: key, members: [key], identifier: identifier, kind: .video)
     }
 }
 
@@ -256,16 +260,35 @@ import XCTest
 
     func testMovieIsRefusedWhenThePhotoLeavesWhileItIsRead() async throws {
         let library = try await DatedLibrary([0, 1])
+        var discarded = 0
+        let source = PageSource(content: Self.content, discard: { discarded += 1 })
         await assertRefused {
             try await library.model.pageMovie(self.media, progress: { _ in }, from: { _, _, _ in
                 try await library.contain([1])
-                return AVPlayerItem(asset: AVMutableComposition())
+                return source
             })
         }
+        XCTAssertEqual(discarded, 1)
     }
 
-    private let media = PageMedia(photo: 1, key: DatedLibrary.key(0), identifier: "1", kind: .video)
-    private let read: LibraryModel.MovieSource = { _, _, _ in AVPlayerItem(asset: AVMutableComposition()) }
+    func testMovieFromAnotherCopyStopsOnceThatCopyIsReadOnly() async throws {
+        let library = try await DatedLibrary([0, 1])
+        let movie = try await library.model.pageMovie(media, progress: { _ in }, from: { _, _, _ in
+            PageSource(content: Self.content, keys: [DatedLibrary.key(1)])
+        })
+        XCTAssertTrue(movie.isPermitted())
+        try library.makeReadOnly(1)
+        XCTAssertFalse(movie.isPermitted())
+    }
+
+    private static var content: PageContent {
+        .movie(AVPlayerItem(asset: AVMutableComposition()), repeats: false)
+    }
+
+    private let media = PageMedia(
+        photo: 1, key: DatedLibrary.key(0), members: [DatedLibrary.key(0)], identifier: "1", kind: .video
+    )
+    private let read: LibraryModel.MovieSource = { _, _, _ in PageSource(content: PageMovieAccessTests.content) }
 
     private func assertRefused(_ read: () async throws -> PageMovie, line: UInt = #line) async {
         do {
@@ -275,7 +298,7 @@ import XCTest
     }
 }
 
-@MainActor private final class Held {
+@MainActor final class Held {
     private var waiting: CheckedContinuation<Void, Never>?
 
     var isWaiting: Bool {

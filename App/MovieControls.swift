@@ -2,10 +2,13 @@ import SwiftUI
 
 extension PagePlayback {
     convenience init(_ model: LibraryModel) {
-        self.init { [weak model] media, progress in
-            guard let model else { throw CancellationError() }
-            return try await model.pageMovie(media, progress: progress)
-        }
+        self.init(
+            describe: { [weak model] media in try? await model?.pageMotion(media) },
+            load: { [weak model] media, progress in
+                guard let model else { throw CancellationError() }
+                return try await model.pageMovie(media, progress: progress)
+            }
+        )
     }
 }
 
@@ -23,13 +26,38 @@ extension View {
     }
 }
 
+struct PageMotionBadge: View {
+    let playback: PagePlayback
+    let title: String
+    let symbol: String
+
+    var body: some View {
+        if playback.motion == .live {
+            Button { playback.play() } label: { label }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Live Photo を再生")
+                .accessibilityIdentifier("playLivePhoto")
+        } else {
+            label.accessibilityElement(children: .combine).accessibilityIdentifier("photoMotion")
+        }
+    }
+
+    private var label: some View {
+        Label(title, systemImage: symbol)
+            .font(.caption.bold())
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .contentShape(.capsule)
+            .glassEffect(in: .capsule)
+    }
+}
+
 struct PagePlaybackStatus: View {
     let playback: PagePlayback
     let showsControls: Bool
 
     var body: some View {
         switch playback.phase {
-        case .idle where showsControls:
+        case .idle where showsControls && playback.motion?.isMovie == true:
             Button { playback.play() } label: {
                 Image(systemName: "play.fill").font(.system(size: 30))
                     .frame(width: 72, height: 72)
@@ -46,13 +74,13 @@ struct PagePlaybackStatus: View {
             HStack(spacing: 12) {
                 if let progress {
                     ProgressView(value: min(1, max(0, progress))) {
-                        Text("動画を取得中… \(progress.formatted(.percent.precision(.fractionLength(0))))")
+                        Text("\(name)を取得中… \(progress.formatted(.percent.precision(.fractionLength(0))))")
                             .monospacedDigit()
                     }
                     .frame(maxWidth: 180)
                 } else {
                     ProgressView()
-                    Text("動画を準備中…")
+                    Text("\(name)を準備中…")
                 }
                 Button("取り消す") { playback.stop() }
                     .accessibilityIdentifier("cancelPageMovie")
@@ -71,6 +99,12 @@ struct PagePlaybackStatus: View {
             .glassEffect(in: .rect(cornerRadius: 24))
             .padding(.horizontal, 24)
         }
+    }
+}
+
+private extension PagePlaybackStatus {
+    var name: String {
+        playback.motion == .live ? "Live Photo " : "動画"
     }
 }
 

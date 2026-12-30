@@ -21,6 +21,8 @@ import SwiftUI
     private var invalidatesOnContentChange = true
     private var activeKeys: [AssetKey]?
     private let pages = NSHashTable<PagePlayback>.weakObjects()
+    /// Set while a page waits for its originals. The page takes a copy of them instead of a player window.
+    var handOver: (@MainActor (PlaybackPlan) async throws -> Void)?
     var preparationBarrier: (@MainActor () async throws -> Void)?
     var liveRequestDriver: PrivateLivePhotoKitRequest.Driver = .system
 
@@ -52,6 +54,10 @@ import SwiftUI
     }
 
     func present(_ plan: PlaybackPlan, context: ContentPresentationContext) async throws {
+        if let handOver {
+            try context.requireCurrent(sourceKeys: plan.sourceKeys)
+            return try await handOver(plan)
+        }
         try await present(plan, context: context, requireJoinedLive: false)
     }
 
@@ -195,46 +201,8 @@ import SwiftUI
             if requireJoinedLive {
                 return try await loadJoinedLive(urls)
             }
-            return try await loadLegacyLive(urls)
+            return try await .live(LivePhotoFiles.read(urls))
         }
-    }
-
-    private func loadLegacyLive(_ urls: [URL]) async throws -> NativeMediaContent {
-        // Older PhotoKit SDKs do not mark PHLivePhoto Sendable. Move a
-        // secure value archive across executors, then restore on MainActor.
-        let gate = CallbackGate<Data> { PHLivePhoto.cancelRequest(withRequestID: $0) }
-        let archive = try await withTaskCancellationHandler {
-            try Task.checkCancellation()
-            return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
-                gate.install(continuation)
-                let id = PHLivePhoto.request(
-                    withResourceFileURLs: urls,
-                    placeholderImage: nil,
-                    targetSize: .zero,
-                    contentMode: .aspectFit
-                ) { @Sendable live, info in
-                    if (info[PHLivePhotoInfoIsDegradedKey] as? Bool) == true {
-                        return
-                    }
-                    if let live {
-                        do {
-                            try gate.finish(.success(NSKeyedArchiver.archivedData(
-                                withRootObject: live, requiringSecureCoding: true
-                            )))
-                        } catch { gate.finish(.failure(error)) }
-                    } else {
-                        gate
-                            .finish(.failure((info[PHLivePhotoInfoErrorKey] as? Error) ??
-                                    SuwopError("Live Photo を読み込めません。")))
-                    }
-                }
-                gate.setRequest(id)
-            }
-        } onCancel: { gate.cancel() }
-        guard let live = try NSKeyedUnarchiver.unarchivedObject(ofClass: PHLivePhoto.self, from: archive) else {
-            throw SuwopError("Live Photo を復元できません。")
-        }
-        return .live(live)
     }
 
     private func loadJoinedLive(_ urls: [URL]) async throws -> NativeMediaContent {

@@ -1,4 +1,5 @@
 import AVFoundation
+import PhotosUI
 import SwiftUI
 
 #if os(iOS)
@@ -26,6 +27,27 @@ import SwiftUI
         }
     }
 #else
+    struct LiveSurface: NSViewRepresentable {
+        let live: LivePlayer?
+        let isPlaying: Bool
+
+        func makeCoordinator() -> LiveScreen {
+            LiveScreen()
+        }
+
+        func makeNSView(context: Context) -> PHLivePhotoView {
+            context.coordinator.view
+        }
+
+        func updateNSView(_: PHLivePhotoView, context: Context) {
+            context.coordinator.show(live, isPlaying: isPlaying)
+        }
+
+        static func dismantleNSView(_: PHLivePhotoView, coordinator: LiveScreen) {
+            coordinator.show(nil, isPlaying: false)
+        }
+    }
+
     struct MovieSurface: NSViewRepresentable {
         let movie: AVPlayer?
 

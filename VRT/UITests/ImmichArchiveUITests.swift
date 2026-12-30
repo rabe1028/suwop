@@ -168,7 +168,7 @@ final class ImmichArchiveUITests: XCTestCase {
 
     @MainActor private func assertViewerControls(in app: XCUIApplication) {
         for label in [
-            "写真を閉じる", "写真の保存先と情報", "動画の原本を再生", "原本ファイルを共有", "写真を編集", "お気に入りに追加",
+            "写真を閉じる", "写真の保存先と情報", "動画を再生", "原本ファイルを共有", "写真を編集", "お気に入りに追加",
         ] {
             let button = app.buttons[label]
             XCTAssertTrue(button.isEnabled, label)

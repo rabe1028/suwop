@@ -127,6 +127,11 @@ struct PhotoViewer: View {
         }
     }
 
+    /// The next photo is on screen before its playback follows.
+    private var shownMotion: PageMotion? {
+        playback.media?.photo == photos.shown?.id ? playback.motion : nil
+    }
+
     private func showChrome(_ shown: Bool) {
         withAnimation(.easeInOut(duration: 0.2)) { chrome = shown }
     }
@@ -171,6 +176,12 @@ struct PhotoViewer: View {
             VStack(spacing: 8) {
                 if chrome || photos.missing {
                     header.transition(.opacity)
+                }
+                if chrome, let badge = shownMotion?.badge {
+                    PageMotionBadge(playback: playback, title: badge.title, symbol: badge.symbol)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .transition(.opacity)
                 }
                 Spacer(minLength: 0)
                 footer
@@ -253,7 +264,7 @@ private extension PhotoViewer {
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .padding(.horizontal, 16)
             }
-            if model.isBusy {
+            if model.isBusy, !playback.readsOriginals {
                 PhotoOperationStatus(model: model).padding(.horizontal, 12)
             }
             if chrome, !photos.missing, !photos.source.isReview {

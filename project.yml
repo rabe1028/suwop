@@ -246,6 +246,8 @@ targets:
       - path: VRT/Tests/OffscreenWindow.swift
       - path: VRT/Tests/OrdinaryLivePairPlaybackJoinTests.swift
       - path: VRT/Tests/OrganizationPresentationTests.swift
+      - path: VRT/Tests/PageMotionTests.swift
+      - path: VRT/Tests/PageOriginalsTests.swift
       - path: VRT/Tests/PagePlaybackTests.swift
       - path: VRT/Tests/PhotoConditionTests.swift
       - path: VRT/Tests/PhotoDetailRowsTests.swift

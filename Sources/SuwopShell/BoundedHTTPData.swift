@@ -16,6 +16,13 @@ public final class BoundedHTTPData: NSObject, URLSessionDataDelegate, @unchecked
         }
     }
 
+    public typealias DownloadObserver = @Sendable (_ download: UUID, _ received: Int64, _ expected: Int64) -> Void
+
+    /// Follows the downloads of one operation, whichever effect starts them.
+    @TaskLocal public static var downloadObserver: DownloadObserver?
+
+    private let id = UUID()
+    private let observer: DownloadObserver?
     private let lock = NSLock()
     private let limit: Int64
     private let allowRedirects: Bool
@@ -37,6 +44,7 @@ public final class BoundedHTTPData: NSObject, URLSessionDataDelegate, @unchecked
         remaining = limit
         self.allowRedirects = allowRedirects
         self.downloadFile = downloadFile
+        observer = downloadFile == nil ? nil : Self.downloadObserver
     }
 
     public static func load(
@@ -206,11 +214,14 @@ public final class BoundedHTTPData: NSObject, URLSessionDataDelegate, @unchecked
                 bytes.append(data)
             }
             remaining -= Int64(data.count)
+            let received = limit - remaining
+            let expected = response?.expectedContentLength ?? -1
             #if os(macOS)
                 LocalTelemetry.shared?.add(.receivedBytes, data.count)
             #endif
 
             lock.unlock()
+            observer?(id, received, expected)
         } catch {
             result = .failure(error)
             bytes = Data()

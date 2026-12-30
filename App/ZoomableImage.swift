@@ -12,6 +12,11 @@ struct ZoomableImage {
     var liveText: LiveText?
     var isTextHighlighted = false
     var movie: AVPlayer?
+    var live: LivePlayer?
+    /// Read here, because the views below do not observe the player.
+    var isLivePlaying = false
+    /// Nil unless the picture moves while it is held.
+    var pressed: (@MainActor (Bool) -> Void)?
 }
 
 #if os(iOS)
@@ -26,12 +31,15 @@ struct ZoomableImage {
             view.magnified = magnified
             view.display(image, label: label, identifier: identifier)
             view.screen.show(movie)
+            view.live.show(live, isPlaying: isLivePlaying)
+            view.pressed = pressed
             view.text.follow(liveText, isHighlighted: isTextHighlighted)
         }
 
         static func dismantleUIView(_ view: ZoomView, coordinator _: ()) {
             view.text.stop()
             view.screen.show(nil)
+            view.live.show(nil, isPlaying: false)
         }
     }
 
@@ -40,7 +48,13 @@ struct ZoomableImage {
         var zoomed: @MainActor (Bool) -> Void = { _ in }
         var magnified: @MainActor (CGFloat) -> Void = { _ in }
         private(set) lazy var text = PictureText(on: picture)
+        var pressed: (@MainActor (Bool) -> Void)? {
+            didSet { press.isEnabled = pressed != nil }
+        }
+
         let screen = MovieScreen()
+        let live = LiveScreen()
+        private let press = UILongPressGestureRecognizer()
         private let picture = UIImageView()
         private var page = CGSize.zero
         private let shield = ViewerDismissalShield()
@@ -62,8 +76,10 @@ struct ZoomableImage {
             contentInsetAdjustmentBehavior = .never
             decelerationRate = .fast
             addSubview(picture)
-            screen.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            picture.addSubview(screen)
+            for surface in [live.view, screen] {
+                surface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                picture.addSubview(surface)
+            }
             picture.isAccessibilityElement = true
             picture.accessibilityTraits = .image
             picture.accessibilityCustomActions = [
@@ -81,6 +97,11 @@ struct ZoomableImage {
             single.delegate = text
             addGestureRecognizer(double)
             addGestureRecognizer(single)
+            press.addTarget(self, action: #selector(held))
+            press.minimumPressDuration = 0.25
+            press.delegate = text
+            press.isEnabled = false
+            addGestureRecognizer(press)
             shield.attach(to: self)
         }
 
@@ -148,6 +169,14 @@ struct ZoomableImage {
             tapped()
         }
 
+        @objc private func held(_ gesture: UILongPressGestureRecognizer) {
+            switch gesture.state {
+            case .began: pressed?(true)
+            case .ended, .cancelled, .failed: pressed?(false)
+            default: break
+            }
+        }
+
         @objc private func doubleTapped(_ gesture: UITapGestureRecognizer) {
             toggleZoom(at: gesture.location(in: picture))
         }
@@ -203,12 +232,19 @@ struct ZoomableImage {
     }
 
     private struct MagnifiedImage: View {
+        private enum Hold {
+            case still
+            case moved
+        }
+
         let picture: ZoomableImage
         @State private var page = CGSize.zero
         @State private var scale: CGFloat = 1
         @State private var settledScale: CGFloat = 1
         @State private var offset = CGSize.zero
         @State private var settledOffset = CGSize.zero
+        @GestureState private var hold: Hold?
+        @State private var isHeld = false
         @Environment(\.displayScale) private var displayScale
 
         var body: some View {
@@ -228,13 +264,25 @@ struct ZoomableImage {
                             height: settledOffset.height + value.translation.height
                         ), in: size)
                     }.onEnded { _ in settle(in: size) })
+                    .task(id: hold) { await follow(hold) }
+                    .onChange(of: isHeld) { _, isHeld in picture.pressed?(isHeld) }
                     .onTapGesture(count: 2) { toggleZoom(in: size) }
                     .onTapGesture { picture.tapped() }
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 0).updating($hold) { value, hold, _ in
+                            let distance = hypot(value.translation.width, value.translation.height)
+                            hold = hold == .moved || distance > 10 ? .moved : .still
+                        },
+                        isEnabled: picture.pressed != nil
+                    )
                     .overlay {
-                        MovieSurface(movie: picture.movie)
-                            .frame(width: shown(in: size).width, height: shown(in: size).height)
-                            .offset(offset)
-                            .allowsHitTesting(false)
+                        ZStack {
+                            LiveSurface(live: picture.live, isPlaying: picture.isLivePlaying)
+                            MovieSurface(movie: picture.movie)
+                        }
+                        .frame(width: shown(in: size).width, height: shown(in: size).height)
+                        .offset(offset)
+                        .allowsHitTesting(false)
                     }
                     .overlay {
                         PictureText(
@@ -254,6 +302,19 @@ struct ZoomableImage {
             .accessibilityLabel(picture.label)
             .accessibilityIdentifier(picture.identifier)
             .accessibilityAction(named: "拡大・縮小") { toggleZoom(in: page) }
+        }
+
+        /// A long press gesture would keep a double click from the picture.
+        private func follow(_ hold: Hold?) async {
+            switch hold {
+            case .still:
+                try? await Task.sleep(for: .milliseconds(250))
+                if !Task.isCancelled {
+                    isHeld = true
+                }
+            case .moved: break
+            case nil: isHeld = false
+            }
         }
 
         private func toggleZoom(in page: CGSize) {
