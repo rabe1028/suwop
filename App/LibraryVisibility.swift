@@ -4,7 +4,7 @@ import SuwopShell
 extension LibraryModel {
     /// Selection only narrows the Rust-provided physical targets.
     func visibilityHideKeys(in selection: Set<AssetKey>) -> [AssetKey] {
-        appleVisibilityHideKeys.filter { selection.contains($0) }
+        details.hideKeys(in: selection)
     }
 
     func hideOnApple(_ keys: [AssetKey], presentHistory: (@MainActor () -> Void)? = nil) {

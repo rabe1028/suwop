@@ -24,6 +24,15 @@ pub struct PhotoInfo {
     pub move_sources: Vec<GalleryDestinationKey>,
     pub media: Option<PlaybackKind>,
     pub description: String,
+    /// The pixels of the copy that represents the photo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    #[serde(default)]
+    pub copies: Vec<super::PhotoCopy>,
+    #[serde(default)]
+    pub descriptions: Vec<super::PhotoDescription>,
     pub albums: Vec<AlbumKey>,
     pub operation_keys: Vec<AssetKey>,
     pub apple_hide_keys: Vec<AssetKey>,
@@ -118,18 +127,25 @@ fn enable_read_only_previews(
 }
 impl PhotoDetail {
     pub fn read(&self, tx: &ReadTx<'_>, s: &SessionSnapshot, seq: u64) -> Result<PhotoInfo> {
-        let tile = PhotoTiles { ids: vec![self.id] }
-            .read(tx, s, seq)?
-            .tiles
-            .pop()
-            .ok_or(StoreError::Stale)?;
+        let tile = PhotoTiles {
+            ids: vec![self.id],
+            spec: None,
+        }
+        .read(tx, s, seq)?
+        .tiles
+        .pop()
+        .ok_or(StoreError::Stale)?;
         let mut library = library::roster(tx, s)?;
         let mut operation_keys = vec![];
         let mut descriptions = vec![];
+        let mut copies = vec![];
         let mut assets = vec![];
         for m in tx.photo_members(self.id, s.apple_ok)? {
             if m.operable {
                 operation_keys.push(m.asset.key.clone());
+                if let Some(facts) = tx.copy_facts(&m)? {
+                    copies.push((m.asset.key.clone(), facts));
+                }
                 descriptions.extend(m.description);
                 if let Some(scope) = library
                     .snapshots
@@ -149,7 +165,7 @@ impl PhotoDetail {
             &library,
             s.immich.as_ref().map(|(scope, v)| (scope.as_str(), v)),
         )
-        .choices(&photo, &[tile.preview.key]);
+        .choices(&photo, std::slice::from_ref(&tile.preview.key));
         enable_read_only_previews(tx, &mut preview_choices, s, &library.snapshots)?;
         let mut editing_targets =
             crate::editing::targets(&photo, &library.snapshots, &library.apple_scope);
@@ -184,18 +200,8 @@ impl PhotoDetail {
             None,
             Some(self.id),
         )?;
-        let apple_hide_keys = if s.ready && !s.busy && !s.gate.library_blocked {
-            crate::domain::LibrarySnapshot::full_in_scope(
-                &library.snapshots,
-                crate::domain::Provider::Apple,
-                &library.apple_scope,
-            )
-            .into_iter()
-            .flat_map(|scope| scope.assets.iter().map(|asset| asset.key.clone()))
-            .collect()
-        } else {
-            vec![]
-        };
+        let apple_hide_keys = hideable_apple_keys(s, &library);
+        let (width, height) = super::copies::pixels(&copies, &tile.preview.key);
         let raw_gaps = viewer_gaps(tx, s, &photo.assets, &operation_keys)?;
         Ok(PhotoInfo {
             raw_gaps,
@@ -205,14 +211,35 @@ impl PhotoDetail {
             presence: tile.presence,
             preview_choices,
             editing_targets,
-            metadata_targets,
             move_sources,
             description: descriptions.join(" "),
+            width,
+            height,
+            descriptions: super::copies::descriptions(&metadata_targets, &copies),
+            copies: copies.into_iter().map(Into::into).collect(),
+            metadata_targets,
             albums: albums.iter().map(albums::key).collect(),
             operation_keys,
             apple_hide_keys,
         })
     }
+}
+
+fn hideable_apple_keys(
+    s: &SessionSnapshot,
+    library: &crate::privacy::PublishedLibrary,
+) -> Vec<AssetKey> {
+    if !s.ready || s.busy || s.gate.library_blocked {
+        return vec![];
+    }
+    crate::domain::LibrarySnapshot::full_in_scope(
+        &library.snapshots,
+        crate::domain::Provider::Apple,
+        &library.apple_scope,
+    )
+    .into_iter()
+    .flat_map(|scope| scope.assets.iter().map(|asset| asset.key.clone()))
+    .collect()
 }
 
 fn viewer_gaps(

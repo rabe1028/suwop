@@ -1,14 +1,14 @@
 use suwop_core::{
     albums::{AlbumKey, AlbumPermissions},
-    browser::{BrowserOptions, GalleryDestinationKey, PhotoFilter},
-    domain::{Provider, ScanAccess},
+    browser::{BrowserOptions, GalleryDestinationKey, PhotoFilter, PhotoSort},
+    domain::{Presence, Provider, ScanAccess},
     query::*,
     session::SessionSnapshot,
     synthetic,
 };
 use suwop_repository::{CommitError, Upsert, fixture::CatalogFixture};
 type Test = Result<(), Box<dyn std::error::Error>>;
-fn session() -> SessionSnapshot {
+pub(super) fn session() -> SessionSnapshot {
     SessionSnapshot {
         albums: vec![(Provider::Apple, "apple".into(), ScanAccess::Full)].into(),
         current: 7,
@@ -87,6 +87,7 @@ fn check_album_access(c: &Catalog) -> Test {
             key: None,
             after: None,
             limit: 1,
+            sort: None,
         }
         .read(tx, &unverified, 0)?;
         assert_eq!(albums[0].title, "One");
@@ -103,6 +104,27 @@ fn check_album_access(c: &Catalog) -> Test {
     };
     assert_eq!(page(c, &limited, album_spec(false))?.tiles.len(), 2);
     assert!(page(c, &limited, album_spec(true))?.tiles.is_empty());
+    Ok(())
+}
+
+fn check_physical_hits(c: &Catalog) -> Test {
+    let hits = |limit| {
+        c.read(|tx| {
+            SemanticHits {
+                model_key: "fixture".into(),
+                vector: vec![1., 0.],
+                limit,
+                spec: None,
+            }
+            .read(tx, &session(), 0)
+        })
+    };
+    assert!(hits(0).is_err() && hits(101).is_err());
+    assert_eq!(hits(1)?.len(), 1);
+    let all = hits(100)?;
+    assert_eq!(all.len(), 4);
+    assert_eq!(all[0].tile.id, all[2].tile.id);
+    assert_ne!(all[0].asset, all[2].asset);
     Ok(())
 }
 
@@ -178,6 +200,7 @@ fn album_order_picker_and_semantic_results_keep_physical_keys() -> Test {
             key: None,
             after: None,
             limit: 200,
+            sort: None,
         }
         .read(tx, &s, 0)?;
         assert_eq!(
@@ -191,23 +214,9 @@ fn album_order_picker_and_semantic_results_keep_physical_keys() -> Test {
         let info = PhotoDetail { id: 1 }.read(tx, &s, 0)?;
         assert_eq!(info.albums, [album_key()]);
         assert_eq!(info.members.len(), 2);
-        let hits = |limit| {
-            SemanticHits {
-                model_key: "fixture".into(),
-                vector: vec![1., 0.],
-                limit,
-            }
-            .read(tx, &s, 0)
-        };
-        assert!(hits(0).is_err() && hits(101).is_err());
-        assert_eq!(hits(1)?.len(), 1);
-        let all = hits(100)?;
-        assert_eq!(all.len(), 4);
-        assert_eq!(all[0].tile.id, all[2].tile.id);
-        assert_ne!(all[0].asset, all[2].asset);
         Ok(())
     })?;
-    Ok(())
+    check_physical_hits(&c)
 }
 #[test]
 fn closed_gate_removes_apple_only_fields_and_text() -> Test {
@@ -270,6 +279,7 @@ fn closed_gate_removes_apple_only_fields_and_text() -> Test {
             model_key: "fixture".into(),
             vector: vec![1., 0.],
             limit: 3,
+            spec: None,
         }
         .read(tx, &closed, 0)?;
         assert_eq!(hits.len(), 1);
@@ -304,6 +314,60 @@ fn closed_gate_removes_apple_only_fields_and_text() -> Test {
         );
         Ok(())
     })?;
+    Ok(())
+}
+#[test]
+fn another_filter_keeps_only_the_selected_photos_it_shows() -> Test {
+    let c = Catalog::open_temp()?;
+    let mut batch = synthetic::gallery_batch(0, 5);
+    for (place, asset) in batch.iter_mut().enumerate() {
+        asset.is_favorite = place < 2;
+    }
+    c.write(|tx| {
+        tx.set_apple_gate(true)?;
+        let scope = tx.scope(Provider::Apple, "apple")?;
+        tx.upsert_assets(scope, &batch, Upsert::Verified)
+    })?;
+    let s = session();
+    let ids = |filter, selected: bool| -> Result<Vec<i64>, Box<dyn std::error::Error>> {
+        let spec = BrowserOptions {
+            filter,
+            ..Default::default()
+        };
+        let tiles = page(&c, &s, spec)?.tiles;
+        Ok(tiles
+            .iter()
+            .filter(|t| t.selected || !selected)
+            .map(|t| t.id)
+            .collect())
+    };
+    let keep = |filter| {
+        SelectionWrite::KeepShown {
+            spec: BrowserOptions {
+                filter,
+                ..Default::default()
+            },
+        }
+        .apply(&c, &s)
+    };
+    let favorites = ids(PhotoFilter::Favorites, false)?;
+    let mut all = ids(PhotoFilter::All, false)?;
+    all.retain(|id| !favorites.contains(id));
+    SelectionWrite::Select {
+        ids: vec![favorites[0], all[0]],
+        selected: true,
+    }
+    .apply(&c, &s)?;
+    assert_eq!(ids(PhotoFilter::All, true)?.len(), 2);
+
+    keep(PhotoFilter::Favorites)?;
+    assert_eq!(ids(PhotoFilter::All, true)?, [favorites[0]]);
+
+    keep(PhotoFilter::All)?;
+    assert_eq!(ids(PhotoFilter::All, true)?, [favorites[0]]);
+
+    keep(PhotoFilter::Videos)?;
+    assert_eq!(ids(PhotoFilter::All, true)?, [0_i64; 0]);
     Ok(())
 }
 #[test]
@@ -646,7 +710,8 @@ fn page_limits_reject_zero_and_overflow() -> Test {
                 Albums {
                     key: None,
                     limit,
-                    after: None
+                    after: None,
+                    sort: None,
                 }
                 .read(tx, &s, 0)
                 .is_err()
@@ -863,7 +928,8 @@ fn album_ordering_seeks_one_overlapping_page_of_physical_members() -> Test {
             Albums {
                 key: Some(absent),
                 after: None,
-                limit: 1
+                limit: 1,
+                sort: None,
             }
             .read(tx, &session(), 0)?
             .is_empty()
@@ -1129,5 +1195,145 @@ fn apple_metadata_readback_preserves_competing_write_and_privacy_fences() -> Tes
     assert!(!c.read(|tx| tx.can_present(key, true))?);
     c.write(|tx| tx.release_metadata_hold(&op.id, rev))?;
     assert!(!c.read(|tx| tx.can_present(key, true))?);
+    Ok(())
+}
+
+fn library_with_ties_and_undated_photos() -> Result<std::sync::Arc<Catalog>, CommitError> {
+    let mut data = synthetic::generate(246, 200);
+    data.snapshots.truncate(2);
+    for snapshot in &mut data.snapshots {
+        for (asset, order) in snapshot.assets.iter_mut().zip(0_u32..) {
+            asset.captured_at =
+                (order % 7 != 0).then(|| 1_700_000_000. + f64::from(order / 3) * 40_000.);
+        }
+    }
+    let members: Vec<_> = data.snapshots[0]
+        .assets
+        .iter()
+        .step_by(5)
+        .map(|asset| asset.key.asset_id.clone())
+        .collect();
+    let mut fixture = CatalogFixture::new();
+    for snapshot in data.snapshots {
+        fixture = fixture.snapshot(snapshot);
+    }
+    let catalog = fixture.build()?;
+    catalog.write(|tx| {
+        let scope = tx.scope(Provider::Apple, "apple")?;
+        tx.put_album_scope(scope, ScanAccess::Full, &Vec::<String>::new())?;
+        let add = AlbumPermissions {
+            add: true,
+            ..Default::default()
+        };
+        let album = tx.put_album(scope, "a", 0, "One", &add)?;
+        tx.put_members(album, 0, &members)
+    })?;
+    Ok(catalog)
+}
+
+fn every_window() -> Vec<BrowserOptions> {
+    let filters = [
+        PhotoFilter::All,
+        PhotoFilter::Favorites,
+        PhotoFilter::Photos,
+        PhotoFilter::Raw,
+    ];
+    let mut windows = vec![album_spec(true), album_spec(false)];
+    for sort in [PhotoSort::Newest, PhotoSort::Oldest, PhotoSort::Name] {
+        for filter in filters {
+            for query in ["", "IMG", "2023年", "11月", "RAW", "immich", "One"] {
+                windows.push(BrowserOptions {
+                    sort,
+                    filter,
+                    query: query.into(),
+                    ..Default::default()
+                });
+            }
+        }
+        windows.push(BrowserOptions {
+            sort,
+            query: "2023年".into(),
+            ..album_spec(true)
+        });
+        windows.push(BrowserOptions {
+            sort,
+            presence: Some(Presence::AppleOnly),
+            ..Default::default()
+        });
+    }
+    windows
+}
+
+#[test]
+fn a_window_opens_with_the_photos_that_a_walk_finds() -> Test {
+    let catalog = library_with_ties_and_undated_photos()?;
+    for apple_ok in [true, false] {
+        let session = SessionSnapshot {
+            apple_ok,
+            ..session()
+        };
+        let mut found = 0;
+        for spec in every_window() {
+            let grouping = Grouping::All;
+            let sections = DateSections {
+                after: None,
+                grouping,
+                limit: 16,
+                spec: spec.clone(),
+            };
+            catalog.snapshot(|tx, seq| {
+                let start = |page: SectionPage| {
+                    let first = page.sections.into_iter().next();
+                    first.map(|section| (section.count, section.start.id, section.start.ordinal))
+                };
+                let walked = start(sections.read(tx, &session, seq.0)?);
+                let opened = start(sections.opening(tx, &session, seq.0)?);
+                let layout = GalleryLayout {
+                    grouping,
+                    spec: spec.clone(),
+                }
+                .read(tx, &session, seq.0)?;
+                assert_eq!(opened, walked, "{spec:?}");
+                assert_eq!(
+                    layout.total,
+                    walked.map_or(0, |(count, ..)| count),
+                    "{spec:?}"
+                );
+                assert_eq!(layout.sections, u32::from(walked.is_some()), "{spec:?}");
+                found += usize::from(walked.is_some());
+                Ok(())
+            })?;
+        }
+        assert!(found > 40, "{apple_ok} {found}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_viewer_finds_the_place_of_every_photo() -> Test {
+    let catalog = library_with_ties_and_undated_photos()?;
+    for sort in [PhotoSort::Newest, PhotoSort::Oldest, PhotoSort::Name] {
+        let spec = BrowserOptions {
+            sort,
+            ..Default::default()
+        };
+        let tiles = page(&catalog, &session(), spec.clone())?.tiles;
+        assert!(tiles.iter().any(|tile| tile.cursor.instant.is_none()));
+        for (tile, index) in tiles.into_iter().zip(0..) {
+            let anchor = ViewerAnchor {
+                key: tile.preview.key,
+                spec: spec.clone(),
+                grouping: Grouping::All,
+            };
+            let found = catalog.snapshot(|tx, seq| anchor.read(tx, &session(), seq.0))?;
+            let place = found
+                .position
+                .map(|position| (position.section, position.index));
+            assert_eq!(place, Some((None, index)), "{sort:?}");
+            let cursor = found.cursor.ok_or("no cursor")?;
+            assert_eq!(cursor.id, tile.id);
+            assert_eq!(cursor.instant, tile.cursor.instant);
+        }
+    }
     Ok(())
 }

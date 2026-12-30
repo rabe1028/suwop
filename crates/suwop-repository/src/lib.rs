@@ -1,15 +1,19 @@
 pub mod analysis_store;
 pub mod browse;
 pub mod organization;
-pub use suwop_domain::model;
-pub use suwop_domain::unify;
+pub mod search;
+pub use suwop_domain::{folding, insight, metadata, model, unify};
 
 mod assets;
 mod changes;
+pub mod choice;
 mod copy;
 mod epoch;
+pub mod facets;
+pub mod facts;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixture;
+mod intake;
 mod materialize;
 mod operable;
 mod past;

@@ -6,6 +6,7 @@ use crate::{
         TransferIntent, TransferPhase, TransferReceipt,
     },
     immich::{Asset, Session},
+    metadata::AssetMetadataEntry,
     provider::{
         Ability, AmazonBackend, AppleBackend, CatalogListing, CreatedCopies, DeletionOutcome,
         ExportRequest, ImmichBackend, ImportRequest, ListRequest, ListResult, OriginalImport,
@@ -341,6 +342,9 @@ impl Runtime<'_> {
                 }
             };
         }
+        if let Event::Refresh { time_zone, .. } = &event {
+            self.date_photos(time_zone.as_deref())?;
+        }
         self.revisions
             .load_event(&self.catalog, &mut self.records, &event)
             .map_err(|_| crate::journal_store::ERROR)?;
@@ -611,7 +615,9 @@ impl Runtime<'_> {
             event @ (Event::HideApple { .. }
             | Event::UnhideApple { .. }
             | Event::InspectAppleVisibility { .. }) => self.execute_visibility_event(event),
-            Event::Refresh { permission, now } => Box::pin(async move {
+            Event::Refresh {
+                permission, now, ..
+            } => Box::pin(async move {
                 self.refresh(permission, now).await?;
                 Ok("一覧を更新しました。".into())
             }),
@@ -878,6 +884,15 @@ impl Runtime<'_> {
             self.workspace.as_deref().ok_or("作業領域がありません。")?
         ))
     }
+    fn date_photos(&self, zone: Option<&str>) -> Result<(), String> {
+        let Some(zone) = zone else {
+            return Ok(());
+        };
+        self.catalog
+            .set_timeline_zone(zone)
+            .map_err(|e| crate::journal_store::failure(&self.access, e))
+    }
+
     async fn refresh(&mut self, permission: bool, now: f64) -> Result<(), String> {
         self.check_content_generation(&[])?;
         self.begin_refresh()?;
@@ -1017,7 +1032,8 @@ impl Runtime<'_> {
                 };
                 self.check_content_generation(&[])?;
                 live |= self.stage_live_page(scan, &page)?;
-                self.hydrate_immich(session, now, &page, scan, &mut completed)
+                let facts = pages.take_facts();
+                self.hydrate_immich(session, now, &page, facts, scan, &mut completed)
                     .await?;
             }
             if live {
@@ -1119,10 +1135,12 @@ impl Runtime<'_> {
         session: &Session,
         now: f64,
         assets: &[Asset],
+        mut facts: crate::immich::facts::ListedFacts,
         scan: suwop_repository::ScanId,
         count: &mut usize,
     ) -> Result<(), String> {
         let mut records = Vec::new();
+        let mut described = Vec::new();
         let mut completed = *count;
         let proofs = self.ordinary_selected.clone();
 
@@ -1136,7 +1154,18 @@ impl Runtime<'_> {
                 self.check_content_generation(&[])?;
                 let record = result?;
                 completed += 1;
-                if let Some((record, proof)) = record {
+                if let Some((record, proof, keywords)) = record {
+                    if proof.is_none()
+                        && let Some(mut metadata) = facts.remove(&record.key.asset_id)
+                    {
+                        if metadata.keywords.is_none() {
+                            metadata.keywords = keywords;
+                        }
+                        described.push(AssetMetadataEntry {
+                            key: record.key.clone(),
+                            metadata,
+                        });
+                    }
                     records.push(record);
                     if let Some(proof) = proof {
                         proofs
@@ -1147,9 +1176,14 @@ impl Runtime<'_> {
                 if completed == 32 || completed == *count + assets.len() {
                     self.check_content_generation(&[])?;
                     self.catalog
-                        .write(|tx| tx.scan_batch(scan, &records, &[]))
+                        .write(|tx| {
+                            tx.scan_batch(scan, &records, &[])?;
+                            tx.keep_known_words(&mut described)?;
+                            tx.put_metadata(&described)
+                        })
                         .map_err(|_| STORAGE_ERROR)?;
                     records.clear();
+                    described.clear();
                     self.access.grant(&LibrarySnapshot {
                         provider: Provider::Immich,
                         scope: session.scope.clone(),
@@ -1188,6 +1222,7 @@ impl Runtime<'_> {
         Option<(
             StoredAsset,
             Option<crate::ordinary_selected::VerifiedPresentation>,
+            Option<Vec<String>>,
         )>,
         String,
     > {
@@ -1204,7 +1239,7 @@ impl Runtime<'_> {
             return Ok(self
                 .selected_candidate(session, &key)
                 .await
-                .map(|proof| (proof.asset.clone(), Some(proof))));
+                .map(|proof| (proof.asset.clone(), Some(proof), None)));
         }
         let tracked = visibility
             .iter()
@@ -1238,8 +1273,9 @@ impl Runtime<'_> {
                 return Ok(None);
             }
         }
-        let record = crate::provider::hydrate_immich(session, &self.read_io(), asset).await?;
-        Ok(Some((record, None)))
+        let (record, keywords) =
+            crate::provider::hydrate_immich(session, &self.read_io(), asset).await?;
+        Ok(Some((record, None, keywords)))
     }
     fn visibility(
         &self,

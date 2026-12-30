@@ -131,6 +131,7 @@ impl RawDiagnosis {
                     burst: false,
                     shared: false,
                     live: false,
+                    metadata: None,
                 };
                 let id = if after && self.fault == RawFault::AlbumDrift {
                     "other-album"

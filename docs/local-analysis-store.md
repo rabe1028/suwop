@@ -22,7 +22,8 @@ recreates the index from the preserved catalog and original sources.
 ## Data separation
 
 - The catalog keeps operation records in `journal` and transfer receipts in
-  `receipt`. The indexed `asset.analysis_id` links eligible rows to jobs.
+  `receipt`. The indexed `asset.analysis_id` and
+  `analysis_revision` link rows to jobs; `analysis_ready` marks the eligible ones.
   Workers load a bounded batch of source records through the catalog. The
   current provider, scope, native identifier, revision, eligibility and connection
   are checked together before the native adapter can use an inference input.
@@ -132,10 +133,15 @@ once no jobs reference it. This handles same-revision photos returning after a
 startup availability refresh without accumulating another index on every launch.
 Cleanup shares the analysis lock with publication, drops at most one shard per
 checkpoint, and removes its vectors and manifest entry together. A shard with any
-job reference is retained.
+job reference is retained. Obsolete jobs without a shard are deleted after that,
+up to 512 per checkpoint, and take their vectors out of shards that remain.
 
-`analysis_asset_keys` retains source identity for obsolete jobs that still
-reference a shard. A complete, timestamped scan for the matching scope can
+Before it retires, the worker truncates the write-ahead log of the catalog, which
+otherwise keeps its largest size (up to 64 MB) on disk. It never waits for a reader
+or a writer; a later idle moment retries.
+
+Obsolete jobs that still reference a shard keep the scope and the identity of
+their source. A complete, timestamped scan for the matching scope can
 detach those references after removal or a revision change. A limited scan
-cannot confirm removal. Reclaiming derived data never authorizes deletion of a
+cannot confirm removal. Removing a connection detaches them at once. Reclaiming derived data never authorizes deletion of a
 photo original. Published vectors are stored in `index_vectors`.

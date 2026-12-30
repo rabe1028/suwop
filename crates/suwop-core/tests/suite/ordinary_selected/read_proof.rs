@@ -273,6 +273,7 @@ impl ReadShell {
             Event::Refresh {
                 permission: false,
                 now: 1_800_000_000.0,
+                time_zone: None,
             },
         )
     }
@@ -365,6 +366,7 @@ fn gallery_browse_keeps_the_selected_image_but_refresh_releases_it() -> Result<(
     let effects = c.process_event(Event::Refresh {
         permission: false,
         now: 1_800_000_000.0,
+        time_zone: None,
     });
     assert_eq!(
         c.view().ordinary_selected_images,
@@ -905,6 +907,7 @@ fn security_change_while_scan_persist_pending_cannot_adopt_own_finished_epoch() 
     let mut effects = c.process_event(Event::Refresh {
         permission: false,
         now: 1_800_000_000.0,
+        time_zone: None,
     });
     let mut held = loop {
         let Effect::Io(mut request) = effects.remove(0);
@@ -1340,6 +1343,7 @@ fn held_scan_metadata_cannot_admit_after_new_canonical_b_membership() -> Result<
     let mut effects = c.process_event(Event::Refresh {
         permission: false,
         now: 1_800_000_000.0,
+        time_zone: None,
     });
     let mut held = loop {
         let Effect::Io(mut request) = effects.remove(0);
@@ -1444,6 +1448,7 @@ fn protection_committed_after_refresh_before_publication_blocks_stale_results() 
         Event::Refresh {
             permission: false,
             now: 1_800_000_000.0,
+            time_zone: None,
         },
         &mut model,
     );

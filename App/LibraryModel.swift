@@ -9,19 +9,18 @@ import SwiftUI
     @Published var query: LibraryQuery?
     @Published var catalogSeq: Int64 = -1
     @Published var gallery: PhotoWindow?
+    @Published var libraryBrowse = LibraryBrowse()
+    var browseSettings: UserDefaults?
     @Published var selection = SelectionCounts(assets: 0, photos: 0)
     @Published var libraryInfo: LibraryInfo?
-    @Published var albums: [AlbumSummary] = []
-    @Published var receipts: [ReceiptSummary] = []
     @Published var transferTargets: [TransferTarget] = []
     @Published var history = LibraryHistory()
     var historyRequests: [HistoryFamily: UUID] = [:]
-    var trashRequest: UUID?
-    @Published var detail: SuwopShell.PhotoInfo?
-    let galleryNavigation = GalleryNavigation()
+    @Published var details = PhotoDetails()
     var registry = WindowRegistry()
     var refreshReads: Task<Void, Never>?
     var galleryRequest: GalleryLayout?
+    var galleryScene: UUID?
     var grouping: Grouping = .all
     private var effectViewVersion: String?
     @Published var errorMessage: String?
@@ -45,6 +44,7 @@ import SwiftUI
     private var enqueuedHistoryNotice = false
     var appleHistoryEnabled = (try? CoreBridge.utility(29, input: .null).decode(Bool.self)) == true
     let automaticIndex = AutomaticIndex()
+    let choice = PhotoChoice()
     var copiesNeedRefresh = false
     @Published private(set) var work: Task<Void, Never>? {
         didSet { automaticIndex.schedule(self) }
@@ -60,6 +60,7 @@ import SwiftUI
     @Published private(set) var gallerySelectionPending = false
     private var gallerySelectionSequence: UInt64 = 0
     var previewWork: Task<Void, Never>?
+    var opening: Task<Void, Never>?
     private var browseGeneration: UInt64 = 0
     var preservingDiagnostic = false
     private var publishedRevision: UInt64 = 0
@@ -67,7 +68,8 @@ import SwiftUI
     var pendingInitialization = false
     var deferredRefreshes = LibraryDeferredRefreshes()
     var pendingConnectionEvents: [[String: JSONValue]] = []
-    private(set) var albumsRequested = false
+    var albumsRequested = false
+    var failsQuietly = false
     let thumbnails = NSCache<NSString, PlatformImage>()
     let previews = NSCache<NSString, PlatformImage>()
     let thumbnailLoads = ImageLoadQueue(width: 8)
@@ -82,7 +84,8 @@ import SwiftUI
     var makeOperationID: @MainActor () -> String = { UUID().uuidString }
     var beforeAppleChange: (@MainActor () throws -> Void)?
     var beforeGallerySelection: (@MainActor () throws -> Void)?
-    var fetchThumbnail: @MainActor (LibraryModel, AssetKey, Bool) async throws -> PlatformImage = loadShellThumbnail
+    var fetchThumbnail: @MainActor (LibraryModel, AssetKey, Bool, PhotoFraming) async throws
+        -> PlatformImage = loadShellThumbnail
     var validateImageRevision: @MainActor (LibraryModel, AssetKey, ContentPresentationContext?, String?) async throws
         -> String? = validateShellImageRevision
     var cachedImage: @MainActor (AssetKey, NSString, NSCache<NSString, PlatformImage>) -> PlatformImage? = cachedRaster
@@ -95,7 +98,7 @@ import SwiftUI
             started = true
             cachedImage = { key, _, _ in images[key] }
             validateImageRevision = { _, _, _, revision in revision }
-            fetchThumbnail = { _, key, _ in
+            fetchThumbnail = { _, key, _, _ in
                 guard let image = images[key] else { throw CancellationError() }
                 return image
             }
@@ -115,7 +118,7 @@ import SwiftUI
             semanticSearch?.library = self
             self.executeEffect = { operation, _ in try await executeEffect(operation) }
             if let thumbnailEffect {
-                fetchThumbnail = { _, key, preview in try await thumbnailEffect(key, preview) }
+                fetchThumbnail = { _, key, preview, _ in try await thumbnailEffect(key, preview) }
             }
             validateImageRevision = { _, key, _, revision in
                 try await runtime.ordinaryContentRevision(
@@ -144,7 +147,7 @@ import SwiftUI
             shell.runtime = runtime
             appleAuthorization = initialAppleAuthorization
             if let thumbnailEffect {
-                fetchThumbnail = { _, key, preview in try await thumbnailEffect(key, preview) }
+                fetchThumbnail = { _, key, preview, _ in try await thumbnailEffect(key, preview) }
             }
             let sessionExecute = sessionExecuteEffect ?? executeEffect
             let sessionExecutor: AppleShell.SessionExecutor = { _, operation, context in
@@ -180,6 +183,7 @@ import SwiftUI
             nativeShell.runtime = runtime
             shell = nativeShell
             semanticSearch = .connected(to: nativeShell, library: self)
+            rememberBrowsing(in: .standard)
             installEffectExecutor { operation, context in
                 try await nativeShell.execute(operation, context: context)
             }
@@ -216,7 +220,7 @@ import SwiftUI
         appleAuthorization = authorization
         guard assetsChanged else {
             if albumsRequested {
-                refreshAlbums()
+                refreshAlbums(quietly: deferredRefreshes.quietAlbums)
             }
             return
         }
@@ -240,20 +244,11 @@ import SwiftUI
         }
         shell?.invalidateContentPresentations()
         invalidateThumbnails()
-        detail = nil
+        details.withdraw()
         if !sameFull {
             redactErrorAfterAccessChange()
         }
         notifyPhotoChange()
-    }
-
-    func refreshAlbums(preservingError: Bool = true) {
-        albumsRequested = true
-        if isBusy {
-            deferredRefreshes.albums = true
-        } else {
-            send(["type": .string("refreshAlbums")], preservingError: preservingError)
-        }
     }
 
     func browse(_ options: BrowserOptions) {
@@ -320,6 +315,7 @@ extension LibraryModel {
     func send(
         _ event: [String: JSONValue],
         preservingError: Bool = false,
+        quietly: Bool = false,
         confirmationSceneID: String? = nil,
         completion: (@MainActor (Bool) -> Void)? = nil
     ) {
@@ -332,6 +328,7 @@ extension LibraryModel {
                 deferredRefreshes.afterTrash || deferredRefreshes.verifyingFullNotice
         )
         deferredRefreshes.afterTrash = false
+        failsQuietly = quietly
         if !preservingError {
             errorMessage = nil
         }
@@ -339,6 +336,7 @@ extension LibraryModel {
         work = Task {
             defer {
                 preservingDiagnostic = false
+                failsQuietly = false
                 deferredRefreshes.verifyingFullNotice = false
                 work = nil
                 resumeDeferredWork()
@@ -351,7 +349,7 @@ extension LibraryModel {
                 try await resolveRequests(requests, context: presentationContext)
                 completion?(view?.error == nil)
             } catch {
-                if !preservingError || errorMessage == nil {
+                if !quietly, !preservingError || errorMessage == nil {
                     errorMessage = error.userFacingMessage
                 }
                 completion?(false)
@@ -390,7 +388,7 @@ extension LibraryModel {
             if !preservingDiagnostic {
                 redactErrorAfterAccessChange()
             }
-            detail = nil
+            details.withdraw()
         }
         if view?.protectedView.generation != snapshot.view.protectedView.generation {
             shell?.invalidateProtectedPresentations()
@@ -398,13 +396,14 @@ extension LibraryModel {
         ordinaryLivePairImages.receive(snapshot)
         let previousError = view?.error
         view = snapshot.view
+        describeAgain()
         updateWindows(snapshot)
         protection.receive(snapshot)
         immichLocked.receive(snapshot)
         immichArchive.receive(snapshot)
         ordinarySelected.receive(snapshot)
         shell?.ordinaryLivePairEffects.reconcile(snapshot.view.ordinaryLivePairs)
-        if let failure = view?.error, failure != previousError, errorMessage == nil {
+        if let failure = view?.error, failure != previousError, errorMessage == nil, !failsQuietly {
             errorMessage = failure
         }
     }
@@ -442,6 +441,29 @@ private extension LibraryModel {
         }
     }
 
+    func retirePresentation(at revision: UInt64) {
+        browseWork?.cancel()
+        gallerySelectionWork?.cancel()
+        organizationNavigationWork?.cancel()
+        previewWork?.cancel()
+        publishedRevision = max(publishedRevision, revision)
+        refreshReads?.cancel()
+        resetWindows()
+        view = nil
+        progress.value = nil
+        effectViewVersion = nil
+        retireSessionPresentations(at: revision)
+    }
+
+    func releaseAppleBarriers(_ barriers: Set<UUID>) {
+        for token in barriers {
+            shell?.presentationEpoch.resumeContentAdmission(token)
+            appleAuthorizationBarriers.remove(token)
+        }
+    }
+}
+
+extension LibraryModel {
     func recoverRuntime(after revision: UInt64, error: BridgeRuntimeRetired) async {
         guard runtimeRecovery == .idle, let runtime, let executeEffect else { return }
         runtimeRecovery = .opening
@@ -483,6 +505,7 @@ private extension LibraryModel {
                 } else {
                     notifyPhotoChange()
                 }
+                browse(libraryBrowse.options)
                 runtimeSceneEpoch &+= 1
                 errorMessage = error.userFacingMessage
             } catch {
@@ -492,29 +515,6 @@ private extension LibraryModel {
         }
     }
 
-    func retirePresentation(at revision: UInt64) {
-        browseWork?.cancel()
-        gallerySelectionWork?.cancel()
-        organizationNavigationWork?.cancel()
-        previewWork?.cancel()
-        publishedRevision = max(publishedRevision, revision)
-        refreshReads?.cancel()
-        resetWindows()
-        view = nil
-        progress.value = nil
-        effectViewVersion = nil
-        retireSessionPresentations(at: revision)
-    }
-
-    func releaseAppleBarriers(_ barriers: Set<UUID>) {
-        for token in barriers {
-            shell?.presentationEpoch.resumeContentAdmission(token)
-            appleAuthorizationBarriers.remove(token)
-        }
-    }
-}
-
-extension LibraryModel {
     func resolveRequests(
         _ initial: [EffectRequest], context: ContentPresentationContext?, publishing: Bool = true
     ) async throws {

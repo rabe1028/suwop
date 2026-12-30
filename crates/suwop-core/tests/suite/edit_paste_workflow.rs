@@ -484,6 +484,7 @@ fn rejected_pre_submit_save_leaves_no_pending_row_after_a_fresh_scan() -> Result
         Event::Refresh {
             permission: false,
             now: 1.0,
+            time_zone: None,
         },
     )?;
     assert_eq!(core.view().state.snapshots[0].access, ScanAccess::Full);

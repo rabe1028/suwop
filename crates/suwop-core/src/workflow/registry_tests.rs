@@ -325,6 +325,7 @@ fn deletable_photo(key: &AssetKey) -> crate::domain::AppleFacts {
         burst: false,
         shared: false,
         live: false,
+        metadata: None,
     }
 }
 

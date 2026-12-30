@@ -1,11 +1,31 @@
+mod common;
+mod names;
+mod nearest;
+mod totals;
+pub use common::{CommonAlbum, CommonFacet};
+pub use totals::Survey;
+
 use crate::operable::operable;
 use crate::{
     PresenceClass, ReadTx, Result, ScopeFlags, StoreError, WriteTx, assets,
+    choice::Choice,
+    materialize::zone,
     model::{AssetKey, Presence, Provider},
     presence,
+    search::{self, Columns, Term},
 };
 use rusqlite::{OptionalExtension, params_from_iter, types::Value};
 use std::fmt::Write;
+use suwop_domain::timeline::day;
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Order {
+    #[default]
+    Taken,
+    /// The time of addition then also dates the sections. Unknown times come last.
+    Added,
+    Name,
+}
 
 #[derive(Debug, Default)]
 pub struct Criteria {
@@ -14,13 +34,16 @@ pub struct Criteria {
     pub current: u64,
     pub full: u64,
     pub descending: bool,
-    pub by_name: bool,
+    pub order: Order,
+    /// Newest first or not, instead of the order of the album.
+    pub album_newest_first: Option<bool>,
     pub divisor: i32,
     pub require: u8,
     pub exclude: u8,
     pub provider: Option<Provider>,
     pub destination: Option<(Provider, String)>,
-    pub tokens: Vec<String>,
+    pub terms: Vec<Term>,
+    pub choices: Vec<Choice>,
     pub allowed: Option<Vec<Presence>>,
 }
 
@@ -31,8 +54,22 @@ impl Criteria {
             && self.exclude == 0
             && self.provider.is_none()
             && self.destination.is_none()
-            && self.tokens.is_empty()
+            && self.terms.is_empty()
+            && self.choices.is_empty()
             && self.allowed.is_none()
+    }
+
+    fn by_name(&self) -> bool {
+        self.order == Order::Name
+    }
+
+    /// The column that orders and dates a window, unless it goes by name.
+    fn instant(&self) -> &'static str {
+        match (self.order, self.apple_ok) {
+            (Order::Taken | Order::Name, _) => "sort_instant",
+            (Order::Added, true) => "added",
+            (Order::Added, false) => "ungated_added",
+        }
     }
 }
 
@@ -58,12 +95,18 @@ pub struct Tile {
 }
 
 impl crate::Catalog {
+    /// Days begin at midnight in this zone. One commit dates every photo, so readers
+    /// keep the previous days until all of the new ones are there.
+    /// A zone the device knows but this build does not leaves the days as they are.
     pub fn set_timeline_zone(&self, zone: &str) -> std::result::Result<(), crate::CommitError> {
-        let mut after = 0;
-        if self.write(|tx| tx.timeline_zone(zone))?.value {
-            while let Some(pk) = self.write(|tx| tx.refresh_dates(after))?.value {
-                after = pk;
-            }
+        let current = self.read(|tx| tx.kv::<String>(crate::materialize::ZONE))?;
+        let zone = match zone.parse::<chrono_tz::Tz>() {
+            Ok(zone) => zone,
+            Err(_) if current.is_some() => return Ok(()),
+            Err(_) => chrono_tz::UTC,
+        };
+        if current.is_none_or(|current| current.value != zone.name()) {
+            self.write(|tx| tx.date_photos(zone))?;
         }
         Ok(())
     }
@@ -72,34 +115,19 @@ impl WriteTx<'_> {
     pub fn set_description(&mut self, key: &AssetKey, text: Option<&str>) -> Result<()> {
         let pk = assets::lookup(self.db, key)?.ok_or(StoreError::Stale)?;
         self.touch_old(pk)?;
-        self.db.execute(
-            "UPDATE asset SET description=? WHERE pk=?",
-            params![text, pk],
-        )?;
-        Ok(())
-    }
-    fn timeline_zone(&mut self, zone: &str) -> Result<bool> {
-        let tz: chrono_tz::Tz = zone.parse().map_err(|_| StoreError::Invalid)?;
-        if crate::materialize::zone(self.db)? != tz {
+        if let Some(text) = text {
             self.db.execute(
-                "INSERT OR REPLACE INTO kv(key,body) VALUES('timeline.zone',?)",
-                [serde_json::to_string(zone)?],
+                "INSERT OR REPLACE INTO app_description SELECT analysis_id,scope_id,?
+                 FROM asset WHERE pk=? AND analysis_id IS NOT NULL",
+                params![text, pk],
             )?;
-            self.changes.layout = true;
-            return Ok(true);
+        } else {
+            self.db.execute(
+                "DELETE FROM app_description WHERE asset=(SELECT analysis_id FROM asset WHERE pk=?)",
+                [pk],
+            )?;
         }
-        Ok(false)
-    }
-    fn refresh_dates(&mut self, after: i64) -> Result<Option<i64>> {
-        let ids = self
-            .db
-            .prepare_cached("SELECT pk FROM asset WHERE pk>? ORDER BY pk LIMIT 256")?
-            .query_map([after], |r| r.get::<_, i64>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        for &pk in &ids {
-            self.touch_old(pk)?;
-        }
-        Ok(ids.last().copied())
+        Ok(())
     }
 }
 
@@ -137,6 +165,8 @@ pub struct Browse<'a> {
     predicate: String,
     args: Vec<Value>,
     scanning: bool,
+    /// The ids of the photos, once they are known.
+    settled: Option<String>,
     witnessed: std::cell::OnceCell<bool>,
 }
 impl ReadTx<'_> {
@@ -207,21 +237,20 @@ impl ReadTx<'_> {
             };
             let _ = write!(predicate, " AND (scope_mask&{mask})<>0");
         }
-        if !criteria.tokens.is_empty() {
-            predicate.push_str(" AND EXISTS(SELECT 1 FROM photo_text WHERE photo_id=photo.id");
-            let text = if criteria.apple_ok {
-                "text"
-            } else {
-                "coalesce(ungated_text,text)"
-            };
-            for token in &criteria.tokens {
-                let _ = write!(predicate, " AND instr({text},?)>0");
-                args.push(Value::Text(token.clone()));
-            }
-            predicate.push(')');
+        let columns = Columns {
+            open: criteria.apple_ok,
+            scopes: &flags,
+        };
+        for choice in &criteria.choices {
+            let _ = write!(predicate, " AND {}", choice.predicate(criteria.apple_ok));
         }
+        predicate.push_str(&search::predicate(&criteria.terms, &columns, &mut args));
         let scanning=!criteria.apple_ok && self.db.query_row("SELECT EXISTS(SELECT 1 FROM scan_seen x JOIN scope s ON s.id=x.scope_id WHERE s.provider=0)",[],|r|r.get::<_,bool>(0))?;
-        if scanning && self.fresh_apple_scan && criteria.unfiltered() && !criteria.by_name {
+        if scanning
+            && self.fresh_apple_scan
+            && criteria.unfiltered()
+            && criteria.order == Order::Taken
+        {
             // Seeking past a page must not probe scan_seen for every skipped row.
             // Tiles and detail still check their exact preview independently.
             predicate.clear();
@@ -233,6 +262,7 @@ impl ReadTx<'_> {
         }
         Ok(Browse {
             scanning,
+            settled: None,
             witnessed: std::cell::OnceCell::new(),
             tx: self,
             criteria,
@@ -251,7 +281,7 @@ impl Browse<'_> {
     pub fn whole_timeline(&self) -> bool {
         let c = &self.criteria;
         c.divisor == 0
-            && !c.by_name
+            && c.order == Order::Taken
             && c.unfiltered()
             && (c.apple_ok || (self.scanning && *self.witnessed.get_or_init(|| {
                 if self.tx.fresh_apple_scan { return true; }
@@ -331,6 +361,36 @@ impl Browse<'_> {
         Ok((count, anchors))
     }
 
+    /// None where a walk has to look for the photo.
+    pub fn timeline_position(&self, id: i64) -> Result<Option<(Seek, u32)>> {
+        if !self.whole_timeline() {
+            return Ok(None);
+        }
+        let instant: Option<f64> = self
+            .tx
+            .db
+            .prepare_cached("SELECT sort_instant FROM photo WHERE id=?")?
+            .query_row([id], |row| row.get(0))?;
+        let Some(instant) = instant else {
+            return Ok(None);
+        };
+        let earlier = if self.criteria.descending { ">" } else { "<" };
+        let index = self
+            .tx
+            .db
+            .prepare_cached(&format!(
+                "SELECT count(*) FROM photo WHERE sort_instant IS NOT NULL
+                 AND (sort_instant,id) {earlier} (?,?)"
+            ))?
+            .query_row(params![instant, id], |row| row.get(0))?;
+        let seek = Seek {
+            id,
+            instant: Some(instant),
+            ..Seek::default()
+        };
+        Ok(Some((seek, index)))
+    }
+
     pub fn counts(&self) -> Result<[u32; 5]> {
         let project = self.scanning && !self.whole_timeline();
         let mut counts: [u32; 5] = self.tx.db.query_row(
@@ -374,7 +434,7 @@ impl Browse<'_> {
             crate::materialize::zone(db)?,
         )))
     }
-    fn matches_scan(&self, id: i64, mask: i64) -> Result<bool> {
+    fn matches_scan(&self, id: i64, mask: i64, section: Option<i64>) -> Result<bool> {
         if !self.scanning || mask.cast_unsigned() & self.flags.providers[0] == 0 {
             return Ok(true);
         }
@@ -384,9 +444,10 @@ impl Browse<'_> {
         if c.unfiltered() {
             return Ok(true);
         }
-        let Some(p) = self.projected(id)? else {
+        let Some(mut p) = self.projected(id)? else {
             return Ok(false);
         };
+        p.day = section;
         if c.require != 0 && p.flags & i64::from(c.require) == 0
             || p.flags & i64::from(c.exclude) != 0
         {
@@ -406,7 +467,12 @@ impl Browse<'_> {
         {
             return Ok(false);
         }
-        Ok(c.tokens.iter().all(|v| p.text.contains(v)))
+        let columns = Columns {
+            open: c.apple_ok,
+            scopes: &self.flags,
+        };
+        Ok(self.tx.meets_choices(&p, &c.choices)?
+            && self.tx.matches_terms(id, &p, &c.terms, &columns)?)
     }
 
     /// Skip directly inside the covering time index. Fall back to the
@@ -448,6 +514,38 @@ impl Browse<'_> {
         Ok((page.len() == limit as usize).then_some(page))
     }
 
+    /// These photos without the ones that a walk through this window would not reach.
+    pub fn matching(&self, ids: &[i64]) -> Result<Vec<i64>> {
+        if self.criteria.album.is_some() {
+            return Err(StoreError::Invalid);
+        }
+        let mut stmt = self.tx.db.prepare_cached(&format!(
+            "SELECT scope_mask,presence_class,local_day FROM photo WHERE {} AND id=?",
+            self.predicate
+        ))?;
+        let mut found = vec![];
+        for &id in ids {
+            let args = self.args.iter().cloned().chain([Value::Integer(id)]);
+            let mut rows = stmt.query(params_from_iter(args))?;
+            if let Some(row) = rows.next()?
+                && self.shows(id, row.get(0)?, row.get(1)?, row.get(2)?)?
+            {
+                found.push(id);
+            }
+        }
+        Ok(found)
+    }
+
+    /// What the predicate cannot decide about a row that it accepted.
+    fn shows(&self, id: i64, mask: i64, class: u8, section: Option<i64>) -> Result<bool> {
+        if !self.matches_scan(id, mask, section)? {
+            return Ok(false);
+        }
+        self.criteria.allowed.as_ref().map_or(Ok(true), |allowed| {
+            Ok(allowed.contains(&self.visible_presence(id, class, mask)?))
+        })
+    }
+
     pub fn visit(
         &self,
         from: Option<&Seek>,
@@ -483,27 +581,31 @@ impl Browse<'_> {
             (false, true) => ">=",
             (false, false) => ">",
         };
-        let grouped = c.by_name && c.divisor > 0;
+        let grouped = c.by_name() && c.divisor > 0;
         let bucket = format!("coalesce(local_day/{},-2147483648)", c.divisor);
         for dated in [!reverse, reverse] {
-            if c.by_name && !dated
-                || !c.by_name
+            if c.by_name() && !dated
+                || !c.by_name()
                     && from.is_some_and(|s| dated != s.instant.is_some() && dated != reverse)
             {
                 continue;
             }
             let mut args = self.args.clone();
             let mut filter = self.predicate.clone();
-            let (columns, sort) = if c.by_name {
-                ("local_day,sort_instant,sort_name", "sort_name,id")
+            let instant = c.instant();
+            let (columns, sort) = if c.by_name() {
+                (
+                    "local_day,sort_instant,sort_name".to_owned(),
+                    "sort_name,id".to_owned(),
+                )
             } else if dated {
-                filter.push_str(" AND sort_instant IS NOT NULL");
-                ("local_day,sort_instant,NULL", "sort_instant,id")
+                let _ = write!(filter, " AND {instant} IS NOT NULL");
+                (format!("local_day,{instant},NULL"), format!("{instant},id"))
             } else {
-                filter.push_str(" AND sort_instant IS NULL");
-                ("NULL,NULL,NULL", "id")
+                let _ = write!(filter, " AND {instant} IS NULL");
+                ("local_day,NULL,NULL".to_owned(), "id".to_owned())
             };
-            if let Some(s) = from.filter(|s| c.by_name || dated == s.instant.is_some()) {
+            if let Some(s) = from.filter(|s| c.by_name() || dated == s.instant.is_some()) {
                 let op = if matches!(c.album, Some(AlbumWindow::Candidates { .. })) {
                     if desc { "<=" } else { ">=" }
                 } else {
@@ -515,15 +617,15 @@ impl Browse<'_> {
                         " AND (-{bucket},sort_name,id) {op} (SELECT -{bucket},sort_name,id FROM photo WHERE id=?)"
                     );
                     args.push(Value::Integer(s.id));
-                } else if c.by_name && !c.apple_ok {
+                } else if c.by_name() && !c.apple_ok {
                     let _ = write!(
                         filter,
                         " AND (sort_name,id) {op} (SELECT sort_name,id FROM photo WHERE id=?)"
                     );
                     args.push(Value::Integer(s.id));
-                } else if c.by_name || dated {
+                } else if c.by_name() || dated {
                     let _ = write!(filter, " AND ({sort}) {op} (?,?)");
-                    args.push(if c.by_name {
+                    args.push(if c.by_name() {
                         Value::Text(s.name.clone().ok_or(StoreError::Invalid)?)
                     } else {
                         Value::Real(s.instant.ok_or(StoreError::Invalid)?)
@@ -542,8 +644,8 @@ impl Browse<'_> {
             let sql = if let Some(AlbumWindow::Candidates { album, scope }) = c.album {
                 let member_order = if reverse { "DESC" } else { "ASC" };
                 format!("SELECT {columns},id,scope_mask,presence_class,a.pk FROM photo CROSS JOIN asset a INDEXED BY asset_photo ON a.photo_id=photo.id
-                    WHERE {filter} AND a.scope_id={scope} AND a.eligible AND NOT EXISTS(SELECT 1 FROM album_member m WHERE m.album_id={album} AND m.native_id=a.native_id)
-                    ORDER BY {sort} {order},a.pk {member_order}")
+                    WHERE {filter} AND {}
+                    ORDER BY {sort} {order},a.pk {member_order}", candidates(album, scope))
             } else {
                 format!(
                     "SELECT {columns},id,scope_mask,presence_class,NULL FROM photo WHERE {filter} ORDER BY {sort} {order}"
@@ -564,18 +666,24 @@ impl Browse<'_> {
         reverse: bool,
         visit: &mut impl FnMut(Option<i32>, Seek) -> bool,
     ) -> Result<bool> {
+        let added = (self.criteria.order == Order::Added)
+            .then(|| zone(self.tx.db))
+            .transpose()?;
         let mut stmt = self.tx.db.prepare_cached(sql)?;
         let mut rows = stmt.query(params_from_iter(args))?;
         while let Some(r) = rows.next()? {
-            if !self.matches_scan(r.get(3)?, r.get(4)?)? {
+            if !self.shows(r.get(3)?, r.get(4)?, r.get(5)?, r.get(0)?)? {
                 continue;
             }
-            if let Some(allowed) = &self.criteria.allowed {
-                let p = self.visible_presence(r.get(3)?, r.get(5)?, r.get(4)?)?;
-                if !allowed.contains(&p) {
-                    continue;
-                }
-            }
+            let section = match added {
+                Some(zone) => r
+                    .get::<_, Option<f64>>(1)?
+                    .and_then(|instant| day(instant, zone))
+                    .map(i32::try_from)
+                    .transpose()
+                    .map_err(|_| StoreError::Storage)?,
+                None => r.get(0)?,
+            };
             let seek = Seek {
                 ordinal: r.get(6)?,
                 instant: r.get(1)?,
@@ -593,7 +701,7 @@ impl Browse<'_> {
                     continue;
                 }
             }
-            if !visit(r.get(0)?, seek) {
+            if !visit(section, seek) {
                 return Ok(false);
             }
         }
@@ -618,10 +726,10 @@ impl Browse<'_> {
     }
 
     pub fn tiles(&self, ids: &[i64]) -> Result<Vec<Tile>> {
-        let mut stmt=self.tx.db.prepare_cached("SELECT p.sort_instant,p.sort_name,p.flags,p.ungated_flags,p.scope_mask,p.presence_class,p.member_count,p.ungated_members,p.playback,
+        let mut stmt=self.tx.db.prepare_cached(&format!("SELECT p.{},p.sort_name,p.flags&255,p.ungated_flags&255,p.scope_mask,p.presence_class,p.member_count,p.ungated_members,p.playback,
             a.native_id,a.revision,s.provider,s.name,EXISTS(SELECT 1 FROM selection WHERE asset_pk=a.pk)
             FROM photo p JOIN asset a ON a.pk=coalesce(?2,p.preview_asset)
-            JOIN scope s ON s.id=a.scope_id WHERE p.id=?1")?;
+            JOIN scope s ON s.id=a.scope_id WHERE p.id=?1", self.criteria.instant()))?;
         // A one-member photo with its exact preview in this scan needs
         // no reconstruction. Mixed groups still project each visible member.
         let mut witnessed = self.tx.db.prepare_cached(
@@ -647,7 +755,7 @@ impl Browse<'_> {
             if let Some(r) = rows.next()? {
                 let (mut badges, members, playback, status) = if let Some(p) = &projected {
                     (
-                        u8::try_from(p.flags).map_err(|_| StoreError::Storage)?,
+                        u8::try_from(p.flags & 255).map_err(|_| StoreError::Storage)?,
                         u32::try_from(p.members.len()).map_err(|_| StoreError::Storage)?,
                         u8::try_from(p.playback).map_err(|_| StoreError::Storage)?,
                         classify(
@@ -673,7 +781,7 @@ impl Browse<'_> {
                         ordinal: None,
                         id,
                         instant: r.get(0)?,
-                        name: if open && self.criteria.by_name {
+                        name: if open && self.criteria.by_name() {
                             Some(r.get(1)?)
                         } else {
                             None
@@ -699,6 +807,13 @@ impl Browse<'_> {
 
 use crate::model::StoredAsset;
 use rusqlite::params;
+
+fn candidates(album: i64, scope: i64) -> String {
+    format!(
+        "a.scope_id={scope} AND a.eligible AND NOT EXISTS(SELECT 1 FROM album_member m
+         WHERE m.album_id={album} AND m.native_id=a.native_id)"
+    )
+}
 
 #[derive(Debug, Clone, Copy)]
 pub enum AlbumWindow {
@@ -734,6 +849,9 @@ pub struct AlbumRow {
     pub readable: bool,
     pub editable: bool,
     pub full: bool,
+    /// The title in the form that orders albums by name.
+    pub title_key: String,
+    pub kind: Option<String>,
 }
 
 #[derive(Debug)]
@@ -745,7 +863,7 @@ pub struct Member {
 
 impl ReadTx<'_> {
     pub fn photo_members(&self, id: i64, open: bool) -> Result<Vec<Member>> {
-        let mut stmt=self.db.prepare_cached(concat!("SELECT a.pk,a.description,", operable!("a"), " FROM asset a JOIN scope s ON s.id=a.scope_id WHERE photo_id=? AND eligible AND (? OR s.provider<>0 OR EXISTS(SELECT 1 FROM scan_seen WHERE scope_id=a.scope_id AND asset_pk=a.pk)) ORDER BY a.pk"))?;
+        let mut stmt=self.db.prepare_cached(concat!("SELECT a.pk,(SELECT body FROM app_description WHERE asset=a.analysis_id),", operable!("a"), " FROM asset a JOIN scope s ON s.id=a.scope_id WHERE photo_id=? AND eligible AND (? OR s.provider<>0 OR EXISTS(SELECT 1 FROM scan_seen WHERE scope_id=a.scope_id AND asset_pk=a.pk)) ORDER BY a.pk"))?;
         let mut rows = stmt.query(params![id, open])?;
         let mut out = vec![];
         while let Some(r) = rows.next()? {
@@ -819,12 +937,12 @@ impl ReadTx<'_> {
         photo: Option<i64>,
     ) -> Result<Vec<AlbumRow>> {
         let mut stmt=self.db.prepare_cached("SELECT b.id,b.scope_id,b.ordinal,b.title,b.native_id,s.provider,s.name,coalesce(json_extract(b.body,'$.permissions'),b.body),s.bit,t.access,
- (t.access IN (0,1) AND (?9 & (1 << s.bit))<>0) AS readable
+ (t.access IN (0,1) AND (?9 & (1 << s.bit))<>0) AS readable,b.title_key,b.kind
  FROM album b JOIN scope s ON b.scope_id=s.id JOIN album_scope t ON t.scope_id=s.id
  WHERE (?1 OR s.provider<>0) AND (b.scope_id,b.ordinal)>(?2,?3) AND (?4 IS NULL OR (s.provider,s.name,b.native_id)=(?4,?5,?6))
  AND (?7 IS NULL OR (readable AND EXISTS(SELECT 1 FROM asset a INDEXED BY asset_photo CROSS JOIN album_member m INDEXED BY album_member_asset ON m.native_id=a.native_id AND m.album_id=b.id WHERE a.scope_id=b.scope_id AND a.photo_id=?7)))
  ORDER BY b.scope_id,b.ordinal LIMIT ?8")?;
-        let mut rows = stmt.query(params![
+        let rows = stmt.query(params![
             open,
             after.0,
             after.1,
@@ -835,24 +953,7 @@ impl ReadTx<'_> {
             limit,
             access.readable.cast_signed()
         ])?;
-        let mut out = vec![];
-        while let Some(r) = rows.next()? {
-            out.push(AlbumRow {
-                id: r.get(0)?,
-                scope: r.get(1)?,
-                ordinal: r.get(2)?,
-                title: r.get(3)?,
-                native: r.get(4)?,
-                provider: assets::provider(r.get(5)?)?,
-                name: r.get(6)?,
-                permissions: r.get(7)?,
-                readable: r.get(10)?,
-                editable: r.get::<_, u8>(9)? == 0
-                    && access.editable & (1 << r.get::<_, u32>(8)?) != 0,
-                full: r.get::<_, u8>(9)? == 0 && access.full & (1 << r.get::<_, u32>(8)?) != 0,
-            });
-        }
-        Ok(out)
+        names::album_rows(rows, access)
     }
     pub fn album_stats(&self, id: i64) -> Result<(u32, Option<i64>)> {
         Ok(self.db.prepare_cached("SELECT count(DISTINCT a.photo_id),a.photo_id,min(m.ordinal) FROM album_member m JOIN album b ON b.id=m.album_id JOIN asset a ON a.scope_id=b.scope_id AND a.native_id=m.native_id WHERE m.album_id=? AND a.photo_id IS NOT NULL")?.query_row([id],|r|Ok((r.get(0)?,r.get(1)?)))?)
@@ -876,6 +977,9 @@ impl Browse<'_> {
         reverse: bool,
         mut visit: impl FnMut(Option<i32>, Seek) -> bool,
     ) -> Result<()> {
+        if let Some(newest) = self.criteria.album_newest_first {
+            return self.dated_album(id, newest ^ reverse, reverse, from, inclusive, visit);
+        }
         let mut args = self.args.clone();
         let mut predicate = self.predicate.clone();
         let _ = write!(predicate, " AND m.album_id={id}");
@@ -891,18 +995,13 @@ impl Browse<'_> {
         }
         let order = if reverse { "DESC" } else { "ASC" };
         let sql = format!(
-            "SELECT photo.id,m.ordinal,scope_mask,presence_class FROM album_member m JOIN asset a ON a.native_id=m.native_id AND a.scope_id=(SELECT scope_id FROM album WHERE id={id}) JOIN photo ON photo.id=a.photo_id WHERE {predicate} AND NOT EXISTS(SELECT 1 FROM asset other JOIN album_member prior ON prior.native_id=other.native_id AND prior.album_id=m.album_id WHERE other.photo_id=a.photo_id AND other.scope_id=a.scope_id AND prior.ordinal<m.ordinal) ORDER BY m.ordinal {order}"
+            "SELECT photo.id,m.ordinal,scope_mask,presence_class,local_day FROM album_member m JOIN asset a ON a.native_id=m.native_id AND a.scope_id=(SELECT scope_id FROM album WHERE id={id}) JOIN photo ON photo.id=a.photo_id WHERE {predicate} AND NOT EXISTS(SELECT 1 FROM asset other JOIN album_member prior ON prior.native_id=other.native_id AND prior.album_id=m.album_id WHERE other.photo_id=a.photo_id AND other.scope_id=a.scope_id AND prior.ordinal<m.ordinal) ORDER BY m.ordinal {order}"
         );
         let mut stmt = self.tx.db.prepare_cached(&sql)?;
         let mut rows = stmt.query(params_from_iter(args))?;
         while let Some(r) = rows.next()? {
             let id = r.get(0)?;
-            if !self.matches_scan(id, r.get(2)?)? {
-                continue;
-            }
-            if let Some(allowed) = &self.criteria.allowed
-                && !allowed.contains(&self.visible_presence(id, r.get(3)?, r.get(2)?)?)
-            {
+            if !self.shows(id, r.get(2)?, r.get(3)?, r.get(4)?)? {
                 continue;
             }
             if !visit(
@@ -1061,69 +1160,6 @@ impl ReadTx<'_> {
     ) -> Result<Vec<(i64, T)>> {
         self.db.prepare_cached("SELECT ordinal,body FROM trash_item WHERE scope_id=(SELECT id FROM scope WHERE provider=? AND name=?) AND ordinal>? ORDER BY ordinal LIMIT ?")?.query_map(params![provider as u8,name,after.unwrap_or(i64::MIN),limit],|r|Ok((r.get(0)?,r.get::<_,String>(1)?)))?.map(|r|{let (n,body)=r?;Ok((n,serde_json::from_str(&body)?))}).collect()
     }
-    pub fn semantic(
-        &self,
-        key: &str,
-        vector: &[f32],
-        limit: u32,
-        open: bool,
-    ) -> Result<Vec<(AssetKey, f32, i64)>> {
-        let norm = vector.iter().map(|x| x * x).sum::<f32>().sqrt();
-        if !(1..=100).contains(&limit)
-            || !(1..=4096).contains(&vector.len())
-            || !norm.is_finite()
-            || norm == 0.
-        {
-            return Err(StoreError::Invalid);
-        }
-        let (generation,dims):(i64,u32)=self.db.query_row("SELECT active,json_extract(json,'$.dimensions') FROM models WHERE id=? AND active IS NOT NULL",[key],|r|Ok((r.get(0)?,r.get(1)?)))?;
-        let dims = dims as usize;
-        if dims != vector.len() {
-            return Err(StoreError::Invalid);
-        }
-        let unit: Vec<_> = vector.iter().map(|x| x / norm).collect();
-        let mut stmt=self.db.prepare_cached("SELECT j.id,v.scale,v.codes FROM jobs j JOIN index_vectors v ON v.job=j.id AND v.shard=j.shard WHERE j.generation=? AND j.state='done'")?;
-        let mut rows = stmt.query([generation])?;
-        let mut best: Vec<(f32, i64)> = vec![];
-        while let Some(r) = rows.next()? {
-            let bytes = r.get_ref(2)?.as_blob().map_err(|_| StoreError::Storage)?;
-            if bytes.len() != dims {
-                return Err(StoreError::Storage);
-            }
-            let dot = unit
-                .iter()
-                .zip(bytes)
-                .map(|(x, b)| x * f32::from(b.cast_signed()))
-                .sum::<f32>();
-            let distance = 2. - 2. * dot * r.get::<_, f32>(1)?;
-            if !distance.is_finite() {
-                return Err(StoreError::Storage);
-            }
-            let item = (distance, r.get(0)?);
-            let at = best.partition_point(|v| *v < item);
-            if at < limit as usize {
-                best.insert(at, item);
-                best.truncate(limit as usize);
-            }
-        }
-        let mut out = vec![];
-        let mut lookup=self.db.prepare_cached("SELECT s.provider,s.name,a.native_id,a.photo_id FROM jobs j JOIN shards h ON h.id=j.shard CROSS JOIN asset a INDEXED BY asset_analysis ON a.analysis_id=j.asset AND a.revision=j.revision JOIN scope s ON a.scope_id=s.id WHERE j.id=? AND h.state='ready' AND a.eligible AND a.photo_id IS NOT NULL AND (? OR s.provider<>0 OR EXISTS(SELECT 1 FROM scan_seen WHERE scope_id=a.scope_id AND asset_pk=a.pk))")?;
-        for (distance, job) in best {
-            let mut rows = lookup.query(params![job, open])?;
-            if let Some(r) = rows.next()? {
-                out.push((
-                    AssetKey {
-                        provider: assets::provider(r.get(0)?)?,
-                        scope: r.get(1)?,
-                        asset_id: r.get(2)?,
-                    },
-                    distance,
-                    r.get(3)?,
-                ));
-            }
-        }
-        Ok(out)
-    }
 }
 #[cfg(feature = "test-support")]
 impl WriteTx<'_> {
@@ -1134,8 +1170,8 @@ impl WriteTx<'_> {
  INSERT INTO shards VALUES(1,1,'ready');",
         )?;
         self.db.execute(
-            "INSERT INTO jobs SELECT pk,1,analysis_id,revision,'done',1,NULL FROM asset
-             WHERE analysis_id IS NOT NULL ORDER BY pk LIMIT ?",
+            "INSERT INTO jobs SELECT pk,1,scope_id,analysis_id,analysis_revision,'done',1,NULL FROM asset
+             WHERE analysis_ready ORDER BY pk LIMIT ?",
             [limit],
         )?;
         self.db.execute(

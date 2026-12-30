@@ -581,6 +581,7 @@ fn metadata_and_normal_refresh_preserve_unified_identity_but_not_the_old_deletio
     let mut requests = core.process_event(Event::Refresh {
         permission: false,
         now: 20.0,
+        time_zone: None,
     });
     while !requests.is_empty() {
         let Effect::Io(mut request) = requests.remove(0);

@@ -185,6 +185,7 @@ fn auto_index_prioritizes_new_and_changed_assets_without_replaying_cloud_prefix(
         Event::Refresh {
             permission: false,
             now: 105.,
+            time_zone: None,
         },
     )?;
     assert!(core.view().error.is_none(), "{:?}", core.view().error);
@@ -265,6 +266,7 @@ fn auto_index_rechecks_a_previously_verified_edit_ahead_of_the_cursor() -> Resul
         Event::Refresh {
             permission: false,
             now: 110.,
+            time_zone: None,
         },
     )?;
     assert!(!core.asset(&verified.key)?.fingerprints_complete());
@@ -526,6 +528,7 @@ fn auto_index_overflow_in_new_lane_and_empty_recheck_do_not_rewind() -> Result<(
         Event::Refresh {
             permission: false,
             now: 105.,
+            time_zone: None,
         },
     )?;
     let mut page = core.process_event(tick(false));
@@ -621,6 +624,7 @@ fn auto_index_scoped_cloud_does_not_follow_edits_or_incomplete_local_passes() ->
         Event::Refresh {
             permission: false,
             now: 105.,
+            time_zone: None,
         },
     )?;
     answer(&core, &mut page, 1, &[])?;

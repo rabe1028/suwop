@@ -212,6 +212,7 @@ impl Runtime<'_> {
         }
         self.access
             .revoke_albums(Some(Provider::Immich), Some(&session.scope));
+        self.progress("接続を保存しました。");
         if let Some(previous) = replaced {
             self.remove_unused_immich_credential(previous.settings.credential_id)
                 .await;
@@ -367,6 +368,7 @@ impl Runtime<'_> {
             self.access
                 .revoke_albums(Some(Provider::Immich), Some(&scope));
         }
+        self.progress("接続を保存しました。");
         removed.extend(old.connection.map(|previous| previous.credential_id));
         for account in removed {
             self.remove_unused_immich_credential(account).await;

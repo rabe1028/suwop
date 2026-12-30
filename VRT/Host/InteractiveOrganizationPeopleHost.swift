@@ -163,9 +163,9 @@ import UIKit
     }
 
     private func search(_ request: HttpRequest) async throws -> JSONValue {
-        let withPeople = (try? request.body["withPeople"].decode(Bool.self)) == true
+        let namesPhotos = request.body["filter"]["or"] != .null
         let items: [JSONValue]
-        if withPeople {
+        if namesPhotos {
             peopleReads += 1
             let requested = try request.body["filter"]["or"].decode([JSONValue].self)
                 .compactMap { $0["id"]["eq"].string }

@@ -1287,6 +1287,9 @@ pub enum Event {
     Refresh {
         permission: bool,
         now: f64,
+        /// Photos are grouped by the days of this zone. Absent keeps the last one.
+        #[serde(default, rename = "timeZone")]
+        time_zone: Option<String>,
     },
     Configure {
         address: String,

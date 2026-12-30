@@ -69,6 +69,7 @@ fn apple_facts(id: &str, resources: Vec<PhotoResource>) -> AppleFacts {
         burst: false,
         shared: false,
         live: false,
+        metadata: None,
     }
 }
 

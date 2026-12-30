@@ -11,9 +11,9 @@ use suwop_core::{
         AlbumMembers, Albums, AssetRecord, Catalog, CollectionPage, DateSections, GalleryLayout,
         GalleryPage, ImportReadback, JournalPage, LibrarySummary, OrganizationDuplicates,
         OrganizationPlaces, OrganizationRecollections, OrganizationRecords, PhotoDetail,
-        PhotoTiles, PositionOf, ReceiptDetail, Receipts, SelectionSummary, SemanticHits,
-        StoreError, TransferTargets, TrashPage, TrashSummary, ViewerAnchor, ViewerPage,
-        WindowDelta,
+        PhotoTiles, PositionOf, ReceiptDetail, Receipts, SearchOutline, SelectionSummary,
+        SemanticHits, StoreError, TransferTargets, TrashPage, TrashSummary, ViewerAnchor,
+        ViewerPage, WindowDelta,
     },
     session::SessionSnapshot,
 };
@@ -132,8 +132,12 @@ impl Reader {
                 20 => read!(OrganizationRecollections),
                 21 => read!(OrganizationRecords),
                 22 => read!(LibrarySummary),
+                32 => read!(SearchOutline),
                 31 => read!(suwop_core::query::shared_index::IndexExport),
                 30 => read!(suwop_core::query::RawGapSearch),
+                33 => read!(suwop_core::query::SuggestionSearch),
+                34 => read!(suwop_core::query::MediaKindTally),
+                35 => read!(suwop_core::query::CollectionLookup),
                 23 => read!(AssetRecord),
                 24 => read!(CollectionPage),
                 25 => read!(AlbumMembers),
@@ -255,7 +259,7 @@ pub unsafe extern "C" fn suwop_query(
     #[cfg(feature = "perf")]
     if let Ok(mut calls) = crate::CALL_BYTES.lock() {
         calls
-            .entry(1000 + kind.min(31))
+            .entry(1000 + kind.min(63))
             .or_default()
             .push([len, bytes.len()]);
     }
@@ -279,13 +283,36 @@ pub unsafe extern "C" fn suwop_query_free(ptr: *mut u8, len: usize) {
 }
 
 #[cfg(feature = "perf")]
+fn toggle_favorite(reader: &Reader, photo: i64) -> Result<(), suwop_repository::CommitError> {
+    let c = &reader.catalog;
+    let mut asset = c.snapshot(|tx, seq| {
+        let session = reader.session.read().map_err(|_| StoreError::Storage)?;
+        let tile = PhotoTiles {
+            ids: vec![photo],
+            spec: None,
+        }
+        .read(tx, &session.grants, seq.0)?
+        .tiles
+        .pop()
+        .ok_or(StoreError::Invalid)?;
+        tx.asset(&tile.preview.key)?.ok_or(StoreError::Invalid)
+    })?;
+    asset.is_favorite = !asset.is_favorite;
+    c.write(|tx| {
+        let scope = tx.scope(asset.key.provider, &asset.key.scope)?;
+        tx.upsert_assets(scope, &[asset], suwop_repository::Upsert::Verified)
+    })?;
+    Ok(())
+}
+
+#[cfg(feature = "perf")]
 pub fn performance(
     handle: u64,
     action: u32,
     input: &str,
 ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
     use suwop_repository::{
-        ScanEnd, Upsert,
+        ScanEnd,
         model::{Provider, ScanAccess},
     };
     let reader = lookup(handle).ok_or(StoreError::Invalid)?;
@@ -366,21 +393,7 @@ pub fn performance(
             ..Default::default()
         });
     } else {
-        let id = serde_json::from_str(input)?;
-        let mut asset = c.snapshot(|tx, seq| {
-            let session = reader.session.read().map_err(|_| StoreError::Storage)?;
-            let tile = PhotoTiles { ids: vec![id] }
-                .read(tx, &session.grants, seq.0)?
-                .tiles
-                .pop()
-                .ok_or(StoreError::Invalid)?;
-            tx.asset(&tile.preview.key)?.ok_or(StoreError::Invalid)
-        })?;
-        asset.is_favorite = !asset.is_favorite;
-        c.write(|tx| {
-            let scope = tx.scope(asset.key.provider, &asset.key.scope)?;
-            tx.upsert_assets(scope, &[asset], Upsert::Verified)
-        })?;
+        toggle_favorite(&reader, serde_json::from_str(input)?)?;
     }
     Ok(serde_json::json!(true))
 }
@@ -503,8 +516,8 @@ mod tests {
 
     #[test]
     fn every_query_rejects_oversize_input_before_decoding() {
-        assert_eq!(crate::input_limits::query_bytes(32), 0);
-        for kind in 1..=31 {
+        assert_eq!(crate::input_limits::query_bytes(36), 0);
+        for kind in 1..=32 {
             let cap = crate::input_limits::query_bytes(kind);
             assert!(cap > 0 && cap <= 128 * 1024);
             assert!(super::valid_size(kind, cap));
@@ -864,8 +877,8 @@ mod gallery_tests {
                 Grouping::Years => Some(day / 10000),
             };
             expected.sort_by(|(i, d, a), (j, e, b)| match sort {
-                PhotoSort::Newest => (e, j).cmp(&(d, i)),
-                PhotoSort::Oldest => (d, i).cmp(&(e, j)),
+                PhotoSort::Newest | PhotoSort::AddedNewest => (e, j).cmp(&(d, i)),
+                PhotoSort::Oldest | PhotoSort::AddedOldest => (d, i).cmp(&(e, j)),
                 PhotoSort::Name => key(*e)
                     .cmp(&key(*d))
                     .then_with(|| (&a.name, i).cmp(&(&b.name, j))),
@@ -944,8 +957,11 @@ mod gallery_tests {
                             assert_eq!((hint.seq, hint.key), (seq, section.key));
                             let position = lookup.read(tx, &session(), seq)?;
                             assert_eq!((position.index, position.section), (offset, section.key));
-                            let by_id =
-                                PhotoTiles { ids: vec![tile.id] }.read(tx, &session(), seq)?;
+                            let by_id = PhotoTiles {
+                                ids: vec![tile.id],
+                                spec: None,
+                            }
+                            .read(tx, &session(), seq)?;
                             assert_eq!(by_id.tiles[0].preview.key, tile.preview.key);
                         }
                     }
@@ -992,9 +1008,41 @@ fn seed_queries(
                     .collect::<Vec<_>>(),
             )?;
         }
+        if let Some(asset) = assets.first() {
+            tx.set_description(&asset.key, Some("さくら"))?;
+        }
         tx.seed_hits(100_000)
     })?;
     Ok(())
+}
+#[cfg(feature = "perf")]
+fn p95_ms(
+    reader: &Reader,
+    kind: u32,
+    input: &serde_json::Value,
+) -> Result<f64, Box<dyn std::error::Error>> {
+    let input = serde_json::to_vec(input)?;
+    let mut times = vec![];
+    for _ in 0..20 {
+        let start = std::time::Instant::now();
+        let bytes = reader.read(kind, &input)?;
+        times.push(start.elapsed().as_secs_f64() * 1000.);
+        let reply: serde_json::Value = serde_json::from_slice(&bytes)?;
+        let value = &reply["value"];
+        let count = match kind {
+            1 => value["total"].as_u64().unwrap_or_default(),
+            7 => value["members"].as_array().map_or(0, Vec::len) as u64,
+            26 => value["position"]["index"].as_u64().unwrap_or_default(),
+            8 => value["items"].as_array().map_or(0, Vec::len) as u64,
+            32 => value["periods"].as_array().map_or(0, Vec::len) as u64,
+            _ => value.as_array().map_or(0, Vec::len) as u64,
+        };
+        if count == 0 || (kind == 10 && count != 20) {
+            return Err("Invalid query fixture".into());
+        }
+    }
+    times.sort_by(f64::total_cmp);
+    Ok(times[18])
 }
 #[cfg(feature = "perf")]
 pub(crate) fn metrics(
@@ -1014,12 +1062,15 @@ pub(crate) fn metrics(
         ..Default::default()
     };
     let cursor = c.snapshot(|tx, seq| {
-        Ok(PhotoTiles { ids: vec![1] }
-            .read(tx, &session, seq.0)?
-            .tiles
-            .pop()
-            .ok_or(StoreError::Invalid)?
-            .cursor)
+        Ok(PhotoTiles {
+            ids: vec![1],
+            spec: None,
+        }
+        .read(tx, &session, seq.0)?
+        .tiles
+        .pop()
+        .ok_or(StoreError::Invalid)?
+        .cursor)
     })?;
     let reader = Reader::with_session(c.clone(), session);
     let picker = BrowserOptions {
@@ -1032,8 +1083,9 @@ pub(crate) fn metrics(
         )),
         ..Default::default()
     };
-    let text = BrowserOptions {
-        query: "IMG_00".into(),
+    let search = |query: &str| BrowserOptions {
+        query: query.into(),
+        reference_day: Some(20_260_601),
         ..Default::default()
     };
     let mut result = json!({});
@@ -1044,37 +1096,49 @@ pub(crate) fn metrics(
             8,
             json!({"spec":BrowserOptions::default(),"cursor":cursor,"before":8,"after":8}),
         ),
+        (
+            "viewer_place",
+            26,
+            json!({"key":assets[assets.len() / 2].key,"spec":BrowserOptions::default(),"grouping":"all"}),
+        ),
         ("albums", 9, json!({"limit":100})),
         ("picker_layout", 1, json!({"spec":picker,"grouping":"all"})),
-        ("text_layout", 1, json!({"spec":text,"grouping":"all"})),
+        (
+            "text_layout",
+            1,
+            json!({"spec":search("IMG_00"),"grouping":"all"}),
+        ),
+        (
+            "kana_layout",
+            1,
+            json!({"spec":search("サクラ"),"grouping":"all"}),
+        ),
+        (
+            "phrase_layout",
+            1,
+            json!({"spec":search("去年の夏のIMG"),"grouping":"all"}),
+        ),
+        (
+            "year_layout",
+            1,
+            json!({"spec":search("2025年"),"grouping":"all"}),
+        ),
+        ("library_outline", 32, json!({"spec":search("")})),
+        ("search_outline", 32, json!({"spec":search("IMG_00")})),
         (
             "semantic_hits",
             10,
             json!({"modelKey":"fixture","vector":[1.,0.],"limit":20}),
         ),
+        (
+            "semantic_hits_in_year",
+            10,
+            json!({"modelKey":"fixture","vector":[1.,0.],"limit":20,"spec":search("去年")}),
+        ),
         ("organization_places", 18, json!({"limit":100})),
         ("receipts", 13, json!({"limit":100})),
     ] {
-        let input = serde_json::to_vec(&input)?;
-        let mut times = vec![];
-        for _ in 0..20 {
-            let start = std::time::Instant::now();
-            let bytes = reader.read(kind, &input)?;
-            times.push(start.elapsed().as_secs_f64() * 1000.);
-            let reply: serde_json::Value = serde_json::from_slice(&bytes)?;
-            let value = &reply["value"];
-            let count = match kind {
-                1 => value["total"].as_u64().unwrap_or_default(),
-                7 => value["members"].as_array().map_or(0, Vec::len) as u64,
-                8 => value["items"].as_array().map_or(0, Vec::len) as u64,
-                _ => value.as_array().map_or(0, Vec::len) as u64,
-            };
-            if count == 0 || (kind == 10 && count != 20) {
-                return Err("Invalid query fixture".into());
-            }
-        }
-        times.sort_by(f64::total_cmp);
-        result[format!("{metric}_p95_ms")] = json!(times[18]);
+        result[format!("{metric}_p95_ms")] = json!(p95_ms(&reader, kind, &input)?);
     }
     Ok(result)
 }

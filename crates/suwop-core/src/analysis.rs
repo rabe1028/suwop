@@ -1,4 +1,4 @@
-pub use suwop_domain::analysis::*;
+pub use suwop_domain::{analysis::*, insight::*};
 
 #[cfg(any(test, feature = "test-support"))]
 /// Analysis uses the same privacy boundary as ordinary browsing. Amazon Photos

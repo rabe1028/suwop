@@ -29,12 +29,10 @@ final class SemanticSearchLifecycleTests: XCTestCase {
         search.presentContentSearch(sceneID: "second", presented: true)
         search.presentContentSearch(sceneID: "first", presented: false)
         for (index, query) in ["a mountain", "a snowy mountain"].enumerated() {
-            search.query = query
-            search.search()
-            XCTAssertTrue(search.busy, "The query must start")
+            let found = try await search.similar(to: query)
             try await waitForIdle(search, after: "query \(index + 1)")
             XCTAssertEqual(embeddings, index + 1)
-            XCTAssertEqual(search.hits.map(\.asset.assetID), ["one"])
+            XCTAssertEqual(found.map(\.asset.assetID), ["one"])
         }
         XCTAssertEqual(preparations, 1)
         search.presentContentSearch(sceneID: "second", presented: false)
@@ -132,14 +130,13 @@ final class SemanticSearchLifecycleTests: XCTestCase {
         XCTAssertNil(preview?.error, "A denied preview must not persist a new pause reason")
 
         sample.value = InteractiveSemanticHost.ampleMemory
-        search.query = "a mountain"
-        search.search()
+        let first = try await search.similar(to: "a mountain")
         try await settle { !search.busy }
         XCTAssertEqual(preparations, [.text])
-        XCTAssertEqual(search.hits.map(\.asset.assetID), ["one"])
+        XCTAssertEqual(first.map(\.asset.assetID), ["one"])
         XCTAssertEqual(imageReads, 0)
 
-        try await addPendingPhoto(to: fixture.library)
+        try await addPendingPhotos(["two"], to: fixture.library)
         let existing = try await store.status().first
         let pending = try await store.pending(modelKey: fixture.key)
         XCTAssertEqual(pending.map(\.asset.key.assetID), ["two"])
@@ -166,21 +163,126 @@ final class SemanticSearchLifecycleTests: XCTestCase {
         XCTAssertEqual(imageReads, 1)
         XCTAssertEqual(imageEmbeddings, 1)
         XCTAssertEqual(search.status?.indexed, 2)
-        search.search()
+        let both = try await search.similar(to: "a mountain")
         try await settle { !search.busy }
-        XCTAssertEqual(Set(search.hits.map(\.asset.assetID)), Set(["one", "two"]))
+        XCTAssertEqual(Set(both.map(\.asset.assetID)), Set(["one", "two"]))
         XCTAssertEqual(preparations, [.text, .vision], "Vision readiness reuses the checked text runtime")
         search.presentContentSearch(sceneID: "test", presented: false)
     }
 
-    @MainActor private func addPendingPhoto(to library: LibraryModel) async throws {
+    @MainActor func testASearchIsAnsweredBetweenPhotosOfARunningAnalysis() async throws {
+        let fixture = try await publishedPhoto()
+        let (root, store) = (fixture.root, fixture.store)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try await addPendingPhotos(["two", "three"], to: fixture.library)
+        let spec = try await store.inferenceSpec(dimensions: 256)
+        let patches = try await store.embeddingCanary(spec).patches
+        var found: [String]?
+        var foundAtEachPhoto: [[String]?] = []
+        var release: CheckedContinuation<Void, Never>?
+        let search = SemanticSearchModel(
+            store: store,
+            prepareModel: { _ in },
+            embedQuery: { _ in InteractiveSemanticHost.sampleEmbedding },
+            embedImage: { _, _ in InteractiveSemanticHost.sampleEmbedding },
+            measureMemory: { InteractiveSemanticHost.ampleMemory },
+            image: { _ in
+                foundAtEachPhoto.append(found)
+                if foundAtEachPhoto.count == 1 {
+                    await withCheckedContinuation { release = $0 }
+                }
+                return patches
+            }
+        )
+        search.library = fixture.library
+        await search.restore()
+        search.start()
+        try await settle { release != nil }
+        XCTAssertTrue(search.analyzing)
+        let answer = Task { found = try await search.similar(to: "a mountain").map(\.asset.assetID) }
+        await Task.yield()
+        release?.resume()
+        try await answer.value
+        try await settle { !search.busy }
+        XCTAssertEqual(foundAtEachPhoto, [nil, ["one"]])
+        XCTAssertEqual(search.status?.indexed, 3, "The search must not end the analysis")
+    }
+
+    @MainActor func testOnlyTheLatestWaitingSearchIsAnswered() async throws {
+        let fixture = try await publishedPhoto()
+        let (root, store) = (fixture.root, fixture.store)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var embeddings = 0
+        var release: CheckedContinuation<Void, Never>?
+        let search = SemanticSearchModel(
+            store: store,
+            prepareModel: { _ in },
+            embedQuery: { _ in
+                embeddings += 1
+                if embeddings == 1 {
+                    await withCheckedContinuation { release = $0 }
+                }
+                return InteractiveSemanticHost.sampleEmbedding
+            },
+            measureMemory: { InteractiveSemanticHost.ampleMemory },
+            image: { _ in throw SuwopError("No image expected") }
+        )
+        search.library = fixture.library
+        await search.restore()
+        let running = Task { try await search.similar(to: "a mountain").count }
+        try await settle { release != nil }
+        let replaced = Task { try await search.similar(to: "a sea").count }
+        await Task.yield()
+        let latest = Task { try await search.similar(to: "a forest").count }
+        let superseded = await replaced.result
+        XCTAssertThrowsError(try superseded.get()) { XCTAssertTrue($0 is CancellationError) }
+        release?.resume()
+        let answers = try await (running.value, latest.value)
+        XCTAssertEqual(answers.0, 1)
+        XCTAssertEqual(answers.1, 1)
+        XCTAssertEqual(embeddings, 2, "A replaced search must never reach the model")
+    }
+
+    @MainActor func testTheSameWordsUnderOtherConditionsReuseTheirVector() async throws {
+        let fixture = try await publishedPhoto()
+        let (root, store) = (fixture.root, fixture.store)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var embeddings = 0
+        let search = SemanticSearchModel(
+            store: store,
+            prepareModel: { _ in },
+            embedQuery: { _ in
+                embeddings += 1
+                return InteractiveSemanticHost.sampleEmbedding
+            },
+            measureMemory: { InteractiveSemanticHost.ampleMemory },
+            image: { _ in throw SuwopError("No image expected") }
+        )
+        search.library = fixture.library
+        await search.restore()
+        search.presentContentSearch(sceneID: "test", presented: true)
+        let everything = try await search.similar(to: "a mountain")
+        XCTAssertEqual(everything.count, 1)
+        let videos = try await search.similar(
+            to: "a mountain", within: BrowserOptions(filter: .videos, query: "", sort: .newest)
+        )
+        XCTAssertEqual(videos.count, 0)
+        XCTAssertEqual(embeddings, 1)
+        search.presentContentSearch(sceneID: "test", presented: false)
+    }
+
+    @MainActor private func addPendingPhotos(_ ids: [String], to library: LibraryModel) async throws {
         let runtime = try XCTUnwrap(library.runtime)
         let original = try await library.loadFixturePhoto()
-        var second = try XCTUnwrap(original.assets.first)
-        second.key.assetID = "two"
-        second.name = "two.jpg"
+        let sample = try XCTUnwrap(original.assets.first)
+        let added = ids.map { id in
+            var photo = sample
+            photo.key.assetID = id
+            photo.name = "\(id).jpg"
+            return photo
+        }
         try await FixtureCatalog.scan(runtime, snapshot: LibrarySnapshot(
-            provider: .apple, scope: "test", assets: original.assets + [second], access: .full
+            provider: .apple, scope: "test", assets: original.assets + added, access: .full
         ))
         try await library.publish(runtime.snapshot())
     }

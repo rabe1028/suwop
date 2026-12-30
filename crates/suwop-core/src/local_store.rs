@@ -3,6 +3,7 @@ use serde_json::Value;
 use std::path::Path;
 use suwop_domain::analysis::{AnalysisBudget, AnalysisModel, EmbeddingInput};
 use suwop_domain::connection::ConnectionSettings;
+use suwop_domain::insight::{InsightKind, InsightResult};
 use suwop_repository::analysis_store::{
     InferenceAdmission, Result, Store, UNSUPPORTED_CATALOG_VERSION,
 };
@@ -155,6 +156,24 @@ commands! {
         job_id: String,
         reason: String,
     },
+    PendingInsights {
+        kind: InsightKind,
+        version: u32,
+        #[serde(default)]
+        after: Option<i64>,
+        limit: u32,
+    },
+    SubmitInsights {
+        version: u32,
+        results: Vec<InsightResult>,
+    },
+    InsightProgress {
+        kind: InsightKind,
+        version: u32,
+    },
+    RetryFailedInsights {
+        kind: InsightKind,
+    },
     Status,
     Prune,
     Search {
@@ -281,6 +300,17 @@ fn execute_analysis(store: &mut Store, command: Command) -> Result<Value> {
             store.skip(&model_key, &job_id, &reason)?;
             Value::Null
         }
+        Command::PendingInsights {
+            kind,
+            version,
+            after,
+            limit,
+        } => json(store.pending_insights(kind, version, after, limit)?)?,
+        Command::SubmitInsights { version, results } => {
+            json(store.submit_insights(version, results)?)?
+        }
+        Command::InsightProgress { kind, version } => json(store.insight_progress(kind, version)?)?,
+        Command::RetryFailedInsights { kind } => json(store.retry_failed_insights(kind)?)?,
         Command::Status => json(store.status()?)?,
         Command::Search {
             model_key,

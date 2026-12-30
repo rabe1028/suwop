@@ -7,7 +7,7 @@ use crate::{
     privacy::PublishedLibrary,
 };
 
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum PhotoFilter {
@@ -19,6 +19,7 @@ pub enum PhotoFilter {
     Live,
     Raw,
 }
+/// Photos whose date of addition is unknown come last in both of its directions.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -27,6 +28,8 @@ pub enum PhotoSort {
     Newest,
     Oldest,
     Name,
+    AddedNewest,
+    AddedOldest,
 }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
@@ -64,6 +67,14 @@ pub struct BrowserOptions {
     /// Filter the existing unified rows by exact storage membership.
     pub destination: Option<GalleryDestinationKey>,
     pub time_zone: Option<String>,
+    /// The local day, such as 20261227, that "昨日" and "先月" count from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference_day: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conditions: Option<crate::query::PhotoConditions>,
+    /// Only applies to an album as the source, which ignores `sort`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub album_order: Option<crate::query::AlbumPhotoOrder>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
@@ -274,9 +285,9 @@ pub fn browse_with_descriptions(
     visible.sort_by(|a, b| {
         let order = match options.sort {
             PhotoSort::Name => name(a).cmp(&name(b)),
-            PhotoSort::Newest | PhotoSort::Oldest => match (displayed_date(a), displayed_date(b)) {
+            _ => match (displayed_date(a), displayed_date(b)) {
                 (Some(a), Some(b)) => {
-                    if matches!(options.sort, PhotoSort::Newest) {
+                    if matches!(options.sort, PhotoSort::Newest | PhotoSort::AddedNewest) {
                         b.total_cmp(&a)
                     } else {
                         a.total_cmp(&b)

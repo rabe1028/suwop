@@ -131,16 +131,24 @@ fn bench(n: usize) -> Result<Value, Box<dyn std::error::Error>> {
     drop(stop);
     let peak = monitor.join().map_err(|_| "FOOTPRINT_UNAVAILABLE")??;
     let (stage, recovery) = stage_metrics(&c, &library)?;
+    let zone_change = zone_change(&c)?;
     let mut result = crate::query::metrics(&c, &library.snapshots[0].assets)?;
     drop(library);
     times.sort_by(f64::total_cmp);
     let (integrity, rebuild) = c.read(|tx| Ok((tx.integrity_check()?, tx.matches_rebuild()?)))?;
-    let base = json!({"assets":n,"stage_p95_ms":stage,"recover_open_ms":recovery,"generation_s":generation,"ingest_s":ingest,"reingest_s":reingest,"peak_delta_bytes":peak-baseline,"favorite_p50_ms":times[499],"favorite_p95_ms":times[949],"largest_closure":c.largest_closure(),"integrity":integrity,"rebuild":rebuild});
+    let base = json!({"assets":n,"stage_p95_ms":stage,"recover_open_ms":recovery,"zone_change_ms":zone_change,"generation_s":generation,"ingest_s":ingest,"reingest_s":reingest,"peak_delta_bytes":peak-baseline,"favorite_p50_ms":times[499],"favorite_p95_ms":times[949],"largest_closure":c.largest_closure(),"integrity":integrity,"rebuild":rebuild});
     result
         .as_object_mut()
         .ok_or("Invalid report")?
         .extend(base.as_object().ok_or("Invalid report")?.clone());
     Ok(result)
+}
+
+fn zone_change(c: &Catalog) -> Result<f64, Box<dyn std::error::Error>> {
+    c.set_timeline_zone("America/New_York")?;
+    let start = Instant::now();
+    c.set_timeline_zone("Asia/Tokyo")?;
+    Ok(start.elapsed().as_secs_f64() * 1000.)
 }
 
 fn stage_metrics(

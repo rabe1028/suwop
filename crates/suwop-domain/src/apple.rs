@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    metadata::AssetMetadata,
     model::{ResourceRole, StoredAsset, normalize_sha1},
     transfer::{TransferBundle, TransferFile},
 };
@@ -19,6 +20,26 @@ pub struct AppleFacts {
     pub burst: bool,
     pub shared: bool,
     pub live: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<AssetMetadata>,
+}
+/// What a scan page carries for one photo.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct AppleDescription {
+    pub asset: StoredAsset,
+    pub metadata: Option<AssetMetadata>,
+}
+#[must_use]
+pub fn describe_apple_page(facts: Vec<AppleFacts>) -> Vec<AppleDescription> {
+    facts
+        .into_iter()
+        .map(|mut facts| AppleDescription {
+            metadata: facts.metadata.take().map(AssetMetadata::paged),
+            asset: describe_apple(facts),
+        })
+        .collect()
 }
 #[must_use]
 pub fn describe_apple(mut facts: AppleFacts) -> StoredAsset {

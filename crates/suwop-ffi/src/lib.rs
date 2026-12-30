@@ -356,7 +356,7 @@ fn execute(action: u32, input: &str) -> Result<Value, String> {
             if facts.len() > 256 {
                 return Err("Apple batch exceeds page size".into());
             }
-            return serde_json::to_value(facts.into_iter().map(describe_apple).collect::<Vec<_>>())
+            return serde_json::to_value(suwop_core::domain::describe_apple_page(facts))
                 .map_err(|e| e.to_string());
         }
         3 => {
@@ -760,7 +760,7 @@ mod tests {
             .collect();
         let batch = execute(3, &json!(facts).to_string())?;
         for (index, input) in facts.iter().enumerate() {
-            assert_eq!(batch[index], execute(3, &input.to_string())?);
+            assert_eq!(batch[index]["asset"], execute(3, &input.to_string())?);
         }
         assert!(execute(3, &json!(vec![&facts[0]; 257]).to_string()).is_err());
         Ok(())

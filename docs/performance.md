@@ -48,6 +48,28 @@ Trace exports are written in capture order. Use
 `--max-snapshot-runtime-p95-ms` for a scenario-specific full snapshot latency gate;
 a fast component alone cannot satisfy it.
 
+## Keep the bars still
+
+The system builds every item of a toolbar menu before it is opened, and builds the
+bars again when the view that owns them is evaluated, when one of their buttons
+changes, and when another scroll view appears below them. Each time costs tens of
+milliseconds on the main thread. `InteractiveGallery` therefore does not observe the
+model, `LibraryFollower` passes on one value when it changes, menus show no running
+counts, and the grid keeps its scroll view when other photos take over.
+
+On iOS the two menus above the library are `OnDemandMenu`s, which ask for their entries
+when they open. As plain `Menu`s they held the first frame for 130 ms, delayed the first
+photo by 160 ms and kept about 5 MB, or 100 KB per item. A `Menu` inside a view costs
+nothing until it opens.
+
+Compare launches by starting two builds in turn on one simulator. The difference between
+runs of `make gallery-performance` hides 100 ms on a busy machine.
+
+To look for such work, sample the Release host and compare the samples below
+`UIKitToolbarStrategy` and `UIKitMenuButton`. Do not rely on `equatable()`:
+SwiftUI ignores a conformance that is isolated to the main actor, and evaluates
+everything until it has prepared the comparison in the background.
+
 ## Compare
 
 Use the same machine, Swift/Rust optimization settings, server, fixture size,
@@ -62,6 +84,30 @@ same 50,000-key dataset and checks that progress does not invalidate the gallery
 `EffectBatchTests` holds one request open while testing slot refill, the 32-slot
 limit and native-effect barriers. Local benchmark gains are not whole-sync gains.
 Run the normal correctness and VRT gates as well.
+
+## Do not list photos to count or place them
+
+`Browse` can walk every photo that matches, but an answer rarely needs the walk:
+
+- A window without sections takes its size from `Browse::flat_total`.
+- An outline takes its periods and its kinds from one pass, `Browse::kinds`.
+- The viewer finds the place of a photo in the whole timeline with `Browse::timeline_position`.
+- `instr` rejects most names before `GLOB` checks where a word begins.
+
+The three methods return `None` where they cannot answer, for example during a scan, and the
+caller walks. `catalog_bench.py` with 100,000 photos on an Apple Silicon Mac, median of five
+p95 values in milliseconds:
+
+| Query | Walk | Now |
+|---|---:|---:|
+| Photos an album can take | 80 | 19 |
+| A year | 31 | 8 |
+| Outline of a search | 31 | 13 |
+| Outline of the library | 21 | 12 |
+| A name | 13 | 7 |
+
+Reading only the first photos of a window before counting the rest was slower for large
+albums and for matches that begin late in the library, so a window still opens with both.
 
 ## SQLite catalog acceptance
 
@@ -132,8 +178,8 @@ generated raster. The XCTest timings include input delivery, accessibility
 queries, polling and screenshot capture. The first raster is an observed
 upper bound. The partial preview can complete before XCTest reaches the
 screen, so the report records the size of the first published view separately.
-For search and sort, the trace also measures from XCTest input to the end
-of the corresponding app publication.
+The trace also measures from the typed query to the end of its only page read,
+and from the sort selection to the end of its app publication.
 
 Look under `DerivedData/GalleryPerformance/run.*` for each size's app and test
 timelines, raw trace, summarized trace, screenshots, and `Test.xcresult`.

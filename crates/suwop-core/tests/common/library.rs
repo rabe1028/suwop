@@ -57,6 +57,7 @@ impl TestLibrary {
             Event::Refresh {
                 permission: false,
                 now: 10.,
+                time_zone: None,
             },
             shell,
         )
@@ -250,6 +251,7 @@ fn check_pages(
             key: None,
             after: None,
             limit: 10,
+            sort: None,
         }
         .read(tx, &s, 0)?;
         assert_eq!(albums[0].key, *key);

@@ -56,6 +56,7 @@ extension StoredAsset: Identifiable { public var id: String {
     key.id
 } }
 extension AssetKey: Identifiable {}
+extension PhotoTile: Identifiable {}
 extension PhotoResource: Identifiable {}
 extension TransferReceipt: Identifiable {}
 extension MetadataTarget: Identifiable {}
@@ -102,12 +103,44 @@ public extension PhotoFilter {
 }
 
 public extension PhotoSort {
+    static let offered: [Self] = [.newest, .oldest, .addedNewest, .addedOldest, .name]
+
     var title: String {
         switch self {
         case .newest: "新しい順"
         case .oldest: "古い順"
         case .name: "名前順"
+        case .addedNewest: "追加日が新しい順"
+        case .addedOldest: "追加日が古い順"
         }
+    }
+
+    var ordersByAddition: Bool {
+        self == .addedNewest || self == .addedOldest
+    }
+
+    /// Names the photos without the date that this order goes by.
+    var unknownDate: String {
+        ordersByAddition ? "追加日不明" : "撮影日不明"
+    }
+}
+
+public extension PhotoTile {
+    var spokenTitle: String {
+        spokenTitle(orderedBy: .newest)
+    }
+
+    func spokenTitle(orderedBy sort: PhotoSort) -> String {
+        let kind = switch playback {
+        case .video: "ビデオ"
+        case .live: "Live Photo"
+        case nil: badges & 8 != 0 ? "RAW 写真" : "写真"
+        }
+        let date = cursor.instant.map {
+            (sort.ordersByAddition ? "追加日 " : "")
+                + Date(timeIntervalSince1970: $0).formatted(date: .long, time: .shortened)
+        }
+        return [kind, date, badges & 1 != 0 ? "お気に入り" : nil, presence.title].compactMap(\.self).joined(separator: "、")
     }
 }
 

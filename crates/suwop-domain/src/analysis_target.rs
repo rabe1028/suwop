@@ -1,13 +1,24 @@
 use crate::{
-    model::{AssetKey, Provider, ScanAccess, hex},
+    model::{AssetKey, Provider, ScanAccess},
     operability::Blocks,
 };
 use sha2::{Digest, Sha256};
 
+/// Eight bytes keep the rows and indexes of a large library small.
+#[must_use]
+pub fn short_digest(text: &str) -> i64 {
+    let mut head = [0; 8];
+    head.copy_from_slice(&Sha256::digest(text.as_bytes())[..8]);
+    i64::from_be_bytes(head)
+}
 /// A limited scan can remove a photo and a later one can bring it back, so
-/// analysis follows this name instead of the catalog row.
-pub fn analysis_id(key: &AssetKey) -> serde_json::Result<String> {
-    Ok(hex(&Sha256::digest(serde_json::to_vec(key)?)))
+/// analysis follows this name instead of the catalog row. Amazon photos are
+/// never analyzed and have none.
+pub fn analysis_id(key: &AssetKey) -> serde_json::Result<Option<i64>> {
+    if key.provider == Provider::Amazon {
+        return Ok(None);
+    }
+    Ok(Some(short_digest(&serde_json::to_string(key)?)))
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -123,8 +134,13 @@ mod tests {
         };
         assert_eq!(
             analysis_id(&key)?,
-            "f21181a14ed8582e290d5facc828ce7289dbdd45fd0f33d13c0344d5378bfe4c"
+            Some(0xf211_81a1_4ed8_582e_u64.cast_signed())
         );
+        let amazon = AssetKey {
+            provider: Provider::Amazon,
+            ..key
+        };
+        assert_eq!(analysis_id(&amazon)?, None);
         Ok(())
     }
 }

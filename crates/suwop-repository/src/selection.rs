@@ -50,6 +50,7 @@ use crate::{
     ReadTx, StoreError,
     browse::{Browse, Seek},
 };
+use std::collections::HashSet;
 impl ReadTx<'_> {
     // Drive these aggregates from the usually empty selection. SQLite
     // otherwise scans every asset even for a single favorite toggle.
@@ -77,14 +78,44 @@ impl WriteTx<'_> {
             if selected {
                 self.add_selection(id)?;
             } else {
-                self.db.execute("DELETE FROM selection WHERE asset_pk IN (SELECT pk FROM asset WHERE photo_id=?)",[id])?;
+                self.drop_selection(id)?;
             }
             self.changes.selection_writes += 1;
         }
         Ok(())
     }
+    fn drop_selection(&self, id: i64) -> Result<()> {
+        self.db
+            .prepare_cached(
+                "DELETE FROM selection WHERE asset_pk IN (SELECT pk FROM asset WHERE photo_id=?)",
+            )?
+            .execute([id])?;
+        Ok(())
+    }
     fn add_selection(&self, id: i64) -> Result<()> {
         self.db.prepare_cached(concat!("INSERT OR IGNORE INTO selection SELECT a.pk FROM asset a WHERE a.photo_id=?1 AND NOT EXISTS(SELECT 1 FROM asset b JOIN scope s ON s.id=b.scope_id WHERE b.photo_id=?1 AND (NOT ", selectable!("b", "s", "?2"), "))"))?.execute(rusqlite::params![id,self.apple_ok])?;
+        Ok(())
+    }
+    /// Drops what is selected but not part of the window.
+    pub fn keep_selected_in(
+        &mut self,
+        make: impl for<'a> FnOnce(&'a ReadTx<'a>) -> Result<Browse<'a>>,
+    ) -> Result<()> {
+        let read = self.read();
+        let mut hidden = read.selected_photos()?;
+        if hidden.is_empty() {
+            return Ok(());
+        }
+        make(&read)?.visit(None, true, |_, seek| {
+            hidden.remove(&seek.id);
+            !hidden.is_empty()
+        })?;
+        for &id in &hidden {
+            self.drop_selection(id)?;
+        }
+        if !hidden.is_empty() {
+            self.changes.selection_writes += 1;
+        }
         Ok(())
     }
     pub fn select_window(
@@ -126,6 +157,15 @@ impl WriteTx<'_> {
 impl ReadTx<'_> {
     pub fn selected(&self, id: i64) -> Result<bool> {
         Ok(self.db.prepare_cached("SELECT EXISTS(SELECT 1 FROM selection x JOIN asset a ON a.pk=x.asset_pk WHERE a.photo_id=?)")?.query_row([id],|r|r.get(0))?)
+    }
+    fn selected_photos(&self) -> Result<HashSet<i64>> {
+        self.db
+            .prepare_cached(
+                "SELECT DISTINCT a.photo_id FROM selection x CROSS JOIN asset a ON a.pk=x.asset_pk",
+            )?
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(Into::into)
     }
     pub fn selected_page(&self, after: i64) -> Result<Vec<(i64, crate::model::AssetKey)>> {
         self.db.prepare_cached("SELECT a.pk,s.provider,s.name,a.native_id FROM selection x JOIN asset a ON a.pk=x.asset_pk JOIN scope s ON s.id=a.scope_id WHERE x.asset_pk>? ORDER BY x.asset_pk LIMIT 512")?.query_map([after],|r|Ok((r.get(0)?,crate::model::AssetKey{provider:crate::assets::provider(r.get(1)?)?,scope:r.get(2)?,asset_id:r.get(3)?})))?.collect::<rusqlite::Result<_>>().map_err(Into::into)

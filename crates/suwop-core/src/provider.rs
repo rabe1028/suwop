@@ -166,6 +166,8 @@ pub(crate) struct ApplePage {
     pub page: LibrarySnapshot,
     pub scan: Option<String>,
     pub token: Option<String>,
+    #[serde(default)]
+    pub metadata: Vec<crate::metadata::AssetMetadataEntry>,
 }
 
 pub(crate) const APPLE_PAGE: u32 = 256;

@@ -9,6 +9,10 @@ pub fn day(s: f64, zone: Tz) -> Option<i64> {
     Some(i64::from(date.year()) * 10000 + i64::from(date.month() * 100 + date.day()))
 }
 #[must_use]
+pub fn earliest(known: Option<f64>, other: Option<f64>) -> Option<f64> {
+    known.into_iter().chain(other).reduce(f64::min)
+}
+#[must_use]
 pub fn media(a: &StoredAsset) -> (i64, i64) {
     let mut flags = i64::from(a.is_favorite) | (i64::from(!a.deletion_blockers.is_empty()) * 16);
     let mut counts = [0usize; 5];
