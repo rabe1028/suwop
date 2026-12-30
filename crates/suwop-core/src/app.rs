@@ -1169,6 +1169,10 @@ pub enum Event {
         edit: crate::metadata::MetadataEdit,
         id: String,
     },
+    /// Reads what the provider holds now, in full. A scan keeps only the start of a long text.
+    ReadMetadata {
+        keys: Vec<crate::domain::AssetKey>,
+    },
     InspectMetadata {
         #[serde(rename = "operationID")]
         operation_id: String,

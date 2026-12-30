@@ -213,12 +213,14 @@ targets:
       - path: VRT/Tests/AlbumSelectionTests.swift
       - path: VRT/Tests/AmazonConnectionQueueTests.swift
       - path: VRT/Tests/AppleMediaTraitsTests.swift
+      - path: VRT/Tests/AppleMetadataChangeTests.swift
       - path: VRT/Tests/AppleTrashCompletionTests.swift
       - path: VRT/Tests/BoundedJoinTests.swift
       - path: VRT/Tests/BridgeJSONValueTests.swift
       - path: VRT/Tests/CollectionSubmissionTests.swift
       - path: VRT/Tests/ConnectionTitleTests.swift
       - path: VRT/Tests/DatedLibrary.swift
+      - path: VRT/Tests/DescriptionDraftTests.swift
       - path: VRT/Tests/EffectBatchTests.swift
       - path: VRT/Tests/ForegroundAuthorizationTests.swift
       - path: VRT/Tests/ImportCaptureDateTests.swift
@@ -242,7 +244,10 @@ targets:
       - path: VRT/Tests/OrdinaryLivePairPlaybackJoinTests.swift
       - path: VRT/Tests/OrganizationPresentationTests.swift
       - path: VRT/Tests/PhotoConditionTests.swift
+      - path: VRT/Tests/PhotoDetailRowsTests.swift
       - path: VRT/Tests/PhotoFramingTests.swift
+      - path: VRT/Tests/PhotoInfoTests.swift
+      - path: VRT/Tests/PhotoLabelsTests.swift
       - path: VRT/Tests/PhotoSearchTests.swift
       - path: VRT/Tests/PrivateMediaAllocationLedgerTests.swift
       - path: VRT/Tests/PrivateMediaCapturedDrainTests.swift

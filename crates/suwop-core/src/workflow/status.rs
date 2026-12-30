@@ -143,6 +143,7 @@ pub(crate) fn initial_status(event: &Event) -> &'static str {
         | Event::ChoosePreview { .. }
         | Event::EditMetadata { .. }
         | Event::InspectMetadata { .. }
+        | Event::ReadMetadata { .. }
         | Event::RestoreMetadata { .. }
         | Event::EditCollection { .. }
         | Event::InspectImport { .. }

@@ -3684,17 +3684,28 @@ public enum MetadataAction: String, Codable, CaseIterable, Sendable {
     case `setCapturedAt`
     case `setLocation`
     case `removeLocation`
+    case `setRating`
+    case `editKeywords`
+    case `setCaption`
 }
 
 public struct MetadataChange: Codable, Sendable {
     public var action: MetadataAction
+    public var addedKeywords: [String]
+    public var caption: String?
     public var capturedAt: Date?
     public var location: Coordinates?
+    public var rating: Int64?
+    public var removedKeywords: [String]
     public var timeZone: String?
-    public init(action: MetadataAction, capturedAt: Date? = nil, location: Coordinates? = nil, timeZone: String? = nil) {
+    public init(action: MetadataAction, addedKeywords: [String] = [], caption: String? = nil, capturedAt: Date? = nil, location: Coordinates? = nil, rating: Int64? = nil, removedKeywords: [String] = [], timeZone: String? = nil) {
         self.action = action
+        self.addedKeywords = addedKeywords
+        self.caption = caption
         self.capturedAt = capturedAt
         self.location = location
+        self.rating = rating
+        self.removedKeywords = removedKeywords
         self.timeZone = timeZone
     }
 }
@@ -3747,11 +3758,56 @@ public struct MetadataEditDescriptionData: Codable, Sendable {
     }
 }
 
+public struct MetadataEditCaptionData: Codable, Sendable {
+    public var text: String
+    public init(text: String) {
+        self.text = text
+    }
+    private enum CodingKeys: String, CodingKey { case text }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["text"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        text = try values.decode(String.self, forKey: .text)
+    }
+}
+
+public struct MetadataEditRatingData: Codable, Sendable {
+    public var stars: Int64
+    public init(stars: Int64) {
+        self.stars = stars
+    }
+    private enum CodingKeys: String, CodingKey { case stars }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["stars"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        stars = try values.decode(Int64.self, forKey: .stars)
+    }
+}
+
+public struct MetadataEditKeywordsData: Codable, Sendable {
+    public var add: [String]
+    public var remove: [String]
+    public init(add: [String] = [], remove: [String] = []) {
+        self.add = add
+        self.remove = remove
+    }
+    private enum CodingKeys: String, CodingKey { case add, remove }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["add", "remove"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        add = try values.decode([String].self, forKey: .add)
+        remove = try values.decode([String].self, forKey: .remove)
+    }
+}
+
 public enum MetadataEdit: Codable, Sendable {
     case `capturedAt`(MetadataEditCapturedAtData)
     case `location`(MetadataEditLocationData)
     case `removeLocation`
     case `description`(MetadataEditDescriptionData)
+    case `caption`(MetadataEditCaptionData)
+    case `rating`(MetadataEditRatingData)
+    case `keywords`(MetadataEditKeywordsData)
     private enum CodingKeys: String, CodingKey { case type, data }
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -3768,6 +3824,15 @@ public enum MetadataEdit: Codable, Sendable {
         case "description":
             try requireSchemaKeys(decoder, allowed: ["type", "data"])
             self = .description(try values.decode(MetadataEditDescriptionData.self, forKey: .data))
+        case "caption":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .caption(try values.decode(MetadataEditCaptionData.self, forKey: .data))
+        case "rating":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .rating(try values.decode(MetadataEditRatingData.self, forKey: .data))
+        case "keywords":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .keywords(try values.decode(MetadataEditKeywordsData.self, forKey: .data))
         default:
             throw DecodingError.dataCorruptedError(forKey: .type, in: values,
                 debugDescription: "Unknown enum tag")
@@ -3786,6 +3851,15 @@ public enum MetadataEdit: Codable, Sendable {
             try values.encode("removeLocation", forKey: .type)
         case let .description(data):
             try values.encode("description", forKey: .type)
+            try values.encode(data, forKey: .data)
+        case let .caption(data):
+            try values.encode("caption", forKey: .type)
+            try values.encode(data, forKey: .data)
+        case let .rating(data):
+            try values.encode("rating", forKey: .type)
+            try values.encode(data, forKey: .data)
+        case let .keywords(data):
+            try values.encode("keywords", forKey: .type)
             try values.encode(data, forKey: .data)
         }
     }
@@ -3866,16 +3940,22 @@ public struct MetadataTarget: Codable, Sendable {
 }
 
 public struct MetadataValues: Codable, Sendable {
+    public var caption: String?
     public var capturedAt: Date?
     public var description: String
+    public var keywords: [String]?
     public var latitude: Double?
     public var longitude: Double?
+    public var rating: Int64?
     public var timeZone: String?
-    public init(capturedAt: Date? = nil, description: String, latitude: Double? = nil, longitude: Double? = nil, timeZone: String? = nil) {
+    public init(caption: String? = nil, capturedAt: Date? = nil, description: String, keywords: [String]? = nil, latitude: Double? = nil, longitude: Double? = nil, rating: Int64? = nil, timeZone: String? = nil) {
+        self.caption = caption
         self.capturedAt = capturedAt
         self.description = description
+        self.keywords = keywords
         self.latitude = latitude
         self.longitude = longitude
+        self.rating = rating
         self.timeZone = timeZone
     }
 }
