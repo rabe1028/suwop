@@ -257,6 +257,7 @@ targets:
       - path: VRT/Tests/PhotoInfoTests.swift
       - path: VRT/Tests/PhotoLabelsTests.swift
       - path: VRT/Tests/PhotoSearchTests.swift
+      - path: VRT/Tests/PlaceNamesTests.swift
       - path: VRT/Tests/PrivateMediaAllocationLedgerTests.swift
       - path: VRT/Tests/PrivateMediaCapturedDrainTests.swift
       - path: VRT/Tests/PrivateMediaConsumerCleanupTests.swift

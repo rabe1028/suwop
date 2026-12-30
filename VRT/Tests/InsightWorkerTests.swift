@@ -66,7 +66,7 @@ import XCTest
                 return try await shell.analysisPicture(asset, immich: nil)
             }
             if asset.key == DatedLibrary.key(0) {
-                try await Self.protect(DatedLibrary.key(1), in: runtime)
+                try await runtime.protect(DatedLibrary.key(1))
             }
             return try reader.picture(asset)
         }
@@ -203,7 +203,9 @@ import XCTest
         reader.pausesAfter = 1
         let search = try SyntheticContent.search(in: LocalStore(root: library.root))
         let worker = try worker(library, reader)
-        search.findings = PhotoFindings(reading: worker)
+        search.findings = try PhotoFindings(reading: worker, places: InsightWorker(
+            store: LocalStore(root: library.root), job: .places { _ in XCTFail("Places were not asked for") }
+        ))
         var requests = 0
         search.requestBackgroundTime = { requests += 1 }
         worker.start()
@@ -229,39 +231,6 @@ import XCTest
         XCTAssertEqual(worker.progress?.done, 3)
         worker.wake()
         XCTAssertFalse(worker.isRunning, "Nothing runs once the background task has ended")
-    }
-
-    private static func protect(_ key: AssetKey, in runtime: RustRuntime) async throws {
-        let scene = JSONValue.string("11111111-1111-4111-8111-111111111111")
-        let grant = JSONValue.string("22222222-2222-4222-8222-222222222222")
-        let events: [[String: JSONValue]] = try [
-            [
-                "type": .string("sceneChanged"), "subsystem": .string("protected"),
-                "sceneID": scene, "phase": .string("active"),
-            ],
-            [
-                "type": .string("beginProtectedAccess"), "challengeID": grant, "sceneID": scene,
-                "purpose": .string(ProtectedPurpose.protect.rawValue),
-            ],
-            [
-                "type": .string("protectPhotos"), "keys": .from([key]), "grantID": grant,
-                "operationID": .string("33333333-3333-4333-8333-333333333333"),
-            ],
-        ]
-        for event in events {
-            var requests = try await runtime.update(.object(event))
-            while !requests.isEmpty {
-                let request = requests.removeFirst()
-                var value = JSONValue.null
-                if let operation = request.effect["Io"], operation.type == "authenticateProtected" {
-                    let asked = try (operation.data?["challenge"] ?? .null).decode(ProtectedChallenge.self)
-                    value = try .from(ProtectedAuthResult(
-                        challengeID: asked.challengeID, outcome: .success, sceneID: asked.sceneID, scope: asked.scope
-                    ))
-                }
-                requests += try await runtime.resolve(request, value: value, error: nil)
-            }
-        }
     }
 
     private func worker(
@@ -324,5 +293,41 @@ import XCTest
             texts += 1
         }
         return .text(.init(text: "りんご 380円"))
+    }
+}
+
+extension RustRuntime {
+    /// Protects a photo through the same commands as the app.
+    func protect(_ key: AssetKey) async throws {
+        let scene = JSONValue.string("11111111-1111-4111-8111-111111111111")
+        let grant = JSONValue.string("22222222-2222-4222-8222-222222222222")
+        let events: [[String: JSONValue]] = try [
+            [
+                "type": .string("sceneChanged"), "subsystem": .string("protected"),
+                "sceneID": scene, "phase": .string("active"),
+            ],
+            [
+                "type": .string("beginProtectedAccess"), "challengeID": grant, "sceneID": scene,
+                "purpose": .string(ProtectedPurpose.protect.rawValue),
+            ],
+            [
+                "type": .string("protectPhotos"), "keys": .from([key]), "grantID": grant,
+                "operationID": .string("33333333-3333-4333-8333-333333333333"),
+            ],
+        ]
+        for event in events {
+            var requests = try update(.object(event))
+            while !requests.isEmpty {
+                let request = requests.removeFirst()
+                var value = JSONValue.null
+                if let operation = request.effect["Io"], operation.type == "authenticateProtected" {
+                    let asked = try (operation.data?["challenge"] ?? .null).decode(ProtectedChallenge.self)
+                    value = try .from(ProtectedAuthResult(
+                        challengeID: asked.challengeID, outcome: .success, sceneID: asked.sceneID, scope: asked.scope
+                    ))
+                }
+                requests += try resolve(request, value: value, error: nil)
+            }
+        }
     }
 }

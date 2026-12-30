@@ -5,24 +5,33 @@ import SuwopShell
 /// The analyses that feed the search beside the embeddings. They share the scenes of the embedding worker.
 @MainActor final class PhotoFindings {
     let reading: InsightWorker
+    let places: InsightWorker
 
-    init(reading: InsightWorker) {
+    init(reading: InsightWorker, places: InsightWorker) {
         self.reading = reading
+        self.places = places
     }
 
     static func connected(
         to shell: AppleShell, library: LibraryModel, search: SemanticSearchModel
     ) -> PhotoFindings {
-        PhotoFindings(reading: InsightWorker(
-            store: shell.localStore,
-            job: .reading { [weak library] asset in
-                try await shell.analysisPicture(asset, immich: library?.connection(for: asset))
-            },
-            surroundings: .init(
-                waitsForOthers: { [weak search] in search?.busy == true },
-                show: { [weak library] in await library?.showFindings() }
+        let show: @MainActor () async -> Void = { [weak library] in await library?.showFindings() }
+        return PhotoFindings(
+            reading: InsightWorker(
+                store: shell.localStore,
+                job: .reading { [weak library] asset in
+                    try await shell.analysisPicture(asset, immich: library?.connection(for: asset))
+                },
+                surroundings: .init(waitsForOthers: { [weak search] in search?.busy == true }, show: show)
+            ),
+            places: InsightWorker(
+                store: shell.localStore,
+                job: .places { [weak library] asset in
+                    try await shell.confirmAnalysis(of: asset, immich: library?.connection(for: asset))
+                },
+                surroundings: .init(show: show)
             )
-        ))
+        )
     }
 
     var wantsBackgroundTime: Bool {
@@ -31,14 +40,21 @@ import SuwopShell
 
     func follow(foreground: Bool, background: Bool) {
         reading.allow(foreground || background)
+        // Coordinates are sent only while the user can see and stop it.
+        places.allow(foreground)
     }
 
     func wake() {
         reading.wake()
+        places.wake()
     }
 }
 
 extension InsightWorker.Job {
+    static func library(of asset: StoredAsset) -> String {
+        "\(asset.key.provider.rawValue)/\(asset.key.scope)"
+    }
+
     static func reading(
         text: @escaping @Sendable (CGImage) async throws -> InsightOutcome = PhotoInsight.text,
         scene: @escaping @Sendable (CGImage) async throws -> InsightOutcome = PhotoInsight.scene,
@@ -55,7 +71,7 @@ extension InsightWorker.Job {
                 unreachable: "写真を取得できない保存先があります。接続を確認してから再開してください。"
             ),
             setting: setting,
-            source: { "\($0.key.provider.rawValue)/\($0.key.scope)" },
+            source: library,
             find: { kind, asset in
                 // A photo that still needs its text is read once for both, since loading it costs the most.
                 let kinds: [InsightKind] = kind == .text ? [.text, .scene] : [kind]

@@ -33,6 +33,25 @@ extension AppleShell {
         }
     }
 
+    /// The checks around a picture, for work that needs only what the catalog holds about the photo.
+    func confirmAnalysis(of asset: StoredAsset, immich: ImmichConnection?) async throws {
+        let context = beginWorkflow()
+        let key = asset.key
+        let revision = try await ordinaryContent.validate(keys: [key], context: context)
+        if key.provider == .apple {
+            try await confirmUnchanged(asset)
+        } else {
+            guard let immich, immich.scope == key.scope else { throw PreviewLoadError.missingConnection }
+            try await localStore.validateEmbeddingInput(expected: asset, fresh: asset, connection: immich.settings)
+        }
+        _ = try await ordinaryContent.validate(keys: [key], context: context, expectedRevision: revision)
+    }
+
+    private func confirmUnchanged(_ asset: StoredAsset) async throws {
+        let current = try await ApplePhotosStore.described(asset.key, fullAccess: false)
+        try await localStore.validateEmbeddingInput(expected: asset, fresh: current)
+    }
+
     @concurrent private nonisolated static func decoded(_ bytes: Data, edge: Int) async throws -> CGImage {
         try PreviewDecoder.image(bytes, edge: edge)
     }
@@ -64,12 +83,10 @@ extension AppleShell {
     ) async throws -> PlatformImage {
         let key = asset.key
         let store = embeddingAppleStore(scope: key.scope)
-        let before = try await ApplePhotosStore.described(key, fullAccess: false)
-        try await localStore.validateEmbeddingInput(expected: asset, fresh: before)
+        try await confirmUnchanged(asset)
         _ = try await ordinaryContent.validate(keys: [key], context: context, expectedRevision: revision)
         let native = try await store.thumbnail(key, edge: CGFloat(edge), preview: true)
-        let after = try await ApplePhotosStore.described(key, fullAccess: false)
-        try await localStore.validateEmbeddingInput(expected: asset, fresh: after)
+        try await confirmUnchanged(asset)
         return native
     }
 

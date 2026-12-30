@@ -23,6 +23,8 @@ enum InsightAnswer {
         /// Where the choice of the user outlives the app. Nil asks for it again after every pass.
         let setting: String?
         let source: (StoredAsset) -> String
+        var begin: @MainActor () async -> Void = {}
+        var end: @MainActor () async -> Void = {}
         let find: @MainActor (InsightKind, StoredAsset) async throws -> InsightAnswer
     }
 
@@ -169,19 +171,21 @@ private extension InsightWorker {
 
     func run() async {
         misses = [:]
+        await job.begin()
         do {
             for kind in job.kinds {
                 try await drain(kind)
             }
             tell(reachesEverything ? job.texts.finished : job.texts.unreachable)
-            if job.setting == nil {
-                turn(on: false)
-            }
         } catch {
             if !Task.isCancelled {
                 tell(error.userFacingMessage)
             }
         }
+        if job.setting == nil, !Task.isCancelled {
+            turn(on: false)
+        }
+        await job.end()
         await showFindings()
         await refresh()
     }
