@@ -36,7 +36,7 @@ struct PhotoSearchView: View {
                     }
                 }
         }
-        .searchable(text: $search.typed, prompt: "例：去年の夏の海")
+        .searchable(text: $search.typed, placement: fieldPlacement, prompt: "例：去年の夏の海")
         .searchFocused($typing)
         .searchPresentationToolbarBehavior(.avoidHidingContent)
         .onSubmit(of: .search) { search.remember() }
@@ -64,6 +64,15 @@ struct PhotoSearchView: View {
         .onChange(of: visible, initial: true) { _, visible in presentContentSearch(visible) }
         .onAppear { presentContentSearch(visible) }
         .onDisappear { presentContentSearch(false) }
+    }
+
+    /// A field that may hide does not come back after a pushed screen and a visit to another tab.
+    private var fieldPlacement: SearchFieldPlacement {
+        #if os(iOS)
+            .navigationBarDrawer(displayMode: .always)
+        #else
+            .automatic
+        #endif
     }
 
     private func presentContentSearch(_ presented: Bool) {
