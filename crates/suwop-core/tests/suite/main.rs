@@ -40,6 +40,7 @@ mod reversion;
 mod sharing;
 mod transfer_lifecycle;
 mod trash;
+mod trash_content;
 mod upload_dates;
 mod workflow;
 

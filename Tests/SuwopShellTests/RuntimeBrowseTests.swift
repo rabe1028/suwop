@@ -52,6 +52,15 @@ private func browserRuntime() async throws -> RustRuntime {
     return runtime
 }
 
+@Test func photosOfTheLibraryAreNotReadAsTrash() async throws {
+    let runtime = try await browserRuntime()
+    let key = try #require(await runtime.query.gallery().first?.preview.key)
+    _ = try await runtime.ordinaryContentRevision(keys: [key], expectedRevision: nil, requiresPublishedKey: true)
+    await #expect(throws: CancellationError.self) {
+        try await runtime.trashContentRevision(key: key, expectedRevision: nil)
+    }
+}
+
 @Test func compactOrdinaryAuthorityMatchesViewAndRejectsStaleReads() async throws {
     let runtime = try await browserRuntime()
     let view = try await runtime.view()

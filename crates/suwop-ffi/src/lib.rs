@@ -482,10 +482,14 @@ fn execute_runtime(runtime: &mut Runtime, action: u32, input: &str) -> Result<Ve
             *runtime.query.lock().map_err(|e| e.to_string())? = None;
             result.map_err(|e| e.to_string())?;
         }
-        16 => {
+        16 | 32 => {
             let keys = serde_json::from_str(input).map_err(|e| e.to_string())?;
-            *runtime.query.lock().map_err(|e| e.to_string())? =
-                Some(projection::Selection::Ordinary(keys));
+            let selection = if action == 32 {
+                projection::Selection::Trash(keys)
+            } else {
+                projection::Selection::Ordinary(keys)
+            };
+            *runtime.query.lock().map_err(|e| e.to_string())? = Some(selection);
             let result = bridge.view(&mut output);
             *runtime.query.lock().map_err(|e| e.to_string())? = None;
             result.map_err(|e| e.to_string())?;
@@ -895,6 +899,32 @@ mod tests {
                 format!("{endpoint}/assets/{ASSET_ID}/thumbnail?size=thumbnail")
             );
             assert_eq!(request["headers"]["x-api-key"], "fixture-key");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn thumbnail_request_is_the_preview_request_that_live_servers_are_tested_with()
+    -> Result<(), String> {
+        let address = "https://photos.example/api";
+        for (major, minor, patch) in [(2, 7, 5), (3, 2, 4), (3, 3, 3)] {
+            let version = suwop_core::immich::Version {
+                major,
+                minor,
+                patch,
+            };
+            let mut input = thumbnail_input(address, "fixture-key");
+            input["version"] = json!(version);
+            let session = suwop_core::immich::Session::from_credentials(
+                address,
+                "fixture-key",
+                false,
+                version,
+            )?;
+            assert_eq!(
+                execute(7, &input.to_string())?,
+                json!(session.preview_request(ASSET_ID, false)?)
+            );
         }
         Ok(())
     }

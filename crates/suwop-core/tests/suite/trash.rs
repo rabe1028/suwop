@@ -477,6 +477,37 @@ fn refreshed_trash_removes_only_known_deleted_immich_copies_and_preserves_receip
 }
 
 #[test]
+fn a_trash_that_was_read_again_after_a_change_is_shown() -> Result<(), String> {
+    let core = core(state(false)?);
+    let reader = suwop_core::app::Model {
+        access: core.access.clone(),
+        ready: true,
+        ..suwop_core::app::Model::with_catalog(core.catalog.clone())
+    };
+    let shown = || {
+        suwop_core::app::Suwop::trash_content_membership(&reader, &[key()]).map(|(keys, _)| keys)
+    };
+    let mut shell = Shell::new(false);
+    shell.photo["visibility"] = json!("timeline");
+    let refresh = || Event::RefreshTrash {
+        now: 1_800_000_000.0,
+    };
+    shell.run(&core, change(TrashAction::Trash))?;
+    assert_eq!(core.view().error, None);
+    assert_eq!(shown(), Some(vec![]));
+    shell.run(&core, refresh())?;
+    assert_eq!(shown(), Some(vec![key()]));
+
+    shell.run(&core, change(TrashAction::Restore))?;
+    assert_eq!(core.view().error, None);
+    shell.pages = vec![json!({"assets":{"items":[],"nextCursor":null}})];
+    shell.run(&core, refresh())?;
+    assert_eq!(core.view().error, None);
+    assert_eq!(shown(), Some(vec![]));
+    Ok(())
+}
+
+#[test]
 fn cancelled_foreign_changed_and_disabled_trash_never_write() -> Result<(), String> {
     for mode in 0..7 {
         let core = core(state(false)?);

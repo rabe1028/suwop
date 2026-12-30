@@ -242,7 +242,7 @@ extension LibraryModel {
         #endif
     }
 
-    private func decodedCost(_ image: PlatformImage) -> Int {
+    func decodedCost(_ image: PlatformImage) -> Int {
         #if os(iOS)
             let scale = image.scale
         #else
