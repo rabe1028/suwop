@@ -143,6 +143,10 @@ public final class LibraryQuery: WindowReading {
         try await read(35, request)
     }
 
+    public func burst(_ request: BurstLookup) async throws -> BurstReply {
+        try await read(50, request)
+    }
+
     public func selectionSummary() async throws -> SelectionCounts {
         try await read(11, [String: String]())
     }

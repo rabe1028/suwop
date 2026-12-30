@@ -19,6 +19,7 @@ struct PhotoViewer: View {
     @State private var slideshow: SlideshowPhotos?
     @State private var liveText = LiveText()
     @State private var playback: PagePlayback
+    @State private var burst: Burst?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
     @Environment(\.protectionSceneID) private var inheritedSceneID
@@ -62,6 +63,7 @@ struct PhotoViewer: View {
             .plays(playback, playable, in: model, isActive: scenePhase != .background)
             .task(id: model.query.map(ObjectIdentifier.init)) { await photos.open(model) }
             .keepsUp(photos, with: model)
+            .task(id: photos.subject(in: model)) { await findBurst() }
             .onChange(of: photos.neighbours, initial: true) { _, neighbours in
                 model.preparePreviews([neighbours.next, neighbours.previous].compactMap(\.self))
             }
@@ -177,11 +179,8 @@ struct PhotoViewer: View {
                 if chrome || photos.missing {
                     header.transition(.opacity)
                 }
-                if chrome, let badge = shownMotion?.badge {
-                    PageMotionBadge(playback: playback, title: badge.title, symbol: badge.symbol)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16)
-                        .transition(.opacity)
+                if chrome {
+                    badges.transition(.opacity)
                 }
                 Spacer(minLength: 0)
                 footer
@@ -208,6 +207,36 @@ struct PhotoViewer: View {
 }
 
 private extension PhotoViewer {
+    var badges: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { badgeContents }
+            VStack(alignment: .leading, spacing: 8) { badgeContents }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+    }
+
+    @ViewBuilder var badgeContents: some View {
+        if let badge = shownMotion?.badge {
+            PageMotionBadge(playback: playback, title: badge.title, symbol: badge.symbol)
+        }
+        if let burst, let shown = photos.shown, burst.photos.contains(where: { $0.id == shown.id }) {
+            BurstBadge(count: burst.photos.count) { sheet = .burst(shown.id) }
+        }
+    }
+
+    func findBurst() async {
+        let found = photos.source.isReview ? nil : photos.shown?.id
+        let known = if let found {
+            try? await model.burst(of: found)
+        } else {
+            Burst?.none
+        }
+        if !Task.isCancelled {
+            burst = known
+        }
+    }
+
     var header: some View {
         HStack {
             Button { dismiss() } label: { ViewerSymbol("xmark") }

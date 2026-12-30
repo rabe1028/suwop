@@ -8,6 +8,7 @@ pub mod search;
 pub mod unify;
 
 mod assets;
+mod bursts;
 mod changes;
 pub mod choice;
 mod confirmed;
@@ -24,6 +25,7 @@ mod scan;
 mod selection;
 mod tx;
 pub use assets::{AssetPk, ScopeId, Upsert, UpsertReport};
+pub use bursts::BurstPhoto;
 pub use changes::{ChangeSeq, ChangeSet, Changes, ExistingAssets, PhotoId};
 pub use epoch::CATALOG_EPOCH;
 pub use materialize::{PresenceClass, ScopeFlags, presence};

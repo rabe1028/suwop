@@ -43,8 +43,13 @@ struct PageMotionBadge: View {
     }
 
     private var label: some View {
-        Label(title, systemImage: symbol)
-            .font(.caption.bold())
+        Label(title, systemImage: symbol).viewerBadge()
+    }
+}
+
+extension View {
+    func viewerBadge() -> some View {
+        font(.caption.bold())
             .padding(.horizontal, 12).padding(.vertical, 8)
             .contentShape(.capsule)
             .glassEffect(in: .capsule)

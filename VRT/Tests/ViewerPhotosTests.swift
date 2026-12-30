@@ -86,6 +86,30 @@ import XCTest
         XCTAssertEqual(shown(photos), 2)
     }
 
+    func testVisitedPhotoIsShownAtItsPlace() async throws {
+        let library = try await DatedLibrary([0, 1, 2, 3])
+        let photos = try await open(0, in: library)
+        try await photos.visit(library.tile(3))
+        XCTAssertEqual(shown(photos), 3)
+        try await settle(photos, in: library)
+        try await eventually { photos.index == 3 }
+        XCTAssertEqual(shown(photos), 3)
+    }
+
+    func testVisitedPhotoJoinsAListThatLacksIt() async throws {
+        let library = try await DatedLibrary([0, 1, 2])
+        let listed = try await [library.tile(2), library.tile(0)]
+        let photos = ViewerPhotos(ViewerRequest(listed[0], source: .listed(listed)))
+        try await photos.visit(library.tile(1))
+        XCTAssertEqual(shown(photos), 1)
+        XCTAssertEqual(photos.total, 3)
+        await photos.locate(in: library.model)
+        XCTAssertEqual(shown(photos), 1)
+        try await photos.visit(library.tile(2))
+        XCTAssertEqual(photos.index, 0)
+        XCTAssertEqual(photos.total, 3, "A photo is listed only once")
+    }
+
     func testPhotoOutsideOfTheOrderIsShownWithoutNeighbours() async throws {
         let library = try await DatedLibrary([0, 1, 2])
         let photos = try await open(1, among: .favorites, in: library)

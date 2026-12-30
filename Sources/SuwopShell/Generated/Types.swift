@@ -1004,6 +1004,24 @@ public struct BrowserOptions: Codable, Sendable {
     }
 }
 
+public struct BurstLookup: Codable, Sendable {
+    public var id: Int64
+    public init(id: Int64) {
+        self.id = id
+    }
+}
+
+public struct BurstReply: Codable, Sendable {
+    public var photos: [Int64]
+    public var representative: Int64?
+    public var seq: Int64
+    public init(photos: [Int64] = [], representative: Int64? = nil, seq: Int64) {
+        self.photos = photos
+        self.representative = representative
+        self.seq = seq
+    }
+}
+
 public enum CollectionAbility: String, Codable, CaseIterable, Sendable {
     case `createChild`
     case `removeChild`
