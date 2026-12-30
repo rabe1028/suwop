@@ -37,6 +37,7 @@ struct PhotoConditionsView<Display: View>: View {
                 if !kinds.isEmpty {
                     kindChoices
                 }
+                KeywordChoices(model: model, spec: spec, conditions: $conditions)
                 display()
             }
             .formStyle(.grouped)
