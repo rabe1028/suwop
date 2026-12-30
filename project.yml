@@ -243,7 +243,9 @@ targets:
       - path: VRT/Tests/OrdinaryLivePairPlaybackJoinTests.swift
       - path: VRT/Tests/OrganizationPresentationTests.swift
       - path: VRT/Tests/PhotoConditionTests.swift
+      - path: VRT/Tests/PhotoDetailRowsTests.swift
       - path: VRT/Tests/PhotoFramingTests.swift
+      - path: VRT/Tests/PhotoInfoTests.swift
       - path: VRT/Tests/PhotoSearchTests.swift
       - path: VRT/Tests/PrivateMediaAllocationLedgerTests.swift
       - path: VRT/Tests/PrivateMediaCapturedDrainTests.swift
