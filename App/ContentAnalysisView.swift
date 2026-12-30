@@ -37,6 +37,9 @@ struct ContentAnalysisView: View {
             } header: { Text("設定") } footer: {
                 Text("予算を超えそうなときは、次の写真へ進まず停止します。")
             }
+            if let findings = semantic.findings {
+                PhotoReadingSection(reading: findings.reading)
+            }
             if semantic.status != nil, !semantic.busy {
                 Section {
                     Button("検索データを作り直す") { semantic.start(rebuild: true) }

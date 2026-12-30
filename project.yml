@@ -233,6 +233,7 @@ targets:
       - path: VRT/Tests/ImmichThumbnailIdentityTests.swift
       - path: VRT/Tests/InterruptedDragTests.swift
       - path: VRT/Tests/IsolatedHostFixtureTestCase.swift
+      - path: VRT/Tests/InsightWorkerTests.swift
       - path: VRT/Tests/LibraryBrowseTests.swift
       - path: VRT/Tests/LibraryPreferenceTests.swift
       - path: VRT/Tests/LibraryPresentationContextTests.swift
