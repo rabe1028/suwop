@@ -45,12 +45,22 @@ extension LibraryModel {
     }
 
     func select(_ tile: PhotoTile, selected: Bool) {
-        queueGallerySelection([
-            "type": .string("changeSelection"),
-            "change": .object([
-                "type": .string("select"), "ids": .array([.number(Double(tile.id))]), "selected": .bool(selected),
-            ]),
-        ])
+        select([tile], selected: selected)
+    }
+
+    func select(_ tiles: [PhotoTile], selected: Bool) {
+        let ids = tiles.map { JSONValue.number(Double($0.id)) }
+        let limit = 512
+        for start in stride(from: 0, to: ids.count, by: limit) {
+            queueGallerySelection([
+                "type": .string("changeSelection"),
+                "change": .object([
+                    "type": .string("select"),
+                    "ids": .array(Array(ids[start...].prefix(limit))),
+                    "selected": .bool(selected),
+                ]),
+            ])
+        }
     }
 
     func selectAll() {
@@ -63,10 +73,6 @@ extension LibraryModel {
                 ]),
             ])
         } catch { errorMessage = error.userFacingMessage }
-    }
-
-    func clearGallerySelection() {
-        queueGallerySelection(["type": .string("clearGallerySelection")])
     }
 
     var editClipboard: EditClipboard? {
@@ -98,13 +104,36 @@ extension LibraryModel {
     }
 
     func toggleFavorite(_ tile: PhotoTile) async {
-        guard let query else { return }
+        if let row = await current(tile) {
+            favorite(row, value: tile.badges & 1 == 0)
+        }
+    }
+
+    enum SharedContent {
+        case current, currentWithoutLocation, originals
+    }
+
+    func share(_ tile: PhotoTile, _ content: SharedContent) async {
+        guard let row = await current(tile) else { return }
+        switch content {
+        case .originals where !row.operationKeys.isEmpty: shareOriginals(row.operationKeys)
+        case .originals: break
+        case .current, .currentWithoutLocation:
+            let source = row.previewChoices.first(where: \.selected)?.key
+            shareCurrentImages(from: [source], removeLocation: content == .currentWithoutLocation)
+        }
+    }
+
+    private func current(_ tile: PhotoTile) async -> SuwopShell.PhotoInfo? {
+        guard let query else { return nil }
         let seq = catalogSeq
         do {
             let row = try await query.photoDetail(.init(id: tile.id))
-            guard !isBusy, self.query === query, seq == catalogSeq else { return }
-            favorite(row, value: tile.badges & 1 == 0)
-        } catch { errorMessage = error.userFacingMessage }
+            return !isBusy && self.query === query && seq == catalogSeq ? row : nil
+        } catch {
+            errorMessage = error.userFacingMessage
+            return nil
+        }
     }
 
     func favorite(_ row: SuwopShell.PhotoInfo, value: Bool) {
@@ -124,10 +153,14 @@ extension LibraryModel {
     }
 
     func share(_ photos: [UnifiedPhoto]) {
+        shareOriginals(Array(Set(photos.flatMap { operationKeys($0) })))
+    }
+
+    private func shareOriginals(_ keys: [AssetKey]) {
         do {
             try send([
                 "type": .string("share"),
-                "keys": .from(Array(Set(photos.flatMap { operationKeys($0) }))),
+                "keys": .from(keys),
                 "id": .string(UUID().uuidString),
             ])
         } catch { errorMessage = error.userFacingMessage }

@@ -76,6 +76,10 @@ private actor UnreliableSource: WindowReading {
         })
     }
 
+    func tiles(_: PhotoTiles) throws -> TilePage {
+        throw SuwopError("Unreadable")
+    }
+
     func delta(_: WindowDelta) throws -> WindowDeltaReply {
         try answer(.delta)
         return .unchanged(.init(seq: seq))

@@ -1,0 +1,197 @@
+import SuwopShell
+import SwiftUI
+
+@Observable @MainActor final class TimelineMonths {
+    struct Month: Equatable {
+        let first: Int
+        let start: Cursor
+
+        static func == (one: Self, other: Self) -> Bool {
+            one.first == other.first && one.start.id == other.start.id
+        }
+
+        var title: String {
+            guard let instant = start.instant else { return "撮影日不明" }
+            return Date(timeIntervalSince1970: instant).formatted(.dateTime.year().month())
+        }
+
+        var year: Int? {
+            start.instant.map { Date(timeIntervalSince1970: $0).gregorianYear }
+        }
+    }
+
+    private(set) var months: [Month] = []
+    @ObservationIgnored private var source: PhotoWindow?
+    @ObservationIgnored private var seq: Int64?
+
+    func load(_ window: PhotoWindow) async {
+        if source != window {
+            source = window
+            seq = nil
+            months = []
+        }
+        let next = window.layout?.seq
+        guard next != seq, let sections = try? await window.months(), !Task.isCancelled else { return }
+        seq = next
+        var first = 0
+        months = sections.map { section in
+            defer { first += Int(section.count) }
+            return Month(first: first, start: section.start)
+        }
+    }
+
+    func month(at index: Int) -> Month? {
+        var low = 0
+        var high = months.count
+        while low < high {
+            let middle = (low + high) / 2
+            if months[middle].first <= index {
+                low = middle + 1
+            } else {
+                high = middle
+            }
+        }
+        return low > 0 ? months[low - 1] : nil
+    }
+
+    var years: [Month] {
+        months.enumerated().filter { $0.offset == 0 || $0.element.year != months[$0.offset - 1].year }
+            .map(\.element)
+    }
+}
+
+extension Date {
+    /// The years of a calendar with eras begin again at one.
+    var gregorianYear: Int {
+        Calendar(identifier: .gregorian).component(.year, from: self)
+    }
+}
+
+struct TimelineScrubber: View {
+    private struct Contents: Equatable {
+        let shown: Bool
+        let window: PhotoWindow
+        let seq: Int64?
+    }
+
+    enum Target {
+        case row(Int)
+        case month(Cursor)
+    }
+
+    private static let thumb: CGFloat = 52
+    let window: PhotoWindow
+    let row: Int
+    let lastRow: Int
+    let moving: Bool
+    let scroll: (Target) -> Void
+    @State private var months = TimelineMonths()
+    @State private var shown = false
+    @State private var held: CGFloat?
+    @State private var grab: CGFloat = 0
+
+    private var fraction: CGFloat {
+        held ?? min(1, max(0, CGFloat(row) / CGFloat(max(1, lastRow))))
+    }
+
+    private var total: Int {
+        Int(window.layout?.total ?? 0)
+    }
+
+    private var month: TimelineMonths.Month? {
+        months.month(at: Int(fraction * CGFloat(max(0, total - 1))))
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let track = max(1, geometry.size.height - Self.thumb)
+            ZStack(alignment: .topTrailing) {
+                if held != nil {
+                    years(track)
+                }
+                handle.offset(y: fraction * track)
+                    .gesture(drag(track))
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .opacity(shown ? 1 : 0)
+        .allowsHitTesting(shown)
+        .animation(.easeOut(duration: 0.2), value: shown)
+        .sensoryFeedback(.selection, trigger: month) { _, _ in held != nil }
+        .task(id: moving || held != nil) {
+            if moving || held != nil {
+                shown = true
+            } else {
+                try? await Task.sleep(for: .seconds(1.5))
+                if !Task.isCancelled {
+                    shown = false
+                }
+            }
+        }
+        .task(id: Contents(shown: shown, window: window, seq: window.layout?.seq)) {
+            if shown {
+                await months.load(window)
+            }
+        }
+        .accessibilityElement()
+        .accessibilityLabel("写真の位置")
+        .accessibilityValue(month?.title ?? "\(Int(fraction * 100))%")
+        .accessibilityAdjustableAction { direction in
+            let step = max(1, lastRow / 20)
+            scroll(.row(min(lastRow, max(0, row + (direction == .increment ? step : -step)))))
+        }
+    }
+
+    private var handle: some View {
+        HStack(spacing: 10) {
+            if held != nil, let month {
+                Text(month.title)
+                    .font(.headline).monospacedDigit()
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .glassEffect()
+            }
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.footnote.weight(.bold)).foregroundStyle(.secondary)
+                .frame(width: 32, height: 44)
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .padding(.trailing, 6)
+        }
+        .frame(height: Self.thumb)
+        .contentShape(.rect)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    }
+
+    private func years(_ track: CGFloat) -> some View {
+        var last = -CGFloat.infinity
+        let marks: [(year: Int, y: CGFloat)] = months.years.compactMap { month in
+            let y = CGFloat(month.first) / CGFloat(max(1, total)) * track + Self.thumb / 2
+            guard let year = month.year, y - last >= 22 else { return nil }
+            last = y
+            return (year, y)
+        }
+        return ForEach(marks, id: \.year) { mark in
+            Text(verbatim: String(mark.year))
+                .font(.caption2.weight(.semibold)).monospacedDigit()
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(.regularMaterial, in: .capsule)
+                .padding(.trailing, 48)
+                .offset(y: mark.y - 9)
+        }
+    }
+
+    private func drag(_ track: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .global).onChanged { value in
+            if held == nil {
+                grab = fraction * track - value.startLocation.y
+            }
+            let previous = month
+            let next = min(1, max(0, (value.location.y + grab) / track))
+            held = next
+            if window.grouping == .all {
+                scroll(.row(Int((next * CGFloat(lastRow)).rounded())))
+            } else if let month, month != previous {
+                scroll(.month(month.start))
+            }
+        }.onEnded { _ in held = nil }
+    }
+}

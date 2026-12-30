@@ -100,6 +100,10 @@ private actor DatedPhotos: WindowReading {
         return PhotoPosition(index: lookup.cursor.id % perSection, section: lookup.cursor.id / perSection, seq: seq)
     }
 
+    func tiles(_ request: PhotoTiles) -> TilePage {
+        TilePage(seq: seq, tiles: request.ids.filter { $0 >= removed }.map { photo($0) })
+    }
+
     func delta(_: WindowDelta) -> WindowDeltaReply {
         .unchanged(.init(seq: seq))
     }
@@ -146,8 +150,9 @@ private actor DatedPhotos: WindowReading {
         await photos.hold()
         await photos.removeFirstPhoto()
         await window.reload()
-        #expect(window.tile(row: 1, column: 0) == nil)
-        try await drawn(0, in: window)
+        #expect(window.tile(row: 1, column: 1) == nil)
+        #expect(window.drawnTile(row: 1, column: 0) == nil)
+        #expect(window.drawnTile(row: 1, column: 1)?.id == 1)
         await photos.release()
         try await drawn(1, in: window)
     }

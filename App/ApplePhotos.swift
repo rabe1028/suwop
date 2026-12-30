@@ -12,7 +12,7 @@ import UniformTypeIdentifiers
     import AppKit
 
     typealias PlatformImage = NSImage
-    typealias ThumbnailPayload = Data
+    typealias ThumbnailPayload = CGImage
 #endif
 
 // PhotoKit image requests can be cancelled from the executor that delivers callbacks.
@@ -212,7 +212,19 @@ extension ApplePhotosStore {
 
     func thumbnail(_ key: AssetKey, edge: CGFloat = 360, preview: Bool = false) async throws -> PlatformImage {
         try validate(key)
-        let asset = try Self.fetch(key.assetID)
+        let payload = try await Self.payload(key.assetID, edge: edge, preview: preview, manager: imageManager)
+        #if os(iOS)
+            return payload
+        #else
+            return NSImage(cgImage: payload, size: .zero)
+        #endif
+    }
+
+    /// Asset lookups read the photo database, so a scrolling grid keeps them off the main thread.
+    @concurrent private nonisolated static func payload(
+        _ identifier: String, edge: CGFloat, preview: Bool, manager imageManager: PHImageManager
+    ) async throws -> ThumbnailPayload {
+        let asset = try fetch(identifier)
         let options = PHImageRequestOptions()
         options.deliveryMode = .highQualityFormat
         options.resizeMode = .exact
@@ -239,10 +251,9 @@ extension ApplePhotosStore {
                         #if os(iOS)
                             gate.finish(.success(image))
                         #else
-                            // Older AppKit images are mutable and non-Sendable.
-                            // Pass a value snapshot, then construct NSImage on MainActor.
-                            if let bytes = image.tiffRepresentation {
-                                gate.finish(.success(bytes))
+                            // AppKit images are mutable and non-Sendable, their bitmap is neither.
+                            if let bitmap = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                                gate.finish(.success(bitmap))
                             } else {
                                 gate.finish(.failure(SuwopError("プレビューを変換できません。")))
                             }
@@ -254,13 +265,12 @@ extension ApplePhotosStore {
                 gate.setRequest(id)
             }
         } onCancel: { gate.cancel() }
-        _ = try Self.fetch(key.assetID)
-        #if os(iOS)
-            return payload
-        #else
-            guard let image = NSImage(data: payload) else { throw SuwopError("プレビューを表示できません。") }
-            return image
-        #endif
+        _ = try fetch(identifier)
+        return payload
+    }
+
+    @concurrent nonisolated static func described(_ key: AssetKey, fullAccess: Bool) async throws -> StoredAsset {
+        try describe(fetch(key.assetID), scope: key.scope, fullAccess: fullAccess)
     }
 
     func validate(_ key: AssetKey) throws {

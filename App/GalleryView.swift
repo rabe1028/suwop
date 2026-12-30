@@ -78,7 +78,10 @@ struct InteractiveGallery: View {
             GalleryTab(selected: tab == 2) { searchContent }
                 .tabItem { Label("検索", systemImage: "magnifyingglass") }.tag(2)
         }
-        .onChange(of: timeline) { _, value in model.openGallery(value) }
+        .onChange(of: timeline) { _, value in
+            navigation.continue(in: value)
+            model.openGallery(value)
+        }
         .onChange(of: query) { _, _ in updateBrowse() }
         .onChange(of: filter) { _, _ in updateBrowse() }
         .onChange(of: activeDestination) { _, _ in updateBrowse() }
@@ -198,22 +201,30 @@ struct InteractiveGallery: View {
                     emptyLibrary
                 } else {
                     if let window = model.gallery {
-                        WindowedPhotoGrid(
-                            model: model,
-                            window: window,
-                            density: density,
-                            selecting: selecting,
-                            beginSelection: { selecting = true },
-                            navigation: navigation,
-                            tap: { tile in
-                                if selecting {
-                                    model.select(tile, selected: !tile.selected)
-                                } else {
-                                    viewer = ViewerRequest(tile, navigation: navigation)
+                        if window.grouping.showsPhotos {
+                            WindowedPhotoGrid(
+                                model: model,
+                                window: window,
+                                selecting: selecting,
+                                beginSelection: { selecting = true },
+                                navigation: navigation,
+                                tap: { tile in
+                                    if selecting {
+                                        model.select(tile, selected: !tile.selected)
+                                    } else {
+                                        viewer = ViewerRequest(tile, navigation: navigation)
+                                    }
                                 }
+                            )
+                            .id(ObjectIdentifier(window))
+                        } else {
+                            TimelineCards(model: model, window: window, navigation: navigation) { start in
+                                let next: Grouping = window.grouping == .years ? .months : .days
+                                navigation.jump(to: start, in: next)
+                                timeline = next
                             }
-                        )
-                        .id(ObjectIdentifier(window))
+                            .id(ObjectIdentifier(window))
+                        }
                     } else {
                         ProgressView()
                     }
@@ -235,7 +246,8 @@ struct InteractiveGallery: View {
                         if !selecting {
                             model.clearGallerySelection()
                         }
-                    }.accessibilityIdentifier("selectPhotos").disabled((model.browser?.total == 0))
+                    }.accessibilityIdentifier("selectPhotos")
+                        .disabled(!selecting && (model.browser?.total == 0 || !timeline.showsPhotos))
                     optionsMenu
                 }
             }
