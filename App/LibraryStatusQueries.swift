@@ -9,10 +9,6 @@ extension LibraryModel {
         history[.appleVisibility]?.compactMap(\.visibility) ?? []
     }
 
-    var appleVisibilityHideKeys: [AssetKey] {
-        detail?.appleHideKeys ?? []
-    }
-
     var importHistory: [ImportJournal] {
         history[.import]?.compactMap {
             if case let .import(row) = $0.record {

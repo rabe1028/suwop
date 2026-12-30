@@ -7,11 +7,10 @@ final class SemanticSearchUITests: XCTestCase {
         let searchTab = app.tabBars.buttons["検索"]
         XCTAssertTrue(searchTab.waitUntilPresent(timeout: 10))
         searchTab.tap()
-        app.segmentedControls.buttons["写真の内容"].tap()
+        app.buttons["contentAnalysis"].tap()
         let preparing = app.descendants(matching: .any)["semanticModelPreparing"].firstMatch
         XCTAssertTrue(preparing.waitUntilPresent(timeout: 10))
         XCTAssertFalse(app.buttons["pauseInference"].exists)
-        XCTAssertTrue(app.textFields["semanticQuery"].isEnabled)
 
         let library = app.tabBars.buttons["ライブラリ"]
         XCTAssertTrue(library.isHittable)
@@ -20,11 +19,8 @@ final class SemanticSearchUITests: XCTestCase {
 
         searchTab.tap()
         XCTAssertTrue(preparing.waitUntilPresent(timeout: 10))
-        app.segmentedControls.buttons["名前・日付"].tap()
-        let nameSearch = app.textFields["photoSearch"]
-        XCTAssertTrue(nameSearch.waitUntilPresent(timeout: 5))
-        nameSearch.tap()
-        nameSearch.typeText("one")
-        XCTAssertEqual(nameSearch.value as? String, "one")
+        app.navigationBars.buttons["BackButton"].firstMatch.tap()
+        app.searchFields.firstMatch.typeTextWhenFocused("one")
+        XCTAssertTrue(app.buttons["photo-one"].waitUntilPresent(timeout: 10))
     }
 }

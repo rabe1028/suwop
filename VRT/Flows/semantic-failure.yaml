@@ -1,5 +1,5 @@
 context: semantic-failure
-title: Semantic analysis of an unreadable photo
+title: Content analysis of an unreadable photo
 language: ja
 isolated: true
 entries:
@@ -12,41 +12,39 @@ states:
       all:
         - {role: button, label: ライブラリ, selected: true}
         - {role: button, label: 検索}
-  name-search:
-    title: Name and date search
+  search:
+    title: One search field that offers the content analysis
     only: {language: ja, text_size: L}
     identify:
-      all:
-        - {role: button, label: 名前・日付, selected: true}
-        - {role: textField, id: photoSearch}
+      all: [{role: button, id: contentAnalysis}]
+      none: [{role: button, id: resumeInference}]
+    expect:
+      - {role: searchField}
   failed:
     title: Analysis stopped at an unreadable photo
     only: {language: ja, text_size: L}
     identify:
-      all:
-        - {role: button, label: 写真の内容, selected: true}
-        - {role: button, id: excludeFailedInference}
+      all: [{role: button, id: excludeFailedInference}]
       none: [{role: staticText, id: skippedInferenceCount}]
   excluded:
     title: Unreadable photo excluded, analysis can resume
     only: {language: ja, text_size: L}
     identify:
       all:
-        - {role: button, label: 写真の内容, selected: true}
         - {role: staticText, id: skippedInferenceCount}
-        - {role: button, id: resumeInference, label: 解析を開始・再開}
+        - {role: button, id: resumeInference, label: 解析を再開}
     forbid:
       - {role: button, id: excludeFailedInference}
       - {role: button, id: pauseInference}
 transitions:
   - from: library
-    to: name-search
+    to: search
     name: Open search
     do: [{tap: {role: button, label: 検索}}]
-  - from: name-search
+  - from: search
     to: failed
-    name: Search by content
-    do: [{tap: {role: button, label: 写真の内容}}]
+    name: Open the analysis settings
+    do: [{tap: {role: button, id: contentAnalysis}}]
   - from: failed
     to: excluded
     name: Exclude the unreadable photo

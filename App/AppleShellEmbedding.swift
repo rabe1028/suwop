@@ -40,19 +40,11 @@ extension AppleShell {
         _ = try await ordinaryContent.validate(keys: [key], context: context, expectedRevision: revision)
         if key.provider == .apple {
             let store = embeddingAppleStore(scope: key.scope)
-            let before = try ApplePhotosStore.describe(
-                ApplePhotosStore.fetch(key.assetID),
-                scope: key.scope,
-                fullAccess: false
-            )
+            let before = try await ApplePhotosStore.described(key, fullAccess: false)
             try await localStore.validateEmbeddingInput(expected: job.asset, fresh: before)
             _ = try await ordinaryContent.validate(keys: [key], context: context, expectedRevision: revision)
             let native = try await store.thumbnail(key, edge: CGFloat(edge), preview: true)
-            let after = try ApplePhotosStore.describe(
-                ApplePhotosStore.fetch(key.assetID),
-                scope: key.scope,
-                fullAccess: false
-            )
+            let after = try await ApplePhotosStore.described(key, fullAccess: false)
             try await localStore.validateEmbeddingInput(expected: job.asset, fresh: after)
             #if os(iOS)
                 // Keep UIImage orientation metadata until ImageIO applies its thumbnail transform.

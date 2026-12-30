@@ -233,6 +233,7 @@ fn favorite_and_normal_refresh_keep_unified_originals_and_the_fresh_revision() -
         Event::Refresh {
             permission: false,
             now: 20.0,
+            time_zone: None,
         },
     )?;
     let refreshed = core.view();
@@ -415,6 +416,7 @@ fn uncertain_or_invalid_favorite_results_disable_writes_until_refresh() -> Resul
             Event::Refresh {
                 permission: false,
                 now: 20.0,
+                time_zone: None,
             },
         )?;
         assert!(core.view().error.is_none());

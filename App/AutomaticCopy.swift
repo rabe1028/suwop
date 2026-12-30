@@ -148,9 +148,10 @@ struct AutomaticCopySettings: View {
                 )
             }
         }
+        .showsLibraryErrors(of: model)
         #if os(macOS)
-        .background(NativeScenePresentationAnchor(sceneID: sceneID))
-        .frame(minWidth: 560, minHeight: 540)
+            .background(NativeScenePresentationAnchor(sceneID: sceneID))
+            .frame(minWidth: 560, minHeight: 540)
         #endif
     }
 }

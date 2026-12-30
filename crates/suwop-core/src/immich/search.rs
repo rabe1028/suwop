@@ -140,7 +140,7 @@ impl SearchPages {
         session: &Session,
         ctx: &Context,
         mut body: Value,
-    ) -> Result<(Vec<Asset>, bool), String> {
+    ) -> Result<(Vec<Value>, bool), String> {
         if session.version.uses_cursor() {
             if let Some(cursor) = &self.cursor {
                 body["cursor"] = json!(cursor);
@@ -154,7 +154,7 @@ impl SearchPages {
                 return Err("ページ情報が循環しています。".into());
             }
             self.cursor = next;
-            return Ok((decode(items)?, self.cursor.is_some()));
+            return Ok((items, self.cursor.is_some()));
         }
         let mut window = self.pending.pop().unwrap_or_default();
         let mut size = NORMAL;
@@ -191,7 +191,7 @@ impl SearchPages {
                         return Err(INVALID.into());
                     }
                 }
-                return Ok((decode(items)?, !self.pending.is_empty()));
+                return Ok((items, !self.pending.is_empty()));
             }
             if next.as_deref() != Some("2") || items.is_empty() {
                 return Err(INVALID.into());
@@ -209,7 +209,7 @@ impl SearchPages {
     }
 }
 
-fn decode(items: Vec<Value>) -> Result<Vec<Asset>, String> {
+pub(super) fn decode(items: Vec<Value>) -> Result<Vec<Asset>, String> {
     let rows: Vec<Asset> =
         serde_json::from_value(Value::Array(items)).map_err(|_| "写真一覧の形式が不正です。")?;
     if rows.iter().any(|a| a.id.is_empty()) {

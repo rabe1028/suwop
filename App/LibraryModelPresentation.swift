@@ -37,8 +37,8 @@ extension LibraryModel {
     }
 
     func info(_ photo: UnifiedPhoto) -> SuwopShell.PhotoInfo? {
-        guard let detail, detail.members.map(\.key) == photo.assets.map(\.key) else { return nil }
-        return detail
+        let keys = photo.assets.map(\.key)
+        return details.first { $0.members.map(\.key) == keys }
     }
 
     func playbackKind(_ photo: UnifiedPhoto) -> PlaybackKind? {

@@ -4,6 +4,7 @@ import SwiftUI
 @main @MainActor struct SnapshotHost: App {
     init() {
         VRTFixtureRoot.applyAnimationPolicy()
+        VRTFixtureRoot.forgetSettings()
     }
 
     var body: some Scene {
@@ -50,6 +51,12 @@ import SwiftUI
         }
     }
 
+    static func forgetSettings() {
+        for key in ["galleryDensity", PhotoFraming.setting, "recentPhotoSearches", AlbumsScreen.orderSetting] {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+    }
+
     private func resetProcessState() {
         window?.endEditing(true)
         window?.rootViewController?.dismiss(animated: false)
@@ -66,6 +73,7 @@ import SwiftUI
             }
         }
         Self.applyAnimationPolicy()
+        Self.forgetSettings()
     }
 }
 
@@ -101,7 +109,10 @@ private final class WindowReaderView: UIView {
 @MainActor private struct VRTFixture: View {
     var body: some View {
         let arguments = VRTLaunch.arguments
-        if arguments.contains("--organization-people-fixture") {
+        if arguments.contains("--library-fixture") {
+            InteractiveLibraryHost()
+                .environment(\.timelineRest, .seconds(arguments.contains("--timeline-stays") ? 60 : 1.5))
+        } else if arguments.contains("--organization-people-fixture") {
             InteractiveOrganizationPeopleHost()
         } else if arguments.contains("--organization-fixture") {
             InteractiveOrganizationHost()

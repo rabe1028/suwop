@@ -9,6 +9,8 @@ struct LibraryDeferredRefreshes {
     var fullNotice = false
     var observerAlbums = false
     var albums = false
+    var quietAlbums = false
+    var missedAlbums = false
     var trash = false
     var afterTrash = false
     var verifyingFullNotice = false
@@ -45,28 +47,43 @@ extension LibraryModel {
     }
 
     func select(_ tile: PhotoTile, selected: Bool) {
-        queueGallerySelection([
-            "type": .string("changeSelection"),
-            "change": .object([
-                "type": .string("select"), "ids": .array([.number(Double(tile.id))]), "selected": .bool(selected),
-            ]),
-        ])
+        select([tile], selected: selected)
     }
 
-    func selectAll() {
-        guard let spec = galleryRequest?.spec, let seq = gallery?.layout?.seq else { return }
+    func select(_ tiles: [PhotoTile], selected: Bool) {
+        let ids = tiles.map { JSONValue.number(Double($0.id)) }
+        let limit = 512
+        for start in stride(from: 0, to: ids.count, by: limit) {
+            queueGallerySelection([
+                "type": .string("changeSelection"),
+                "change": .object([
+                    "type": .string("select"),
+                    "ids": .array(Array(ids[start...].prefix(limit))),
+                    "selected": .bool(selected),
+                ]),
+            ])
+        }
+    }
+
+    func selectAll(in window: PhotoWindow) {
+        guard let seq = window.layout?.seq else { return }
         do {
             try queueGallerySelection([
                 "type": .string("changeSelection"),
                 "change": .object([
-                    "type": .string("selectAll"), "spec": .from(spec), "seq": .number(Double(seq)),
+                    "type": .string("selectAll"), "spec": .from(window.spec), "seq": .number(Double(seq)),
                 ]),
             ])
         } catch { errorMessage = error.userFacingMessage }
     }
 
-    func clearGallerySelection() {
-        queueGallerySelection(["type": .string("clearGallerySelection")])
+    func keepSelection(shownBy spec: BrowserOptions) {
+        do {
+            try queueGallerySelection([
+                "type": .string("changeSelection"),
+                "change": .object(["type": .string("keepShown"), "spec": .from(spec)]),
+            ])
+        } catch { errorMessage = error.userFacingMessage }
     }
 
     var editClipboard: EditClipboard? {
@@ -98,13 +115,36 @@ extension LibraryModel {
     }
 
     func toggleFavorite(_ tile: PhotoTile) async {
-        guard let query else { return }
+        if let row = await current(tile) {
+            favorite(row, value: tile.badges & 1 == 0)
+        }
+    }
+
+    enum SharedContent {
+        case current, currentWithoutLocation, originals
+    }
+
+    func share(_ tile: PhotoTile, _ content: SharedContent) async {
+        guard let row = await current(tile) else { return }
+        switch content {
+        case .originals where !row.operationKeys.isEmpty: shareOriginals(row.operationKeys)
+        case .originals: break
+        case .current, .currentWithoutLocation:
+            let source = row.previewChoices.first(where: \.selected)?.key
+            shareCurrentImages(from: [source], removeLocation: content == .currentWithoutLocation)
+        }
+    }
+
+    private func current(_ tile: PhotoTile) async -> SuwopShell.PhotoInfo? {
+        guard let query else { return nil }
         let seq = catalogSeq
         do {
             let row = try await query.photoDetail(.init(id: tile.id))
-            guard !isBusy, self.query === query, seq == catalogSeq else { return }
-            favorite(row, value: tile.badges & 1 == 0)
-        } catch { errorMessage = error.userFacingMessage }
+            return !isBusy && self.query === query && seq == catalogSeq ? row : nil
+        } catch {
+            errorMessage = error.userFacingMessage
+            return nil
+        }
     }
 
     func favorite(_ row: SuwopShell.PhotoInfo, value: Bool) {
@@ -124,10 +164,14 @@ extension LibraryModel {
     }
 
     func share(_ photos: [UnifiedPhoto]) {
+        shareOriginals(Array(Set(photos.flatMap { operationKeys($0) })))
+    }
+
+    private func shareOriginals(_ keys: [AssetKey]) {
         do {
             try send([
                 "type": .string("share"),
-                "keys": .from(Array(Set(photos.flatMap { operationKeys($0) }))),
+                "keys": .from(keys),
                 "id": .string(UUID().uuidString),
             ])
         } catch { errorMessage = error.userFacingMessage }
@@ -217,6 +261,12 @@ extension LibraryModel {
         deferredRefreshes.library = true
     }
 
+    /// Every photo is dated again, also when other work is running at that moment.
+    func refreshAfterTimeZoneChange() {
+        deferredRefreshes.library = true
+        resumeDeferredWork()
+    }
+
     /// PhotoKit notifications may be delayed during suspension.
     func sceneBecameActive(returningFromBackground: Bool = false) {
         let current = PHPhotoLibrary.authorizationStatus(for: .readWrite)
@@ -237,6 +287,7 @@ extension LibraryModel {
             "type": .string("refresh"),
             "permission": .bool(requestPermission),
             "now": .number(Date().timeIntervalSince1970),
+            "timeZone": .string(TimeZone.current.identifier),
         ]
     }
 
@@ -256,7 +307,10 @@ extension LibraryModel {
         view?.canTransfer == true && !hasLaneWork
     }
 
-    func configure(address: String, apiKey: String, allowHTTP: Bool, adding: Bool = false) {
+    /// Returns the identifier the saved connection will carry.
+    @discardableResult func configure(
+        address: String, apiKey: String, allowHTTP: Bool, adding: Bool = false
+    ) -> String {
         immichArchive.revokeForConnectionChange()
         immichLocked.close()
         let id = UUID().uuidString
@@ -280,7 +334,7 @@ extension LibraryModel {
                 "now": .number(now),
             ])
         }
-        showSettings = false
+        return id
     }
 
     func changeImmichConnection(_ type: String, scope: String? = nil) {
@@ -322,6 +376,9 @@ extension LibraryModel {
     /// A clean launch needs no intermediate empty gallery. Check readiness
     /// before joining initialization to the otherwise deferred refresh.
     func beginEvent(_ event: [String: JSONValue], runtime: RustRuntime) async throws -> [EffectRequest] {
+        if event["type"]?.string == "initialize" {
+            try await browseAsRemembered(runtime)
+        }
         let requests = try await runtime.update(.object(event))
         guard event["type"]?.string == "initialize", requests.isEmpty, view == nil,
               deferredRefreshes.library else { return requests }
@@ -355,10 +412,14 @@ extension LibraryModel {
         } else if deferredRefreshes.albums, libraryReady {
             deferredRefreshes.albums = false
             deferredRefreshes.observerAlbums = false
-            refreshAlbums()
+            refreshAlbums(quietly: deferredRefreshes.quietAlbums)
         } else if deferredRefreshes.observerAlbums, libraryReady {
             deferredRefreshes.observerAlbums = false
-            send(["type": .string("appleAlbumsChanged")], preservingError: true)
+            send(
+                ["type": .string("appleAlbumsChanged")],
+                preservingError: true,
+                quietly: deferredRefreshes.quietAlbums
+            )
         } else if deferredRefreshes.trash, libraryReady {
             deferredRefreshes.trash = false
             refreshTrash()

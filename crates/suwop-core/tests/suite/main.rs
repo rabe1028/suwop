@@ -51,4 +51,16 @@ mod collections;
 #[path = "../common/library.rs"]
 mod library;
 #[cfg(feature = "test-support")]
+mod photo_conditions;
+#[cfg(feature = "test-support")]
+mod photo_details;
+#[cfg(feature = "test-support")]
+mod photo_facts;
+#[cfg(feature = "test-support")]
 mod queries;
+#[cfg(feature = "test-support")]
+mod search;
+#[cfg(feature = "test-support")]
+mod search_facts;
+#[cfg(feature = "test-support")]
+mod suggestions;

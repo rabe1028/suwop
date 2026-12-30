@@ -152,8 +152,7 @@ final class SemanticSearchSchedulingTests: XCTestCase {
         let search = SemanticSearchModel(store: store) { _ in throw SuwopError("No image expected") }
         await search.selectDimensions()
         for invalid in ["   ", String(repeating: "あ", count: 129), "hello\u{0}world"] {
-            search.query = invalid
-            search.search()
+            await assertRefused(search, invalid)
             try await settle { !search.busy }
             let state = try await store.inferenceStatus(key: configured.modelKey)
             XCTAssertEqual(state?.state, "running")
@@ -173,10 +172,9 @@ final class SemanticSearchSchedulingTests: XCTestCase {
             image: { _ in throw SuwopError("No image expected") }
         )
         await search.selectDimensions()
-        search.query = "a mountain"
-        search.search()
+        let refusal = await assertRefused(search, "a mountain")
         try await settle { !search.busy }
-        XCTAssertEqual(search.message, "Query preparation failed")
+        XCTAssertEqual(refusal?.userFacingMessage, "Query preparation failed")
         let persisted = try await store.inferenceStatus(key: configured.modelKey)
         XCTAssertEqual(persisted?.state, "running")
         XCTAssertNil(persisted?.error)
@@ -268,6 +266,18 @@ final class SemanticSearchSchedulingTests: XCTestCase {
         let persisted = try await reopened.inferenceStatus(key: configured.modelKey)
         XCTAssertEqual(persisted?.budgetBytes, 1024 << 20)
         XCTAssertEqual(persisted?.state, "running")
+    }
+
+    @discardableResult
+    @MainActor private func assertRefused(_ search: SemanticSearchModel, _ text: String) async -> (any Error)? {
+        do {
+            _ = try await search.similar(to: text)
+            XCTFail("The search must be refused: \(text.prefix(20))")
+            return nil
+        } catch {
+            XCTAssertFalse(error is CancellationError, "The reason must reach the person who searched")
+            return error
+        }
     }
 
     @MainActor private func settle(_ condition: () -> Bool) async throws {

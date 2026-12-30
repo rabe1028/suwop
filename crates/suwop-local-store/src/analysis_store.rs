@@ -47,7 +47,7 @@ impl Store {
             .map_err(error)?;
         if version == suwop_catalog::CATALOG_EPOCH {
             db.execute_batch("PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA cache_size=-2048; PRAGMA secure_delete=FAST;
-            CREATE TEMP VIEW assets AS SELECT analysis_id AS id, revision FROM asset WHERE analysis_id IS NOT NULL;").map_err(error)?;
+            CREATE TEMP VIEW assets AS SELECT pk, scope_id, analysis_id AS id, analysis_revision AS revision FROM asset WHERE analysis_ready;").map_err(error)?;
             return Ok(Self {
                 root,
                 db,
@@ -85,6 +85,18 @@ impl Store {
             .map_err(error)?;
         Ok(after < before)
     }
+
+    /// Returns the disk space of the write-ahead log. Active readers and writers win.
+    pub(crate) fn release_log(&self) -> Result<bool> {
+        self.db.busy_timeout(Duration::ZERO).map_err(error)?;
+        let busy: rusqlite::Result<i64> =
+            self.db
+                .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0));
+        self.db
+            .busy_timeout(Duration::from_secs(5))
+            .map_err(error)?;
+        Ok(busy.map_err(error)? == 0)
+    }
 }
 #[cfg(test)]
 mod tests {
@@ -121,5 +133,73 @@ mod tests {
             assert_eq!(mode, 2);
         }
         Ok(())
+    }
+
+    fn written_log(root: &std::path::Path) -> Result<Store> {
+        let store = Store::open(root)?;
+        store
+            .db
+            .execute_batch(
+                "CREATE TABLE probe(body BLOB); INSERT INTO probe VALUES(randomblob(400000));",
+            )
+            .map_err(error)?;
+        assert!(log_bytes(root) > 400_000);
+        Ok(store)
+    }
+
+    fn log_bytes(root: &std::path::Path) -> u64 {
+        std::fs::metadata(root.join("catalog.sqlite3-wal")).map_or(0, |file| file.len())
+    }
+
+    #[test]
+    fn log_is_released_only_after_readers_finish() -> Result<()> {
+        let root = tempfile::tempdir().map_err(error)?;
+        let store = written_log(root.path())?;
+        let mut reader = Connection::open(root.path().join("catalog.sqlite3")).map_err(error)?;
+        let tx = reader.transaction().map_err(error)?;
+        tx.query_row("SELECT count(*) FROM probe", [], |row| row.get::<_, i64>(0))
+            .map_err(error)?;
+
+        assert!(!store.release_log()?);
+        assert!(log_bytes(root.path()) > 400_000);
+
+        tx.finish().map_err(error)?;
+        assert!(store.release_log()?);
+        assert_eq!(log_bytes(root.path()), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn idle_worker_releases_the_log() -> Result<()> {
+        let root = tempfile::tempdir().map_err(error)?;
+        let _store = written_log(root.path())?;
+        crate::wake(root.path())?;
+        wait_for_release(root.path());
+        assert_eq!(log_bytes(root.path()), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn idle_worker_releases_the_log_after_a_long_read() -> Result<()> {
+        let root = tempfile::tempdir().map_err(error)?;
+        let _store = written_log(root.path())?;
+        let mut reader = Connection::open(root.path().join("catalog.sqlite3")).map_err(error)?;
+        let tx = reader.transaction().map_err(error)?;
+        tx.query_row("SELECT count(*) FROM probe", [], |row| row.get::<_, i64>(0))
+            .map_err(error)?;
+        crate::wake(root.path())?;
+        std::thread::sleep(Duration::from_secs(3));
+        assert!(log_bytes(root.path()) > 400_000);
+        tx.finish().map_err(error)?;
+        wait_for_release(root.path());
+        assert_eq!(log_bytes(root.path()), 0);
+        Ok(())
+    }
+
+    fn wait_for_release(root: &std::path::Path) {
+        let started = std::time::Instant::now();
+        while log_bytes(root) > 0 && started.elapsed() < Duration::from_secs(60) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
 }

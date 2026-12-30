@@ -12,6 +12,8 @@ struct Batch {
     assets: Vec<StoredAsset>,
     #[serde(default)]
     absent: Vec<String>,
+    #[serde(default)]
+    metadata: Vec<crate::metadata::AssetMetadataEntry>,
     done: bool,
 }
 
@@ -136,6 +138,7 @@ impl Runtime<'_> {
                             page: self.authorized_header(),
                             scan: Some(scan),
                             token: Some(token),
+                            metadata: vec![],
                         },
                         now,
                         true,
@@ -241,6 +244,7 @@ impl Runtime<'_> {
             mut page,
             scan: handle,
             token,
+            metadata,
         } = first;
         self.check_scan_generation()?;
         if page.provider != Provider::Apple
@@ -274,6 +278,7 @@ impl Runtime<'_> {
         let mut first_batch = (!delta).then(|| Batch {
             assets: std::mem::take(&mut page.assets),
             absent: vec![],
+            metadata,
             done: handle.is_none(),
         });
         let mut count = 0usize;
@@ -338,6 +343,9 @@ impl Runtime<'_> {
         batch: &mut Batch,
         delta: bool,
     ) -> Result<(), String> {
+        batch
+            .metadata
+            .retain(|entry| entry.key.provider == Provider::Apple && entry.key.scope == scope);
         self.catalog
             .write(|tx| {
                 let mut edited = Vec::new();
@@ -370,10 +378,11 @@ impl Runtime<'_> {
                     // out of the provisional full-scan visibility set.
                     tx.scan_batch(scan, &[], &batch.absent)?;
                     let scope = tx.scope(Provider::Apple, scope)?;
-                    tx.upsert_assets(scope, &batch.assets, suwop_catalog::Upsert::Scan)
+                    tx.upsert_assets(scope, &batch.assets, suwop_catalog::Upsert::Scan)?;
                 } else {
-                    tx.scan_batch(scan, &batch.assets, &[])
+                    tx.scan_batch(scan, &batch.assets, &[])?;
                 }
+                tx.put_metadata(&batch.metadata)
             })
             .map_err(|_| STORAGE_ERROR)?;
         Ok(())

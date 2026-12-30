@@ -2,47 +2,6 @@ import Photos
 import SuwopShell
 import SwiftUI
 
-/// A shell snapshot (e.g. the start of a single native write) is not a
-/// reason to rebuild the navigation stacks, menus and sheets. Keep the
-/// common unselected library stable. The window, status and busy actions
-/// subscribe directly to the data they display.
-struct GalleryTabs<Content: View>: View, Equatable {
-    struct State: Equatable {
-        let sceneID: String
-        let model: ObjectIdentifier
-        let window: ObjectIdentifier?
-        let search: ObjectIdentifier?
-        let destinations: [GalleryStorageChoice]
-        let pending: Int64
-        let loadingEmpty: Bool
-        let tab: Int
-        let empty: Bool
-        let noMatches: Bool
-        let contentSearch: Bool
-        let creatingAlbum: Bool
-        let showOrganization: Bool
-        let selecting: Bool
-        let filter: PhotoFilter
-        let destination: GalleryDestinationKey?
-        let originalMatch: OriginalMatchFilter?
-        let sort: PhotoSort
-        let query: String
-        let density: Int
-        let timeline: Grouping
-    }
-
-    let state: State
-    @ViewBuilder let content: () -> Content
-
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.state == rhs.state
-    }
-
-    var body: some View {
-        content()
-    }
-}
-
 struct DisabledWhileBusy: ViewModifier {
     @ObservedObject var model: LibraryModel
 
@@ -51,45 +10,28 @@ struct DisabledWhileBusy: ViewModifier {
     }
 }
 
-/// Collections and selection depend on fast-changing counts and actions.
-/// Observe the full model there rather than rebuilding every toolbar.
-struct GalleryModelContent<Content: View>: View {
-    @ObservedObject var model: LibraryModel
-    @ViewBuilder let content: () -> Content
+/// Evaluates its content when one value changes rather than for every published snapshot.
+/// `equatable()` would not do: SwiftUI prepares that comparison in the background
+/// and builds everything again until it is ready, which is while the library opens.
+struct LibraryFollower<Value: Equatable, Content: View>: View {
+    let model: LibraryModel
+    let value: (LibraryModel) -> Value
+    @ViewBuilder let content: (Value) -> Content
+    @State private var followed: Value?
 
     var body: some View {
-        content()
+        content(followed ?? value(model))
+            .modifier(LibraryFollowing(model: model, value: value, followed: $followed))
     }
 }
 
-struct GalleryFooter<Content: View>: View {
+private struct LibraryFollowing<Value: Equatable>: ViewModifier {
     @ObservedObject var model: LibraryModel
-    @ViewBuilder let content: () -> Content
-    @State private var showingProgress = false
+    let value: (LibraryModel) -> Value
+    @Binding var followed: Value?
 
-    var body: some View {
-        VStack(spacing: 4) {
-            content()
-            if showingProgress, model.isBusy {
-                HStack { ProgressView().controlSize(.small)
-                    LibraryProgressText(progress: model.progress, fallback: model.view?.status ?? "")
-                        .font(.caption).lineLimit(2)
-                    Button("停止") { model.stop() }
-                }
-            }
-        }.padding(10)
-            // Keep the grid height stable for fast writes. Busy actions
-            // are disabled immediately; only the visual feedback waits.
-            .task(id: model.isBusy) {
-                showingProgress = false
-                guard model.isBusy else { return }
-                do {
-                    try await Task.sleep(for: .milliseconds(150))
-                } catch { return }
-                if !Task.isCancelled, model.isBusy {
-                    showingProgress = true
-                }
-            }
+    func body(content: Content) -> some View {
+        content.onChange(of: value(model)) { _, next in followed = next }
     }
 }
 
@@ -106,9 +48,12 @@ struct GalleryFooter<Content: View>: View {
     /// AppKit builds the tabs and menus. Never hold an image or page snapshot
     /// across an access change. Keep the grid mounted after the handoff.
     struct OpeningGallery: View {
+        /// The toolbar appears after the first photos, which must not move then.
+        private static let toolbarHeight: CGFloat = 52
         @ObservedObject var model: LibraryModel
         let sceneID: String
         @AppStorage("galleryDensity") private var density = 3
+        @AppStorage(PhotoFraming.setting) private var framing = PhotoFraming.square
         @State private var showProgress = false
         @State private var hasRaster = false
         @State private var mounting = false
@@ -146,8 +91,9 @@ struct GalleryFooter<Content: View>: View {
                     if let window = model.gallery, window.grouping == .all {
                         firstRows(window)
                             .id(ObjectIdentifier(window))
-                            .clipped().padding(.top, 38).padding(.bottom, 36)
+                            .clipped().padding(.top, Self.toolbarHeight)
                             .background(.background)
+                            .ignoresSafeArea()
                             .accessibilityHidden(true)
                             .onPreferenceChange(GalleryRasterReady.self) { rendered in
                                 if rendered {
@@ -209,8 +155,14 @@ struct GalleryFooter<Content: View>: View {
                                     row: offset / window.width + 1,
                                     column: offset % window.width
                                 ) {
-                                    TileImage(photo: tile, model: model, selected: tile.selected, selecting: false)
-                                        .frame(width: edge, height: edge)
+                                    TileImage(
+                                        photo: tile,
+                                        model: model,
+                                        framing: framing,
+                                        selected: tile.selected,
+                                        selecting: false
+                                    )
+                                    .frame(width: edge, height: edge)
                                 }
                             }
                         }

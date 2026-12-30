@@ -53,7 +53,9 @@ struct AppleHistoryPage {
             let asset = fetched.object(at: index)
             guard !asset.isHidden else { continue }
             try assets.append(autoreleasepool {
-                try ApplePhotosStore.facts(asset, scope: scope, fullAccess: true)
+                try ApplePhotosStore.facts(
+                    asset, scope: scope, fullAccess: true, metadata: ApplePhotosStore.metadata(of: asset)
+                )
             })
         }
         return assets
@@ -84,15 +86,16 @@ struct AppleHistoryPage {
         guard (1 ... 256).contains(limit),
               PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized else { throw CancellationError() }
         let ids = Array(identifiers.dropFirst(offset).prefix(limit))
-        let assets = try await ApplePhotosStore.describeBatch(Self.records(ids, scope: scope))
+        let records = try await ApplePhotosStore.describeBatch(Self.records(ids, scope: scope).markingSelfies())
         try Task.checkCancellation()
         var absent = Set(ids)
-        for asset in assets {
-            guard absent.remove(asset.key.assetID) != nil else { throw CancellationError() }
+        for record in records {
+            guard absent.remove(record.asset.key.assetID) != nil else { throw CancellationError() }
         }
         guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized else { throw CancellationError() }
         let page = try JSONValue.object([
-            "assets": .from(assets), "absent": .from(absent.sorted()),
+            "assets": .from(records.map(\.asset)), "metadata": .from(records.metadata),
+            "absent": .from(absent.sorted()),
             "done": .bool(offset + ids.count == identifiers.count),
         ])
         if try Wire.encoder().encode(page).count > AppleScanCursor.payloadBytes {

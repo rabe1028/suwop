@@ -23,6 +23,18 @@ fn drain(path: &Path) -> std::result::Result<(), &'static str> {
     Ok(())
 }
 
+fn log_bytes(root: &Path) -> u64 {
+    std::fs::metadata(root.join("catalog.sqlite3-wal")).map_or(0, |file| file.len())
+}
+
+/// The log keeps its largest size until someone truncates it. False while someone reads it.
+fn settle(root: &Path) -> bool {
+    log_bytes(root) == 0
+        || Store::open_existing(root)
+            .and_then(|store| store.release_log())
+            .unwrap_or(true)
+}
+
 pub fn wake(root: &Path) -> Result<()> {
     let root = root.canonicalize().map_err(error)?;
     let registry = WORKERS.get_or_init(Mutex::default);
@@ -40,6 +52,7 @@ pub fn wake(root: &Path) -> Result<()> {
     std::thread::Builder::new()
         .name("suwop-analysis".into())
         .spawn(move || {
+            let mut patience = 5;
             loop {
                 let outcome = drain(&path);
                 if let Ok(mut failures) = FAILURES.lock() {
@@ -49,6 +62,10 @@ pub fn wake(root: &Path) -> Result<()> {
                     };
                 }
                 if receiver.recv_timeout(Duration::from_secs(2)).is_ok() {
+                    continue;
+                }
+                if !settle(&path) && patience > 0 {
+                    patience -= 1;
                     continue;
                 }
                 // A wake arriving before retirement is consumed; a later wake starts

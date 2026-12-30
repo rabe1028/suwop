@@ -47,6 +47,7 @@ fn facts(asset: StoredAsset) -> AppleFacts {
         burst: false,
         shared: false,
         live: false,
+        metadata: None,
     }
 }
 fn state() -> CatalogFixture {
