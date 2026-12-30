@@ -90,6 +90,7 @@ extension AppleShell {
         #else
             let account = connection.credentialID
             let credential = try await NativeKeychainRead.run { try Credentials.read(account) }
+            _ = try await ordinaryContent.validate(key, in: place, context: context, expectedRevision: revision)
         #endif
         var fields: [String: JSONValue] = try [
             "address": .string(connection.address),
