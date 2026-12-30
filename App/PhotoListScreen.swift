@@ -3,8 +3,18 @@ import SwiftUI
 
 /// A screen that appears again keeps its window, and with it the place in the photos.
 @Observable @MainActor final class ListedPhotos {
+    struct Question: Equatable {
+        private let reader: ObjectIdentifier?
+        private let spec: Data?
+
+        init(_ spec: BrowserOptions, reader: LibraryQuery?) {
+            self.reader = reader.map(ObjectIdentifier.init)
+            self.spec = try? Wire.encoder().encode(spec)
+        }
+    }
+
     private(set) var window: PhotoWindow?
-    private var opened: ObjectIdentifier?
+    private var opened: Question?
 
     func follow(_ model: LibraryModel, spec: BrowserOptions) async {
         guard let query = model.query else {
@@ -13,12 +23,13 @@ import SwiftUI
             opened = nil
             return
         }
-        guard opened != ObjectIdentifier(query) else { return }
+        let question = Question(spec, reader: query)
+        guard opened != question else { return }
         let next = model.makeWindow(.init(grouping: .all, spec: spec), reader: query)
         await next.open()
         if !Task.isCancelled {
             window = next
-            opened = ObjectIdentifier(query)
+            opened = question
         }
     }
 }
@@ -67,7 +78,7 @@ struct PhotoListScreen: View {
         .safeAreaBar(edge: .bottom) { LibraryBar(model: model, selecting: selecting) }
         .tabBarHidden(selecting)
         .photoViewer($viewer, model: model, sceneID: sceneID)
-        .task(id: model.query.map(ObjectIdentifier.init)) { await photos.follow(model, spec: spec) }
+        .task(id: ListedPhotos.Question(spec, reader: model.query)) { await photos.follow(model, spec: spec) }
         .onDisappear { selection.wrappedValue = false }
     }
 

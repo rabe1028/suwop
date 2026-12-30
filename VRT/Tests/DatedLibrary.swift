@@ -28,18 +28,23 @@ import XCTest
     }
 
     func collect(
-        _ photos: [Int], access: ScanAccess = .full, collections: [StoredCollection] = []
+        _ photos: [Int],
+        access: ScanAccess = .full,
+        collections: [StoredCollection] = [],
+        titles: [String] = ["Album"]
     ) async throws {
         try await run(["type": .string("refreshAlbums")]) { effect in
             guard effect == "appleAlbums" else { throw CancellationError() }
-            let album = StoredAlbum(
-                key: Self.album,
-                members: photos.map(Self.key),
-                permissions: AlbumPermissions(add: true, delete: true, remove: true, rename: true),
-                title: "Album"
-            )
+            let albums = titles.enumerated().map { index, title in
+                StoredAlbum(
+                    key: index == 0 ? Self.album : .init(provider: .apple, scope: "test", albumID: "album-\(index)"),
+                    members: photos.map(Self.key),
+                    permissions: AlbumPermissions(add: true, delete: true, remove: true, rename: true),
+                    title: title
+                )
+            }
             return try .from(AlbumSnapshot(
-                access: access, albums: [album], collections: collections, provider: .apple, scope: "test"
+                access: access, albums: albums, collections: collections, provider: .apple, scope: "test"
             ))
         }
     }

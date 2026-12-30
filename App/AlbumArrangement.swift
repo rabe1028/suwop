@@ -59,24 +59,6 @@ extension AlbumDateOrder {
 
 extension LibraryQuery {
     func collection(_ key: AlbumKey) async throws -> StoredCollection? {
-        var levels: [String?] = [nil]
-        while let level = levels.popLast() {
-            var after: Int64?
-            repeat {
-                try Task.checkCancellation()
-                let page = try await collectionPage(.init(
-                    after: after,
-                    limit: 200,
-                    parent: level,
-                    scope: .init(provider: key.provider, scope: key.scope)
-                ))
-                if let row = page.first(where: { $0.collection.key == key }) {
-                    return row.collection
-                }
-                levels += page.filter { $0.collection.kind == .folder }.map(\.collection.key.albumID)
-                after = page.count == 200 ? page.last?.ordinal : nil
-            } while after != nil
-        }
-        return nil
+        try await collections(.init(keys: [key])).first
     }
 }
