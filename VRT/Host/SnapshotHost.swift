@@ -111,6 +111,7 @@ private final class WindowReaderView: UIView {
         let arguments = VRTLaunch.arguments
         if arguments.contains("--library-fixture") {
             InteractiveLibraryHost()
+                .environment(\.timelineRest, .seconds(arguments.contains("--timeline-stays") ? 60 : 1.5))
         } else if arguments.contains("--organization-people-fixture") {
             InteractiveOrganizationPeopleHost()
         } else if arguments.contains("--organization-fixture") {
