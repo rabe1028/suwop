@@ -35,9 +35,19 @@ struct AlbumDetailView: View {
             .modifier(KindCounting(model: model, counts: kinds, spec: browse.options(in: key)))
             .photoViewer($viewer, model: model, sceneID: sceneID)
             .task(id: model.catalogSeq) {
-                await model.reading { value = try await $0.albums(.init(key: key, limit: 1)).first }
+                await model.reading { query in
+                    let album = try await query.albums(.init(key: key, limit: 1)).first
+                    try Task.checkCancellation()
+                    value = album
+                }
             }
-            .task(id: model.catalogSeq) { await model.reading { found = try await $0.collection(key) } }
+            .task(id: model.catalogSeq) {
+                await model.reading { query in
+                    let collection = try await query.collection(key)
+                    try Task.checkCancellation()
+                    found = collection
+                }
+            }
             .task(id: model.catalogSeq) { await model.forgetStale(from: $selected, adding: false, album: key) }
             .sheet(item: $sheet) { sheet in
                 Group {
