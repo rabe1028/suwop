@@ -213,6 +213,7 @@ targets:
       - path: VRT/Tests/AlbumSelectionTests.swift
       - path: VRT/Tests/AmazonConnectionQueueTests.swift
       - path: VRT/Tests/AppleMediaTraitsTests.swift
+      - path: VRT/Tests/AppleMetadataChangeTests.swift
       - path: VRT/Tests/AppleTrashCompletionTests.swift
       - path: VRT/Tests/BoundedJoinTests.swift
       - path: VRT/Tests/BridgeJSONValueTests.swift

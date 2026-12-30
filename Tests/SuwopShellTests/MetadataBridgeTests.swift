@@ -44,14 +44,14 @@ import Testing
             "id": .string("00000000-0000-4000-8000-000000000001"),
         ])
         #expect(observe.effect["Io"]?.type == "appleMetadataObserve")
-        let recheck = try #require(resolve(observe, value: .from([asset])).first)
+        let recheck = try #require(resolve(observe, value: .from([AppleDescription(asset: asset)])).first)
         #expect(try await bridge.query.journalPage(.init(family: .metadata, limit: 10)).isEmpty)
         let intent = try durableMetadata(root)
         #expect(intent.outcome == .submittedUnknown)
         #expect(recheck.effect["Io"]?.type == "appleMetadataObserve")
-        let finalRead = try #require(resolve(recheck, value: .from([asset])).first)
+        let finalRead = try #require(resolve(recheck, value: .from([AppleDescription(asset: asset)])).first)
         #expect(finalRead.effect["Io"]?.type == "appleMetadataObserve")
-        let write = try #require(resolve(finalRead, value: .from([asset])).first)
+        let write = try #require(resolve(finalRead, value: .from([AppleDescription(asset: asset)])).first)
         #expect(write.effect["Io"]?.type == "appleMetadataBatchVerified")
         let members = try #require(write.effect["Io"]?.data)["members"].decode([AppleMetadataMember].self)
         let member = try #require(members.first)
@@ -61,7 +61,7 @@ import Testing
         #expect(member.change.location == nil)
         asset.capturedAt = date
         asset.revision = "after"
-        let replies = try resolve(write, value: .from(saved ? [asset] : []))
+        let replies = try resolve(write, value: .from(saved ? [AppleDescription(asset: asset)] : []))
         #expect(replies.isEmpty)
         if saved {
             let canonical = try await bridge.query.assetRecord(.init(key: asset.key))

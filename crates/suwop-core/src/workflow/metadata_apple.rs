@@ -2,8 +2,8 @@
 use super::{MetadataWitness, Runtime, same_originals, settle, witness};
 use crate::{
     app::{ShellOperation, io},
-    domain::{AssetKey, Provider, StoredAsset},
-    metadata::{AppleMetadataMember, MetadataEdit, MetadataOutcome},
+    domain::{AppleDescription, AssetKey, Provider},
+    metadata::{AppleMetadataMember, MetadataEdit, MetadataOutcome, MetadataValues},
 };
 
 const APPLE_METADATA_LIMIT: usize = 500;
@@ -12,13 +12,13 @@ impl Runtime<'_> {
     pub(super) fn apple_metadata_witnesses(
         &self,
         keys: &[AssetKey],
-        assets: Vec<StoredAsset>,
+        observed: Vec<AppleDescription>,
     ) -> Result<Vec<MetadataWitness>, String> {
-        if assets.len() != keys.len() {
+        if observed.len() != keys.len() {
             return Err("保存先の全項目を確認できません。".into());
         }
         let mut result: Vec<MetadataWitness> = Vec::new();
-        for asset in assets {
+        for AppleDescription { asset, metadata } in observed {
             if !keys.contains(&asset.key) || result.iter().any(|w| w.asset.key == asset.key) {
                 return Err("異なる項目が返りました。".into());
             }
@@ -32,7 +32,19 @@ impl Runtime<'_> {
                 .find(|w| w.asset.key == asset.key);
             let description = previous.map_or_else(String::new, |w| w.values.description.clone());
             let zone = previous.and_then(|w| w.values.time_zone.clone());
-            result.push(witness(asset, description, zone));
+            let mut keywords = metadata.as_ref().and_then(|m| m.keywords.clone());
+            if let Some(words) = &mut keywords {
+                words.sort_unstable();
+            }
+            let values = MetadataValues {
+                time_zone: zone,
+                description,
+                caption: metadata.as_ref().and_then(|m| m.caption.clone()),
+                rating: metadata.as_ref().and_then(|m| m.rating),
+                keywords,
+                ..Default::default()
+            };
+            result.push(witness(asset, values, metadata));
         }
         Ok(result)
     }
@@ -69,7 +81,7 @@ impl Runtime<'_> {
         {
             self.check_content_generation(keys)?;
             *submitted = true;
-            let assets: Vec<StoredAsset> = io(
+            let assets: Vec<AppleDescription> = io(
                 self.ctx,
                 ShellOperation::AppleMetadataBatchVerified {
                     members: members.to_vec(),

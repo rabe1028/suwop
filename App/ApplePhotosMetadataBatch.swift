@@ -7,7 +7,7 @@ extension ApplePhotosStore {
     /// await. No new native mutation is issued from these returned observations.
     func setMetadataBatch(
         _ members: [AppleMetadataMember], permit: NativeSubmissionPermit
-    ) async throws -> [StoredAsset] {
+    ) async throws -> [AppleDescription] {
         let scope = scope
         let keys = members.map(\.before.key)
         guard !members.isEmpty, members.count <= 500, Set(keys).count == keys.count,
@@ -24,7 +24,7 @@ extension ApplePhotosStore {
                     try Self.validateMetadataChange(member.change)
                 }
                 for (member, asset) in zip(members, assets) {
-                    try Self.applyMetadata(member.change, to: [asset])
+                    try Self.applyMetadata(member.change, to: PHAssetChangeRequest(for: asset))
                 }
                 return .success(())
             } catch { return .failure(error) }
@@ -36,7 +36,7 @@ extension ApplePhotosStore {
         // caller cancellation after actual submission. Native authority and
         // visibility are checked afresh; no general presentation grant is made.
         let observed = try metadataObservation(keys)
-        guard observed.allSatisfy({ $0.appleVisibility == .visible }) else {
+        guard observed.allSatisfy({ $0.asset.appleVisibility == .visible }) else {
             throw SuwopError("変更後の写真を通常の表示先で確認できません。")
         }
         return observed

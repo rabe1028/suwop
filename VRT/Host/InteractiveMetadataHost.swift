@@ -8,6 +8,7 @@ import SwiftUI
     @Published private(set) var editor: (model: LibraryModel, target: MetadataTarget)?
     @Published private(set) var writes = 0
     @Published private(set) var failure: String?
+    private var facts = AssetMetadata(caption: "", keywords: ["海"], rating: 0)
     private var asset = StoredAsset(
         appleVisibility: .visible,
         key: AssetKey(provider: .apple, scope: "metadata-generated", assetID: "generated-metadata"),
@@ -101,7 +102,7 @@ import SwiftUI
             guard keys == [asset.key] else { throw SuwopError("Unexpected generated metadata observation.") }
             try context.requireCurrent(sourceKeys: keys)
             _ = try await shell.ordinaryContent.validate(keys: keys, context: context)
-            return try .from([asset])
+            return try .from([AppleDescription(asset: asset, metadata: facts)])
         case "appleMetadataBatchVerified":
             guard let data = operation.data else { throw CancellationError() }
             let members = try data["members"].decode([AppleMetadataMember].self)
@@ -119,19 +120,27 @@ import SwiftUI
             else {
                 throw SuwopError("Native mutation did not have durable intent")
             }
-            let change = member.change
-            switch change.action {
-            case .setCapturedAt: asset.capturedAt = change.capturedAt
-            case .setLocation, .removeLocation:
-                asset.latitude = change.location?.latitude
-                asset.longitude = change.location?.longitude
-            }
+            apply(member.change)
             writes += 1
             asset.revision = "revision-\(writes)"
-            return try .from([asset])
+            return try .from([AppleDescription(asset: asset, metadata: facts)])
         case "appleScanOpen":
             return try .from(LibrarySnapshot(provider: .apple, scope: asset.key.scope, assets: [asset], access: .full))
         default: return try await shell.execute(operation, context: context)
+        }
+    }
+
+    private func apply(_ change: MetadataChange) {
+        switch change.action {
+        case .setCapturedAt: asset.capturedAt = change.capturedAt
+        case .setLocation, .removeLocation:
+            asset.latitude = change.location?.latitude
+            asset.longitude = change.location?.longitude
+        case .setRating: facts.rating = change.rating
+        case .setCaption: facts.caption = change.caption
+        case .editKeywords:
+            facts.keywords = (facts.keywords ?? []).filter { !change.removedKeywords.contains($0) }
+                + change.addedKeywords
         }
     }
 }

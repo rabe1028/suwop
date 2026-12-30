@@ -257,6 +257,17 @@ impl Revisions {
         self.record(r, rev);
         Ok(())
     }
+    pub fn save_with<R: JournalRecord>(
+        &mut self,
+        c: &Catalog,
+        r: &R,
+        assets: &[StoredAsset],
+        apply: impl FnOnce(&mut suwop_catalog::WriteTx<'_>) -> Result<(), StoreError>,
+    ) -> Result<(), CommitError> {
+        let rev = c.persist_result_with(r, self.get(r), assets, apply)?;
+        self.record(r, rev);
+        Ok(())
+    }
     pub fn remove<R: JournalRecord>(
         &mut self,
         c: &Catalog,
