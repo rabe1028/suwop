@@ -10,7 +10,7 @@ final class CollectionArrangementTests: XCTestCase {
         let restored = try XCTUnwrap(CollectionArrangement(rawValue: arrangement.rawValue))
         XCTAssertEqual(restored, arrangement)
         XCTAssertTrue(arrangement.rawValue.hasPrefix(#"{"hidden":["trips"],"order":["#), arrangement.rawValue)
-        XCTAssertEqual(restored.shown, [.days, .albums, .pins, .people, .memories, .map, .tools, .kinds])
+        XCTAssertEqual(restored.shown, [.days, .albums, .pins, .people, .memories, .map, .kinds, .tools, .recents])
         arrangement.show(.trips, true)
         XCTAssertEqual(arrangement.shown.count, CollectionSection.allCases.count)
     }

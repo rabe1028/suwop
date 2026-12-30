@@ -272,6 +272,7 @@ targets:
       - path: VRT/Tests/PrivateMediaRenameTests.swift
       - path: VRT/Tests/PrivateVideoInspectionOwnershipTests.swift
       - path: VRT/Tests/PrivateVideoNamespaceTests.swift
+      - path: VRT/Tests/RecentPhotosTests.swift
       - path: VRT/Tests/PrivateVideoRenewalCancellationTests.swift
       - path: VRT/Tests/PrivateVideoRenewalOrderingTests.swift
       - path: VRT/Tests/PrivateVideoRenewalQuiescenceTests.swift

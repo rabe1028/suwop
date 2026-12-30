@@ -39,7 +39,7 @@ extension LibraryModel {
 
     private func forgetRemoved(from chosen: Binding<Set<AssetKey>>) async {
         guard let query else { return }
-        for key in chosen.wrappedValue {
+        for key in await query.unshown(among: Array(chosen.wrappedValue)) {
             guard let reply = try? await query.assetRecord(.init(key: key)), !Task.isCancelled else { return }
             if reply.asset == nil {
                 chosen.wrappedValue.remove(key)
@@ -49,6 +49,16 @@ extension LibraryModel {
 }
 
 private extension LibraryQuery {
+    /// Archived and offline photos are among these as well. An album can hold them.
+    func unshown(among keys: [AssetKey]) async -> Set<AssetKey> {
+        var unshown = Set(keys)
+        for start in stride(from: 0, to: keys.count, by: 50) {
+            let some = Array(keys[start ..< min(start + 50, keys.count)])
+            await unshown.subtract((try? assetTiles(.init(keys: some)))?.map(\.key) ?? [])
+        }
+        return unshown
+    }
+
     /// Nil while the album is being read again.
     func members(of album: AlbumKey, among keys: Set<AssetKey>) async throws -> Set<AssetKey>? {
         guard try await isKnown(album) else { return nil }

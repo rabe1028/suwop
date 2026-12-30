@@ -69,6 +69,7 @@ struct GalleryCollections: View {
         case .trips: moment(.trips)
         case .map: MapSection(model: model, sceneID: sceneID)
         case .kinds: KindsSection(model: model, sceneID: sceneID)
+        case .recents: RecentPhotosSection(model: model, sceneID: sceneID)
         case .tools: ToolsSection(model: model, sceneID: sceneID, showsOrganization: $showsOrganization)
         }
     }

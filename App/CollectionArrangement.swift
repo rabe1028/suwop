@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum CollectionSection: String, CaseIterable, Codable {
-    case pins, days, albums, people, memories, trips, map, kinds, tools
+    case pins, days, albums, people, memories, trips, map, kinds, recents, tools
 
     var title: String {
         switch self {
@@ -13,6 +13,7 @@ enum CollectionSection: String, CaseIterable, Codable {
         case .trips: MomentKind.trips.title
         case .map: "地図"
         case .kinds: "種類"
+        case .recents: "最近表示した項目"
         case .tools: "整理"
         }
     }
@@ -97,7 +98,7 @@ struct CollectionArrangementEditor: View {
                     ForEach(arrangement.order, id: \.self, content: row)
                         .onMove { arrangement.move(from: $0, to: $1) }
                 } footer: {
-                    Text("表示する項目と順序を選びます。この端末だけに保存します。")
+                    Text("表示する項目と順序を選びます。この端末だけに保存します。「最近表示した項目」は、隠している間は記録しません。")
                 }
                 Button("初期設定に戻す") { arrangement = CollectionArrangement() }
                     .disabled(arrangement == CollectionArrangement())

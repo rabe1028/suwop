@@ -123,7 +123,12 @@ private struct PinsEditor: View {
                             pins.reorder(order)
                         }
                 } footer: {
-                    Text("見られる写真がない項目は表示しません。また見られるようになると、元の位置に戻ります。")
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("見られる写真がない項目は表示しません。また見られるようになると、元の位置に戻ります。")
+                        if pins.isFull {
+                            Text("\(Pins.most) 件までピン留めできます。見えない項目も数に入ります。")
+                        }
+                    }
                 }
                 Button("すべてのピン留めを外す", role: .destructive) {
                     pins.removeAll()
