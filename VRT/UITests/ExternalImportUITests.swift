@@ -8,6 +8,8 @@ final class ExternalImportUITests: XCTestCase {
         XCTAssertTrue(destination.waitUntilPresent(timeout: 10))
         destination.tap()
         app.buttons["Immich"].tap()
+        let menu = app.buttons["Apple Photos"].firstMatch
+        XCTAssertTrue(menu.waitUntilAbsent(timeout: 10), "An open menu takes the next tap")
         let jpeg = app.switches["importSelection-fixture-jpeg"].firstMatch
         XCTAssertTrue(jpeg.waitUntilPresent(timeout: 10))
         select(jpeg)
