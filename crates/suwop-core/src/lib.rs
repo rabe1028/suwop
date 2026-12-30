@@ -56,7 +56,6 @@ pub mod immich_live_writes;
 pub mod organization;
 
 pub mod gallery_selection;
-pub mod organization_people;
 
 pub mod journal_records;
 mod journal_store;

@@ -315,8 +315,6 @@ impl Event {
             | Self::ApplySelection { .. }
             | Self::ChangeSelection { .. }
             | Self::ClearGallerySelection
-            | Self::BrowseOrganizationPeople
-            | Self::OrganizationPeopleFinished { .. }
             | Self::SharedIndex { .. }
             | Self::AppleHints { .. }
             | Self::AppleHinted { .. }

@@ -4248,38 +4248,6 @@ public struct OrganizationMember: Codable, Sendable {
     }
 }
 
-public struct OrganizationPeopleView: Codable, Sendable {
-    public var error: String?
-    public var groups: [OrganizationPersonGroup]
-    public var loaded: Bool
-    public var loading: Bool
-    public var partialCoverage: Bool
-    public var truncated: Bool
-    public init(error: String? = nil, groups: [OrganizationPersonGroup] = [], loaded: Bool, loading: Bool, partialCoverage: Bool, truncated: Bool) {
-        self.error = error
-        self.groups = groups
-        self.loaded = loaded
-        self.loading = loading
-        self.partialCoverage = partialCoverage
-        self.truncated = truncated
-    }
-}
-
-public struct OrganizationPersonGroup: Codable, Sendable {
-    public var id: String
-    public var members: [OrganizationMember]
-    public var name: String
-    public var personID: String
-    public var scope: String
-    public init(id: String, members: [OrganizationMember] = [], name: String, personID: String, scope: String) {
-        self.id = id
-        self.members = members
-        self.name = name
-        self.personID = personID
-        self.scope = scope
-    }
-}
-
 public struct OrganizationPlaces: Codable, Sendable {
     public var after: Int64?
     public var limit: Int64
@@ -5786,14 +5754,13 @@ public struct ShellView: Codable, Sendable {
     public var ordinarySelectedPending: [OrdinarySelectedImageRequest]
     public var ordinarySelectedPresentation: [OrdinarySelectedPresentation]
     public var organizationReference: OrganizationDate?
-    public var people: OrganizationPeopleView
     public var privateContentRevision: String
     public var privateMediaCleanup: [PrivateMediaCleanupView]
     public var protectedView: ProtectedView
     public var remoteVersion: Version?
     public var serverVersion: String?
     public var status: String
-    public init(amazonConnection: AmazonConnection? = nil, amazonConnections: [AmazonConnection] = [], appleScanActive: Bool, appleScope: String, browser: BrowserOptions, busy: Bool, canTransfer: Bool, connection: ConnectionSettings? = nil, connectionNames: [ConnectionName] = [], contentChangeIndependentProviders: [Provider] = [], editClipboard: EditClipboard? = nil, error: String? = nil, immichArchiveView: ImmichArchiveView, immichConnections: [ImmichConnection] = [], immichLiveResources: ImmichLiveResourcesView? = nil, immichLockedView: ImmichLockedView, immichVisibilityView: ImmichVisibilityView, importNotices: [ImportNotice] = [], libraryReadiness: LibraryReadiness, liveKeepPrompt: LiveKeepPrompt? = nil, livePlacementCleanup: LivePlacementCleanup? = nil, livePlacementHistory: LivePlacementHistory, livePlacementPrompt: LivePlacementPrompt? = nil, ordinaryLiveActions: [OrdinaryLivePairAction] = [], ordinaryLiveImagePending: [PairImagePending] = [], ordinaryLiveImages: [PairImageAccess] = [], ordinaryLivePairs: [PairPresentation] = [], ordinaryLiveProgress: OrdinaryLiveReadProgress? = nil, ordinarySelectedGeneration: Int64, ordinarySelectedImages: [OrdinarySelectedImageAccess] = [], ordinarySelectedPending: [OrdinarySelectedImageRequest] = [], ordinarySelectedPresentation: [OrdinarySelectedPresentation] = [], organizationReference: OrganizationDate? = nil, people: OrganizationPeopleView, privateContentRevision: String, privateMediaCleanup: [PrivateMediaCleanupView] = [], protectedView: ProtectedView, remoteVersion: Version? = nil, serverVersion: String? = nil, status: String) {
+    public init(amazonConnection: AmazonConnection? = nil, amazonConnections: [AmazonConnection] = [], appleScanActive: Bool, appleScope: String, browser: BrowserOptions, busy: Bool, canTransfer: Bool, connection: ConnectionSettings? = nil, connectionNames: [ConnectionName] = [], contentChangeIndependentProviders: [Provider] = [], editClipboard: EditClipboard? = nil, error: String? = nil, immichArchiveView: ImmichArchiveView, immichConnections: [ImmichConnection] = [], immichLiveResources: ImmichLiveResourcesView? = nil, immichLockedView: ImmichLockedView, immichVisibilityView: ImmichVisibilityView, importNotices: [ImportNotice] = [], libraryReadiness: LibraryReadiness, liveKeepPrompt: LiveKeepPrompt? = nil, livePlacementCleanup: LivePlacementCleanup? = nil, livePlacementHistory: LivePlacementHistory, livePlacementPrompt: LivePlacementPrompt? = nil, ordinaryLiveActions: [OrdinaryLivePairAction] = [], ordinaryLiveImagePending: [PairImagePending] = [], ordinaryLiveImages: [PairImageAccess] = [], ordinaryLivePairs: [PairPresentation] = [], ordinaryLiveProgress: OrdinaryLiveReadProgress? = nil, ordinarySelectedGeneration: Int64, ordinarySelectedImages: [OrdinarySelectedImageAccess] = [], ordinarySelectedPending: [OrdinarySelectedImageRequest] = [], ordinarySelectedPresentation: [OrdinarySelectedPresentation] = [], organizationReference: OrganizationDate? = nil, privateContentRevision: String, privateMediaCleanup: [PrivateMediaCleanupView] = [], protectedView: ProtectedView, remoteVersion: Version? = nil, serverVersion: String? = nil, status: String) {
         self.amazonConnection = amazonConnection
         self.amazonConnections = amazonConnections
         self.appleScanActive = appleScanActive
@@ -5827,7 +5794,6 @@ public struct ShellView: Codable, Sendable {
         self.ordinarySelectedPending = ordinarySelectedPending
         self.ordinarySelectedPresentation = ordinarySelectedPresentation
         self.organizationReference = organizationReference
-        self.people = people
         self.privateContentRevision = privateContentRevision
         self.privateMediaCleanup = privateMediaCleanup
         self.protectedView = protectedView

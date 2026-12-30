@@ -47,7 +47,6 @@ choices! {
         OrdinaryLiveProof,
         LiveResources,
         OrdinarySelected,
-        PeopleDiscovery,
     }
 }
 
@@ -90,8 +89,7 @@ impl WriteGate {
             | Gate::ArchiveInspect
             | Gate::VisibilityMutation
             | Gate::LiveResources
-            | Gate::OrdinarySelected
-            | Gate::PeopleDiscovery => &[ImmichArchive, ImmichLivePlacement],
+            | Gate::OrdinarySelected => &[ImmichArchive, ImmichLivePlacement],
             Gate::BeforeProtectionMutation | Gate::VisibilityInspect | Gate::LockedMedia => {
                 &[ProtectionMembership, ImmichArchive, ImmichLivePlacement]
             }
@@ -151,7 +149,6 @@ mod tests {
             (OrdinaryLiveProof, &[A]),
             (LiveResources, &[A, L]),
             (OrdinarySelected, &[A, L]),
-            (PeopleDiscovery, &[A, L]),
         ];
         assert_eq!(Gate::ALL.len(), expected.len());
         for &gate in Gate::ALL {
