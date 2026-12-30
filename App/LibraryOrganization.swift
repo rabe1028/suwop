@@ -2,10 +2,6 @@ import Foundation
 import SuwopShell
 
 extension LibraryModel {
-    func browseOrganizationPeople() {
-        send(["type": .string("browseOrganizationPeople")])
-    }
-
     func endOrganizationBrowse() {
         queueOrganizationNavigation(["type": .string("endOrganizationBrowse")])
     }
@@ -27,18 +23,6 @@ extension LibraryModel {
     func organizationMemberIsCurrent(_ member: OrganizationMember) async -> Bool {
         guard let row = try? await query?.assetRecord(.init(key: member.key)) else { return false }
         return row.asset?.revision == member.revision
-    }
-}
-
-extension OrganizationPeopleView {
-    func person(_ id: String) -> OrganizationPersonGroup? {
-        groups.first { $0.id == id }
-    }
-}
-
-extension OrganizationPersonGroup {
-    var title: String {
-        name.isEmpty ? "名前のない人物" : name
     }
 }
 

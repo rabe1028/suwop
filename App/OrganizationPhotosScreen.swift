@@ -57,48 +57,6 @@ private struct OrganizationPlaceSheet: View {
     }
 }
 
-struct OrganizationPersonScreen: View {
-    @ObservedObject var model: LibraryModel
-    let id: String
-    let sceneID: String
-    @State private var photos: [Int64]?
-
-    private struct Members: Equatable {
-        let keys: [AssetKey]
-        let catalog: Int64
-    }
-
-    private var person: OrganizationPersonGroup? {
-        model.view?.people.person(id)
-    }
-
-    var body: some View {
-        Group {
-            if person != nil, photos == nil {
-                ProgressView()
-            } else if let person, let photos, !photos.isEmpty {
-                PhotoListScreen(
-                    model: model,
-                    title: person.title,
-                    spec: .records(.assets(.init(ids: photos))),
-                    sceneID: sceneID,
-                    canBeWithdrawn: true
-                )
-            } else {
-                ScrollView { OrganizationUnavailableContent(title: "このグループを表示できません") }
-                    .navigationTitle("写真")
-            }
-        }
-        .task(id: Members(keys: person?.members.map(\.key) ?? [], catalog: model.catalogSeq)) {
-            guard let keys = person?.members.map(\.key), !keys.isEmpty else { return photos = [] }
-            await model.reading { photos = try await $0.assetTiles(.init(keys: keys)).map(\.asset) }
-            if !Task.isCancelled {
-                photos = photos ?? []
-            }
-        }
-    }
-}
-
 struct OrganizationUnavailableContent: View {
     let title: String
     var body: some View {

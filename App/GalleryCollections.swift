@@ -17,6 +17,7 @@ struct GalleryCollections: View {
                 VStack(alignment: .leading, spacing: 28) {
                     MomentSection(model: model, kind: .days, moments: moments, sceneID: sceneID)
                     albums
+                    PeopleSection(model: model, sceneID: sceneID)
                     MomentSection(model: model, kind: .memories, moments: moments, sceneID: sceneID)
                     MomentSection(model: model, kind: .trips, moments: moments, sceneID: sceneID)
                     if !kinds.isEmpty {

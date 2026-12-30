@@ -1,9 +1,11 @@
 mod map;
 mod members;
 mod moments;
+mod people;
 pub use map::PhotoMap;
 pub use members::{AssetTile, AssetTiles};
 pub use moments::{RecentDays, Trips};
+pub use people::{People, PersonCursor, PersonSummary};
 
 use super::{
     BrowserOptions, Grouping, PhotoTile, PreviewRef, ReadTx, Result, SessionSnapshot, StoreError,

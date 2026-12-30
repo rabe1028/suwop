@@ -45,9 +45,6 @@ struct OrganizationBrowserView: View {
 
     var body: some View {
         List {
-            if let people = model.view?.people {
-                peopleSection(people)
-            }
             Section {
                 Text("位置情報を近い座標でまとめています。地名や施設の特定は行いません。")
                     .foregroundStyle(.secondary)
@@ -92,7 +89,7 @@ struct OrganizationBrowserView: View {
                 }
             } header: { Label("重複コピーの確認", systemImage: "doc.on.doc") }
             Section("検索について") {
-                Text("写真の内容の検索は「検索」タブで、対応モデルを利用できる場合に使えます。人物の分類は Immich が提供する情報を読み込みます。端末上での顔認識は行いません。")
+                Text("写真の内容の検索は「検索」タブで、対応モデルを利用できる場合に使えます。端末上での顔認識は行いません。")
                     .foregroundStyle(.secondary)
             }
         }
@@ -107,42 +104,6 @@ struct OrganizationBrowserView: View {
             Button("更新", systemImage: "arrow.clockwise") { model.refreshOrganization() }
                 .disabled(model.isBusy)
         }
-    }
-
-    private func peopleSection(_ people: OrganizationPeopleView) -> some View {
-        Section {
-            Text("Immich で分類された人物と、現在表示できる写真だけを読み込みます。")
-                .foregroundStyle(.secondary)
-            Button(people.loading ? "人物情報を読み込み中…" : "Immich の人物を読み込む", systemImage: "person.crop.rectangle.stack") {
-                model.browseOrganizationPeople()
-            }.disabled(model.isBusy || people.loading || reference == nil)
-                .accessibilityIdentifier("organizationLoadPeople")
-            if let error = people.error {
-                Text(error).foregroundStyle(.secondary).accessibilityIdentifier("organizationPeopleError")
-            }
-            if people.partialCoverage {
-                Text("確認対象は最大2,000コピーです。一部の写真のみ確認しました。")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            if people.truncated {
-                Text("表示上限に達したため、一部の人物・写真を表示しています。")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            ForEach(people.groups, id: \.id) { person in
-                NavigationLink {
-                    OrganizationPersonScreen(model: model, id: person.id, sceneID: sceneID)
-                } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(person.title).fixedSize(horizontal: false, vertical: true)
-                        Text("表示できるコピー \(person.members.count) 件")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }.accessibilityIdentifier("organizationPerson-\(person.personID)")
-            }
-            if people.loaded, people.groups.isEmpty, people.error == nil {
-                Text("確認した写真に、表示できる人物情報はありません")
-            }
-        } header: { Label("Immich の人物", systemImage: "person.2") }
     }
 
     private func link(

@@ -148,6 +148,7 @@ impl Reader {
                 41 => read!(suwop_core::query::RecentDays),
                 42 => read!(suwop_core::query::Trips),
                 43 => read!(suwop_core::query::AssetTiles),
+                44 => read!(suwop_core::query::People),
                 28 => encode(
                     &serde_json::from_slice::<suwop_core::query::PositionOf>(input)?
                         .section(tx, &session, seq.0)?,
@@ -521,10 +522,10 @@ mod tests {
 
     #[test]
     fn every_query_rejects_oversize_input_before_decoding() {
-        for unknown in [0, 36, 39, 44, 49, 51] {
+        for unknown in [0, 36, 39, 45, 49, 51] {
             assert_eq!(crate::input_limits::query_bytes(unknown), 0);
         }
-        for kind in (1..=35).chain(40..=43).chain([50]) {
+        for kind in (1..=35).chain(40..=44).chain([50]) {
             let cap = crate::input_limits::query_bytes(kind);
             assert!(cap > 0 && cap <= 128 * 1024);
             assert!(super::valid_size(kind, cap));

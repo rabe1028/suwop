@@ -252,6 +252,7 @@ targets:
       - path: VRT/Tests/PageMotionTests.swift
       - path: VRT/Tests/PageOriginalsTests.swift
       - path: VRT/Tests/PagePlaybackTests.swift
+      - path: VRT/Tests/PeopleTests.swift
       - path: VRT/Tests/PhotoConditionTests.swift
       - path: VRT/Tests/PhotoDetailRowsTests.swift
       - path: VRT/Tests/PhotoFramingTests.swift

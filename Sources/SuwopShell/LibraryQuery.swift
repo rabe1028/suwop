@@ -215,6 +215,10 @@ public final class LibraryQuery: WindowReading {
         try await read(43, request)
     }
 
+    public func people(_ request: People) async throws -> [PersonSummary] {
+        try await read(44, request)
+    }
+
     public func sharedIndexPage(after: Int64) async throws -> IndexPage {
         try await read(31, IndexExport(after: after))
     }

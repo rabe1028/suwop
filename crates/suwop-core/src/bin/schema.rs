@@ -54,6 +54,8 @@ struct Protocol {
     trips: suwop_core::query::Trips,
     asset_tiles: suwop_core::query::AssetTiles,
     asset_tile: suwop_core::query::AssetTile,
+    people: suwop_core::query::People,
+    person_summary: suwop_core::query::PersonSummary,
     asset_metadata_entry: suwop_core::metadata::AssetMetadataEntry,
     apple_description: suwop_core::domain::AppleDescription,
     media_kind_tally: suwop_core::query::MediaKindTally,

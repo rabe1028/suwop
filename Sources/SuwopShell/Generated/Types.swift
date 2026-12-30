@@ -4556,12 +4556,49 @@ public struct PendingUpload: Codable, Sendable {
     }
 }
 
+public struct People: Codable, Sendable {
+    public var after: PersonCursor?
+    public var keys: [PersonKey]
+    public var limit: Int64
+    public init(after: PersonCursor? = nil, keys: [PersonKey] = [], limit: Int64) {
+        self.after = after
+        self.keys = keys
+        self.limit = limit
+    }
+}
+
+public struct PersonCursor: Codable, Sendable {
+    public var count: Int64
+    public var id: Int64
+    public var isUnnamed: Bool
+    public init(count: Int64, id: Int64, isUnnamed: Bool) {
+        self.count = count
+        self.id = id
+        self.isUnnamed = isUnnamed
+    }
+}
+
 public struct PersonKey: Codable, Sendable {
     public var id: String
     public var scope: String
     public init(id: String, scope: String) {
         self.id = id
         self.scope = scope
+    }
+}
+
+public struct PersonSummary: Codable, Sendable {
+    public var count: Int64
+    public var cover: PreviewRef?
+    public var cursor: PersonCursor
+    public var key: PersonKey
+    public var name: String
+    public init(count: Int64, cover: PreviewRef? = nil, cursor: PersonCursor, key: PersonKey, name: String) {
+        self.count = count
+        self.cover = cover
+        self.cursor = cursor
+        self.key = key
+        self.name = name
     }
 }
 

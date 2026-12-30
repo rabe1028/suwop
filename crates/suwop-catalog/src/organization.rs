@@ -1,8 +1,10 @@
 mod map;
 mod moments;
+mod people;
 
 pub use map::{MapCluster, MapGrid};
 pub use moments::DatedPlace;
+pub use people::{PersonPlace, ShownPerson};
 
 use crate::{
     ReadTx, Result, assets,
