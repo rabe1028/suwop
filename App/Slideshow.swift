@@ -102,19 +102,26 @@ import SuwopShell
         var next = first
         var startedOver = false
         var failures = 0
+        var lastFailure: Error?
         while true {
             if next == nil, step > 0, repeats, !startedOver {
                 startedOver = true
                 next = try await photos.first(query)
             }
             try Task.checkCancellation()
-            guard let tile = next else { return finish(step) }
+            guard let tile = next else {
+                if slide == nil, let lastFailure {
+                    throw lastFailure
+                }
+                return finish(step)
+            }
             if !isReadOnly(tile) {
                 do {
                     return try await show(tile)
                 } catch {
                     try Task.checkCancellation()
                     failures += 1
+                    lastFailure = error
                     if failures == Self.patience {
                         throw error
                     }
