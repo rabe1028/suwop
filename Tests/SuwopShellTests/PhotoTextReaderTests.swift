@@ -10,7 +10,7 @@ extension VisionTests.PhotoTextReaderTests {
         return try picture.image()
     }
 
-    @Test func readsJapaneseAndEnglish() async throws {
+    @Test(.enabled(if: VisionTests.readsText)) func readsJapaneseAndEnglish() async throws {
         let image = try page(["東京都の天気予報", "Kyoto Station 2026", "領収書 合計"])
         guard case let .lines(lines, truncated) = try await PhotoTextReader.read(image) else {
             Issue.record("文字を読めませんでした")
@@ -23,7 +23,7 @@ extension VisionTests.PhotoTextReaderTests {
         #expect(!truncated)
     }
 
-    @Test func aPictureWithoutLettersHasNoText() async throws {
+    @Test(.enabled(if: VisionTests.readsText)) func aPictureWithoutLettersHasNoText() async throws {
         let picture = try DrawnPicture(gray: 0.7)
         picture.context.setFillColor(red: 0.2, green: 0.5, blue: 0.3, alpha: 1)
         picture.context.fillEllipse(in: CGRect(x: 200, y: 150, width: 600, height: 450))
@@ -35,7 +35,7 @@ extension VisionTests.PhotoTextReaderTests {
         #expect(try await PhotoTextReader.read(DrawnPicture(width: 2, height: 200).image()) == .emptyImage)
     }
 
-    @Test func theLimitsApplyToTextReadFromAPicture() async throws {
+    @Test(.enabled(if: VisionTests.readsText)) func theLimitsApplyToTextReadFromAPicture() async throws {
         let image = try page(["Alpha station", "Bravo station", "Charlie station"])
         guard case let .lines(lines, truncated) = try await PhotoTextReader.read(
             image,
