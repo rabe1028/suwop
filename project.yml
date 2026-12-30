@@ -241,10 +241,12 @@ targets:
       - path: VRT/Tests/MacSweepTests.swift
       - path: VRT/Tests/MetadataObserverOrderingTests.swift
       - path: VRT/Tests/MetadataSubmissionTests.swift
+      - path: VRT/Tests/MoviePlayerTests.swift
       - path: VRT/Tests/NativeSubmissionGateTests.swift
       - path: VRT/Tests/OffscreenWindow.swift
       - path: VRT/Tests/OrdinaryLivePairPlaybackJoinTests.swift
       - path: VRT/Tests/OrganizationPresentationTests.swift
+      - path: VRT/Tests/PagePlaybackTests.swift
       - path: VRT/Tests/PhotoConditionTests.swift
       - path: VRT/Tests/PhotoDetailRowsTests.swift
       - path: VRT/Tests/PhotoFramingTests.swift

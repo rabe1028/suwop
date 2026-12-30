@@ -20,10 +20,22 @@ import SwiftUI
     private var quarantined: [NativeMediaPresentation] = []
     private var invalidatesOnContentChange = true
     private var activeKeys: [AssetKey]?
+    private let pages = NSHashTable<PagePlayback>.weakObjects()
     var preparationBarrier: (@MainActor () async throws -> Void)?
     var liveRequestDriver: PrivateLivePhotoKitRequest.Driver = .system
 
+    func watch(_ page: PagePlayback) {
+        pages.add(page)
+    }
+
+    private func withdrawPages() {
+        for page in pages.allObjects {
+            page.withdraw()
+        }
+    }
+
     func invalidateForContentChange(_ changed: Set<AssetKey>? = nil, appleOnly: Bool = false) {
+        withdrawPages()
         if appleOnly, let activeKeys, !activeKeys.isEmpty, !activeKeys.contains(where: { $0.provider == .apple }) {
             return
         }
@@ -35,6 +47,7 @@ import SwiftUI
     }
 
     func invalidateForProtection() {
+        withdrawPages()
         active?.invalidateForContentChange()
     }
 

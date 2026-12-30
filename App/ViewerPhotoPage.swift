@@ -9,6 +9,8 @@ struct ViewerPhotoPage: View {
     let tapped: @MainActor () -> Void
     let zoomed: @MainActor (Bool) -> Void
     let liveText: LiveText
+    let playback: PagePlayback
+    let showsControls: Bool
     @State private var image: PlatformImage?
     @State private var imageIdentifier = ""
     @State private var failure: String?
@@ -74,6 +76,11 @@ struct ViewerPhotoPage: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay {
+            if isShown, playback.media?.photo == tile.id {
+                PagePlaybackStatus(playback: playback, showsControls: showsControls)
+            }
+        }
         .foregroundStyle(.white)
         .task(id: "\(identifier)|\(isReadOnly)|\(retry)") { await load() }
         .task(id: "\(identifier)|\(wantsDetail)") { await loadDetail() }
@@ -109,7 +116,9 @@ struct ViewerPhotoPage: View {
                 wantsDetail = true
             }
         }
-        if isShown {
+        if isShown, let movie = playback.player(on: tile.id) {
+            picture.movie = movie.player
+        } else if isShown {
             picture.liveText = liveText
             picture.isTextHighlighted = liveText.isHighlighted
         }

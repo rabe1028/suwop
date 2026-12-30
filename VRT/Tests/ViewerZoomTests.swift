@@ -70,7 +70,9 @@ import XCTest
             sceneID: "test",
             tapped: { self.taps += 1 },
             zoomed: { self.reports.append($0) },
-            liveText: LiveText()
+            liveText: LiveText(),
+            playback: PagePlayback(library.model),
+            showsControls: true
         ))
         return photos
     }

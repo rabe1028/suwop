@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 struct ZoomableImage {
@@ -10,6 +11,7 @@ struct ZoomableImage {
     var magnified: @MainActor (CGFloat) -> Void = { _ in }
     var liveText: LiveText?
     var isTextHighlighted = false
+    var movie: AVPlayer?
 }
 
 #if os(iOS)
@@ -23,11 +25,13 @@ struct ZoomableImage {
             view.zoomed = zoomed
             view.magnified = magnified
             view.display(image, label: label, identifier: identifier)
+            view.screen.show(movie)
             view.text.follow(liveText, isHighlighted: isTextHighlighted)
         }
 
         static func dismantleUIView(_ view: ZoomView, coordinator _: ()) {
             view.text.stop()
+            view.screen.show(nil)
         }
     }
 
@@ -36,6 +40,7 @@ struct ZoomableImage {
         var zoomed: @MainActor (Bool) -> Void = { _ in }
         var magnified: @MainActor (CGFloat) -> Void = { _ in }
         private(set) lazy var text = PictureText(on: picture)
+        let screen = MovieScreen()
         private let picture = UIImageView()
         private var page = CGSize.zero
         private let shield = ViewerDismissalShield()
@@ -57,6 +62,8 @@ struct ZoomableImage {
             contentInsetAdjustmentBehavior = .never
             decelerationRate = .fast
             addSubview(picture)
+            screen.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            picture.addSubview(screen)
             picture.isAccessibilityElement = true
             picture.accessibilityTraits = .image
             picture.accessibilityCustomActions = [
@@ -223,6 +230,12 @@ struct ZoomableImage {
                     }.onEnded { _ in settle(in: size) })
                     .onTapGesture(count: 2) { toggleZoom(in: size) }
                     .onTapGesture { picture.tapped() }
+                    .overlay {
+                        MovieSurface(movie: picture.movie)
+                            .frame(width: shown(in: size).width, height: shown(in: size).height)
+                            .offset(offset)
+                            .allowsHitTesting(false)
+                    }
                     .overlay {
                         PictureText(
                             image: picture.image, liveText: picture.liveText, isHighlighted: picture.isTextHighlighted

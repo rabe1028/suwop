@@ -6,6 +6,7 @@ struct ViewerActions: View {
     let photo: UnifiedPhoto?
     let record: AssetReply?
     let sceneID: String
+    let willPlayOriginal: () -> Void
     let share: () -> Void
     let present: (ViewerSheet) -> Void
     let startSlideshow: () -> Void
@@ -38,7 +39,10 @@ struct ViewerActions: View {
     }
 
     private func playback(_ photo: UnifiedPhoto, kind: PlaybackKind) -> some View {
-        Button { model.play(photo) } label: { ViewerSymbol(kind == .live ? "livephoto.play" : "play.fill") }
+        Button {
+            willPlayOriginal()
+            model.play(photo)
+        } label: { ViewerSymbol(kind == .live ? "livephoto.play" : "play.fill") }
             .disabled(model.isBusy || model.selectedPresentation(photo) != nil)
             .accessibilityIdentifier(
                 model.pairedPresentation(photo) != nil ? "playDisplayedOrdinaryLivePair" : "playOriginal"

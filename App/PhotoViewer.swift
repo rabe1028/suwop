@@ -18,6 +18,8 @@ struct PhotoViewer: View {
     @State private var confirmingShare = false
     @State private var slideshow: SlideshowPhotos?
     @State private var liveText = LiveText()
+    @State private var playback: PagePlayback
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
     @Environment(\.protectionSceneID) private var inheritedSceneID
     private let navigation: GalleryNavigation?
@@ -30,6 +32,7 @@ struct PhotoViewer: View {
         related = request.source.list != nil
         self.sceneID = sceneID
         _photos = State(initialValue: ViewerPhotos(request))
+        _playback = State(initialValue: PagePlayback(model))
     }
 
     init(
@@ -49,8 +52,14 @@ struct PhotoViewer: View {
         photos.photo(in: model)
     }
 
+    private var playable: PageMedia? {
+        guard slideshow == nil, !photos.source.isReview, let shown = photos.shown, let photo else { return nil }
+        return model.pageMedia(photo, id: shown.id)
+    }
+
     var body: some View {
         presentation
+            .plays(playback, playable, in: model, isActive: scenePhase != .background)
             .task(id: model.query.map(ObjectIdentifier.init)) { await photos.open(model) }
             .keepsUp(photos, with: model)
             .onChange(of: photos.neighbours, initial: true) { _, neighbours in
@@ -148,7 +157,9 @@ struct PhotoViewer: View {
                         sceneID: protectionOwner,
                         tapped: { showChrome(!chrome) },
                         zoomed: enlarge,
-                        liveText: liveText
+                        liveText: liveText,
+                        playback: playback,
+                        showsControls: chrome
                     )
                 }
                 .ignoresSafeArea()
@@ -247,6 +258,9 @@ private extension PhotoViewer {
             }
             if chrome, !photos.missing, !photos.source.isReview {
                 VStack(spacing: 12) {
+                    if let shown = photos.shown, let player = playback.player(on: shown.id) {
+                        MovieControls(player: player).padding(.horizontal, 12)
+                    }
                     if let photo {
                         VStack(spacing: 6) {
                             ViewerNotices(model: model, photo: photo, record: photos.record)
@@ -259,6 +273,7 @@ private extension PhotoViewer {
                         photo: photo,
                         record: photos.record,
                         sceneID: protectionOwner,
+                        willPlayOriginal: playback.stop,
                         share: { confirmingShare = true },
                         present: { sheet = $0 },
                         startSlideshow: { slideshow = .init(photos.source, library: model.view?.browser) }
