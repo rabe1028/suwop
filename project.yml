@@ -220,6 +220,7 @@ targets:
       - path: VRT/Tests/CollectionSubmissionTests.swift
       - path: VRT/Tests/ConnectionTitleTests.swift
       - path: VRT/Tests/DatedLibrary.swift
+      - path: VRT/Tests/DescriptionDraftTests.swift
       - path: VRT/Tests/EffectBatchTests.swift
       - path: VRT/Tests/ForegroundAuthorizationTests.swift
       - path: VRT/Tests/ImportCaptureDateTests.swift

@@ -20,6 +20,15 @@ extension LibraryModel {
         }
     }
 
+    func readMetadata(_ target: MetadataTarget, completion: @escaping @MainActor (Bool) -> Void) {
+        do {
+            try send(["type": .string("readMetadata"), "keys": .from(target.keys)], completion: completion)
+        } catch {
+            errorMessage = error.userFacingMessage
+            completion(false)
+        }
+    }
+
     func restoreMetadata(
         operationID: String, original: Bool, completion: @escaping @MainActor (Bool) -> Void = { _ in }
     ) {
