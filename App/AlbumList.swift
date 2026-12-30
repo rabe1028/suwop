@@ -20,20 +20,38 @@ struct AlbumCard: View {
 }
 
 struct AlbumsScreen: View {
+    private struct Listing: Equatable {
+        let order: AlbumListOrder
+        let seq: Int64
+    }
+
+    static let orderSetting = "albumListOrder"
     @ObservedObject var model: LibraryModel
+    @AppStorage(Self.orderSetting) private var order = AlbumListOrder.original
     @State private var pages = RowPages<AlbumSummary>(size: 60)
 
     var body: some View {
         ScrollView {
             ReadableGrid(narrowest: 150, spacing: 12, rowSpacing: 20) {
                 ForEach(pages.rows, id: \.key) { AlbumCard(model: model, album: $0) }
-                MoreRows(model: model, pages: pages, read: albumPage)
+                MoreRows(model: model, pages: pages, read: page)
             }.padding(16)
         }
         .navigationTitle("アルバム")
         .inlineTitle()
         .albumRefresh(model)
-        .task(id: model.catalogSeq) { await model.reload(pages, albumPage) }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                OnDemandMenu(title: "アルバムの並べ替え", symbol: "arrow.up.arrow.down", id: "albumListOrder", isAlone: true) {
+                    AlbumListOrder.allCases.map { .choice($0.title, $0, in: $order) }
+                }
+            }
+        }
+        .task(id: Listing(order: order, seq: model.catalogSeq)) { await model.reload(pages, page) }
+    }
+
+    private func page(_ query: LibraryQuery, after last: AlbumSummary?, limit: Int64) async throws -> [AlbumSummary] {
+        try await query.albums(.init(after: last?.cursor, limit: limit, sort: order))
     }
 }
 

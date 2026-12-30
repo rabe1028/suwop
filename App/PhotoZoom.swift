@@ -10,7 +10,7 @@ extension View {
         modifier(PhotoViewerPresentation(request: request, model: model, sceneID: sceneID))
     }
 
-    func photoZoomSource(_ place: PhotoZoomPlace) -> some View {
+    func photoZoomSource(_ place: PhotoZoomPlace?) -> some View {
         modifier(PhotoZoomSource(place: place))
     }
 
@@ -68,12 +68,12 @@ private struct PhotoViewerPresentation: ViewModifier {
 }
 
 private struct PhotoZoomSource: ViewModifier {
-    let place: PhotoZoomPlace
+    let place: PhotoZoomPlace?
     @Environment(\.photoZoom) private var zoom
 
     func body(content: Content) -> some View {
         #if os(iOS)
-            if let zoom {
+            if let zoom, let place {
                 content.matchedTransitionSource(id: place, in: zoom)
             } else {
                 content

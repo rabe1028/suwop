@@ -4,19 +4,28 @@ import SwiftUI
 struct PhotoTileButton: View {
     let model: LibraryModel
     let tile: PhotoTile
+    let framing: PhotoFraming
     let selected: Bool
     let selecting: Bool
     var related = false
+    var sort = PhotoSort.newest
     var beginSelection: (() -> Void)?
     let tap: (PhotoTile) -> Void
 
     var body: some View {
         Button { tap(tile) } label: {
-            TileImage(photo: tile, model: model, selected: selected, selecting: selecting)
-                .accessibilityElement(children: .ignore)
+            TileImage(
+                photo: tile,
+                model: model,
+                framing: framing,
+                selected: selected,
+                selecting: selecting,
+                zoomPlace: framing == .whole ? zoomPlace : nil
+            )
+            .accessibilityElement(children: .ignore)
         }.buttonStyle(.plain)
-            .photoZoomSource(PhotoZoomPlace(photo: tile.id, related: related))
-            .accessibilityLabel(tile.spokenTitle)
+            .photoZoomSource(framing == .square ? zoomPlace : nil)
+            .accessibilityLabel(tile.spokenTitle(orderedBy: sort))
             .accessibilityIdentifier(
                 "\(related ? "related" : "photo")-\(tile.candidate?.assetID ?? tile.preview.key.assetID)"
             )
@@ -33,6 +42,10 @@ struct PhotoTileButton: View {
             } preview: {
                 TilePreview(model: model, tile: tile)
             }
+    }
+
+    private var zoomPlace: PhotoZoomPlace {
+        PhotoZoomPlace(photo: tile.id, related: related)
     }
 
     private func select() {
@@ -99,7 +112,8 @@ private struct TilePreview: View {
                     }
                 }
         } else {
-            TileImage(photo: tile, model: model, selected: false, selecting: false).frame(width: 240)
+            TileImage(photo: tile, model: model, framing: .current, selected: false, selecting: false)
+                .frame(width: 240)
         }
     }
 }
@@ -107,16 +121,20 @@ private struct TilePreview: View {
 struct TileImage: View {
     let photo: PhotoTile
     @ObservedObject var model: LibraryModel
+    let framing: PhotoFraming
     let selected: Bool
     let selecting: Bool
+    var zoomPlace: PhotoZoomPlace?
 
     var body: some View {
         TileContent(
             photo: photo,
             model: model,
+            framing: framing,
             selected: selected,
             selecting: selecting,
-            identifier: model.tileID(photo.preview),
+            zoomPlace: zoomPlace,
+            identifier: model.tileID(photo.preview, framing: framing),
             selectedProof: model.ordinarySelected.descriptor(for: photo.preview.key),
             pairProof: model.ordinaryLivePairImages.descriptor(for: photo.preview.key)
         )
@@ -140,8 +158,10 @@ struct UnavailablePhotoSymbol: View {
 private struct TileContent: View {
     let photo: PhotoTile
     let model: LibraryModel
+    let framing: PhotoFraming
     let selected: Bool
     let selecting: Bool
+    let zoomPlace: PhotoZoomPlace?
     let identifier: String
     let selectedProof: OrdinarySelectedPresentation?
     let pairProof: PairPresentation?
@@ -155,13 +175,35 @@ private struct TileContent: View {
         selectedProof != nil || pairProof != nil
     }
 
-    /// A raster cached for the current access stays visible while it is validated again.
+    private var isCurrent: Bool {
+        identifier == model.tileID(photo.preview, framing: framing)
+    }
+
+    /// A raster cached for the current access stays visible while it is validated again,
+    /// and one with the other framing while its replacement is read.
     private var raster: PlatformImage? {
-        guard identifier == model.tileID(photo.preview) else { return nil }
+        guard isCurrent else { return nil }
         if imageIdentifier == identifier {
             return image
         }
-        return model.cachedImage(photo.preview.key, identifier as NSString, model.thumbnails)
+        return cached(identifier) ?? cached(model.tileID(photo.preview, framing: framing.other))
+    }
+
+    private func cached(_ identifier: String) -> PlatformImage? {
+        model.cachedImage(photo.preview.key, identifier as NSString, model.thumbnails)
+    }
+
+    /// A photo opens from its own edges, so the space beside a whole one stays out of the transition.
+    private func picture(_ image: PlatformImage, in size: CGSize) -> some View {
+        platformImage(image).resizable().aspectRatio(contentMode: framing.contentMode)
+            .photoZoomSource(zoomPlace)
+            .frame(width: size.width, height: size.height)
+            .clipped()
+            .background {
+                if framing == .whole {
+                    Rectangle().fill(.background)
+                }
+            }
     }
 
     var body: some View {
@@ -175,9 +217,7 @@ private struct TileContent: View {
                         sceneID: sceneID,
                         kind: .thumbnail
                     ) { image in
-                        platformImage(image).resizable().scaledToFill().frame(
-                            width: geometry.size.width, height: geometry.size.height
-                        ).clipped()
+                        picture(image, in: geometry.size)
                     }
                 } else if let proof = pairProof, let sceneID {
                     OrdinaryLivePairRasterView(
@@ -186,17 +226,11 @@ private struct TileContent: View {
                         sceneID: sceneID,
                         kind: .thumbnail
                     ) { image in
-                        platformImage(image).resizable().scaledToFill().frame(
-                            width: geometry.size.width,
-                            height: geometry.size.height
-                        ).clipped()
+                        picture(image, in: geometry.size)
                             .accessibilityIdentifier("ordinaryLivePairThumbnail")
                     }
                 } else if let raster {
-                    platformImage(raster).resizable().scaledToFill().frame(
-                        width: geometry.size.width,
-                        height: geometry.size.height
-                    ).clipped()
+                    picture(raster, in: geometry.size)
                     #if os(macOS)
                         .preference(key: GalleryRasterReady.self, value: true)
                     #endif
@@ -212,27 +246,28 @@ private struct TileContent: View {
                 }
                 HStack(spacing: 4) {
                     if photo.badges & 1 != 0 {
-                        Image(systemName: "heart.fill")
+                        Image(systemName: "heart.fill").tileBadge(framing)
                     }
                     if photo.playback == .live {
-                        Image(systemName: "livephoto")
+                        Image(systemName: "livephoto").tileBadge(framing)
                     } else if photo.playback == .video {
-                        Image(systemName: "video.fill")
+                        Image(systemName: "video.fill").tileBadge(framing)
                     }
                     if photo.badges & 8 != 0 {
                         Text(verbatim: photo.badges & 32 != 0 ? "RAW+JPEG" : "RAW")
-                            .bold().lineLimit(1).minimumScaleFactor(0.6).layoutPriority(1)
+                            .bold().lineLimit(1).minimumScaleFactor(0.6).tileBadge(framing).layoutPriority(1)
                     }
                     if readOnly {
-                        Text("表示のみ")
+                        Text("表示のみ").tileBadge(framing)
                     }
                     Spacer()
                     if photo.presence == .both {
-                        Image(systemName: "checkmark.icloud.fill")
+                        Image(systemName: "checkmark.icloud.fill").tileBadge(framing)
                     }
                     if selecting {
                         Image(systemName: selected ? "checkmark.circle.fill" : "circle").font(.title3)
                             .foregroundStyle(selected ? Color.accentColor : .white)
+                            .tileBadge(framing)
                     }
                 }.font(.caption2).foregroundStyle(.white).shadow(color: .black, radius: 2).padding(6)
                 if selected {
@@ -248,9 +283,9 @@ private struct TileContent: View {
             .onDisappear { thumbnailObservation?(.tileRemoved(String(photo.id))) }
         #endif
             .task(id: identifier) {
-                guard !readOnly, identifier == model.tileID(photo.preview) else { return }
-                let loaded = try? await model.thumbnail(photo.preview)
-                if !Task.isCancelled, identifier == model.tileID(photo.preview) {
+                guard !readOnly, isCurrent else { return }
+                let loaded = try? await model.thumbnail(photo.preview, framing: framing)
+                if !Task.isCancelled, isCurrent {
                     imageIdentifier = identifier
                     image = loaded
                 }

@@ -79,13 +79,17 @@ struct TimelineCards: View {
             if years.last?.id == id {
                 years[years.count - 1].bands.append(band)
             } else {
-                years.append(Year(id: id, title: date?.formatted(.dateTime.year()) ?? "撮影日不明", bands: [band]))
+                years.append(Year(
+                    id: id,
+                    title: date?.formatted(.dateTime.year()) ?? window.spec.sort.unknownDate,
+                    bands: [band]
+                ))
             }
         }
     }
 
     private func title(_ section: DateSection) -> String {
-        guard let instant = section.start.instant else { return "撮影日不明" }
+        guard let instant = section.start.instant else { return window.spec.sort.unknownDate }
         let date = Date(timeIntervalSince1970: instant)
         return window.grouping == .years ? date.formatted(.dateTime.year()) : date.formatted(.dateTime.month(.wide))
     }

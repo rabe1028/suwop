@@ -93,7 +93,7 @@ import XCTest
         try await model.select([library.tile(1), library.tile(2)], selected: true)
         try await eventually { model.selection.photos == 2 }
 
-        model.show(LibraryBrowse(filter: .favorites))
+        model.show(LibraryBrowse(conditions: [.favorite]))
         try await eventually { model.selection.photos == 1 }
         model.show(LibraryBrowse(sort: .oldest))
         try await eventually { !model.gallerySelectionPending && model.view?.browser.sort == .oldest }
@@ -102,7 +102,7 @@ import XCTest
         XCTAssertTrue(kept.selected)
         XCTAssertFalse(dropped.selected)
 
-        model.show(LibraryBrowse(filter: .videos))
+        model.show(LibraryBrowse(conditions: [.kind(.videos)]))
         try await eventually { model.selection.photos == 0 }
         XCTAssertNil(model.errorMessage)
     }

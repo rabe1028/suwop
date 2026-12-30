@@ -5,13 +5,14 @@ import SwiftUI
     struct Month: Equatable {
         let first: Int
         let start: Cursor
+        let unknownDate: String
 
         static func == (one: Self, other: Self) -> Bool {
             one.first == other.first && one.start.id == other.start.id
         }
 
         var title: String {
-            guard let instant = start.instant else { return "撮影日不明" }
+            guard let instant = start.instant else { return unknownDate }
             return Date(timeIntervalSince1970: instant).formatted(.dateTime.year().month())
         }
 
@@ -36,7 +37,7 @@ import SwiftUI
         var first = 0
         months = sections.map { section in
             defer { first += Int(section.count) }
-            return Month(first: first, start: section.start)
+            return Month(first: first, start: section.start, unknownDate: window.spec.sort.unknownDate)
         }
     }
 
@@ -67,6 +68,10 @@ extension Date {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var timelineRest: Duration = .seconds(1.5)
+}
+
 struct TimelineScrubber: View {
     private struct Contents: Equatable {
         let shown: Bool
@@ -90,6 +95,7 @@ struct TimelineScrubber: View {
     let lastRow: Int
     let moving: Bool
     let scroll: (Target) -> Void
+    @Environment(\.timelineRest) private var rest
     @State private var months = TimelineMonths()
     @State private var shown = false
     @GestureState private var hold: Hold?
@@ -139,7 +145,7 @@ struct TimelineScrubber: View {
             if moving || hold != nil {
                 shown = true
             } else {
-                try? await Task.sleep(for: .seconds(1.5))
+                try? await Task.sleep(for: rest)
                 if !Task.isCancelled {
                     shown = false
                 }

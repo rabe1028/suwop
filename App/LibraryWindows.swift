@@ -131,11 +131,12 @@ extension LibraryModel {
         let previous = libraryBrowse
         guard next != previous else { return }
         libraryBrowse = next
+        browseSettings.map(next.remember)
         if previous.grouping != next.grouping {
             openGallery(next.grouping)
         }
         browse(next.options)
-        if !next.showsSamePhotos(as: previous), selection.photos > 0 || gallerySelectionPending {
+        if next.unordered != previous.unordered, selection.photos > 0 || gallerySelectionPending {
             keepSelection(shownBy: next.options)
         }
     }

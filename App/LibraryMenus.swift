@@ -4,7 +4,9 @@ import SwiftUI
 struct LibraryFilterMenu: View {
     let model: LibraryModel
     let destinations: [GalleryStorageChoice]
+    let kinds: KindCounts
     @Binding var browse: LibraryBrowse
+    @Binding var choosesConditions: Bool
 
     var body: some View {
         OnDemandMenu(
@@ -13,11 +15,27 @@ struct LibraryFilterMenu: View {
             id: "galleryFilter"
         ) {
             [
-                .section(PhotoFilter.allCases.map { .choice($0.title, symbol: $0.symbol, $0, in: $browse.filter) }),
-                .menu("保存先", symbol: "externaldrive", storage),
-                .menu("原本の照合状態", symbol: "checkmark.seal", originalMatch),
+                .section([everything] + conditions.states([.favorite, .edited, .withoutAlbum])),
+                .section(conditions.kinds),
+                .section([
+                    conditions.ratings,
+                    .menu("保存先", symbol: "externaldrive", storage),
+                    .menu("原本の照合状態", symbol: "checkmark.seal", originalMatch),
+                    .action("条件を選ぶ…", symbol: "line.3.horizontal.decrease", id: "chooseConditions") {
+                        choosesConditions = true
+                    },
+                ]),
+                .section([.toggle("スクリーンショットを隠す", $browse.hidesScreenshots)]),
             ]
         }
+    }
+
+    private var conditions: ConditionEntries {
+        ConditionEntries(counts: kinds, conditions: $browse.conditions)
+    }
+
+    private var everything: MenuEntry {
+        .choice("すべて", symbol: "photo.on.rectangle", selected: !browse.isFiltered) { browse = browse.unfiltered }
     }
 
     private var storage: [MenuEntry] {
@@ -48,6 +66,7 @@ struct LibraryOptionsMenu: View {
     @Binding var sheet: GallerySheet?
     @Binding var confirmsIndexing: Bool
     @AppStorage("galleryDensity") private var density = 3
+    @AppStorage(PhotoFraming.setting) private var framing = PhotoFraming.square
     @AppStorage("autoIndexApple") private var indexes = true
     @AppStorage("autoIndexCloud") private var downloads = false
 
@@ -78,6 +97,11 @@ struct LibraryOptionsMenu: View {
                     .choice("標準", 3, in: $density),
                     .choice("多く表示", 5, in: $density),
                 ]),
+                .menu(
+                    "写真の収め方",
+                    symbol: "aspectratio",
+                    PhotoFraming.allCases.map { .choice($0.title, $0, in: $framing) }
+                ),
             ]),
             .section([
                 .action("ファイルを取り込む…", symbol: "square.and.arrow.down", isEnabled: offer.isIdle) { sheet = .importFiles

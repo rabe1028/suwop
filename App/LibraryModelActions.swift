@@ -376,6 +376,9 @@ extension LibraryModel {
     /// A clean launch needs no intermediate empty gallery. Check readiness
     /// before joining initialization to the otherwise deferred refresh.
     func beginEvent(_ event: [String: JSONValue], runtime: RustRuntime) async throws -> [EffectRequest] {
+        if event["type"]?.string == "initialize" {
+            try await browseAsRemembered(runtime)
+        }
         let requests = try await runtime.update(.object(event))
         guard event["type"]?.string == "initialize", requests.isEmpty, view == nil,
               deferredRefreshes.library else { return requests }

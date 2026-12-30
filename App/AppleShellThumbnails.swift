@@ -6,7 +6,8 @@ extension AppleShell {
         _ key: AssetKey,
         immich: ImmichConnection?,
         amazonConnection: AmazonConnection? = nil,
-        preview: Bool = false
+        preview: Bool = false,
+        framing: PhotoFraming = .square
     ) async throws -> PlatformImage {
         let context = beginWorkflow()
         let revision = try await ordinaryContent.validate(keys: [key], context: context)
@@ -14,7 +15,7 @@ extension AppleShell {
             let image = try await embeddingAppleStore(scope: key.scope).thumbnail(
                 key,
                 edge: preview ? 2048 : 360,
-                preview: preview
+                preview: preview || framing == .whole
             )
             _ = try await ordinaryContent.validate(keys: [key], context: context, expectedRevision: revision)
             return image

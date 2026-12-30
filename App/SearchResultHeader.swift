@@ -15,6 +15,7 @@ struct SearchResultHeader: View {
     let openRelated: (PhotoTile) -> Void
     let openAlbum: (AlbumKey) -> Void
     let openAnalysis: () -> Void
+    @AppStorage(PhotoFraming.setting) private var framing = PhotoFraming.square
     @State private var expanded = false
     @State private var firstRow: CGFloat = 0
 
@@ -109,6 +110,7 @@ struct SearchResultHeader: View {
                     PhotoTileButton(
                         model: model,
                         tile: tile,
+                        framing: framing,
                         selected: tile.selected,
                         selecting: selecting,
                         related: true,

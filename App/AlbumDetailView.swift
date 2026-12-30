@@ -6,6 +6,7 @@ struct AlbumDetailView: View {
     let key: AlbumKey
     var collection: StoredCollection?
     @State private var value: AlbumSummary?
+    @State private var found: StoredCollection?
     @State private var viewer: ViewerRequest?
     @State private var navigation = GalleryNavigation()
     @State private var sceneID = UUID().uuidString
@@ -15,18 +16,28 @@ struct AlbumDetailView: View {
     @State private var renaming = false
     @State private var deleting = false
     @State private var title = ""
+    @State private var browse = AlbumBrowse()
+    @State private var photos: PhotoWindow?
+    @State private var kinds = KindCounts()
+
+    private var node: StoredCollection? {
+        found ?? collection
+    }
 
     var body: some View {
         content
             .navigationTitle(value?.title ?? "アルバム")
-            .navigationSubtitle(value.map { "\(key.provider.title)・\($0.visibleCount.formatted()) 枚" } ?? "")
+            .navigationSubtitle(subtitle)
             .toolbar { toolbar }
             .safeAreaBar(edge: .bottom) { bar }
             .tabBarHidden(selecting)
+            .modifier(AlbumSearch(query: $browse.query))
+            .modifier(KindCounting(model: model, counts: kinds, spec: browse.options(in: key)))
             .photoViewer($viewer, model: model, sceneID: sceneID)
             .task(id: model.catalogSeq) {
                 await model.reading { value = try await $0.albums(.init(key: key, limit: 1)).first }
             }
+            .task(id: model.catalogSeq) { await model.reading { found = try await $0.collection(key) } }
             .task(id: model.catalogSeq) { await model.forgetStale(from: $selected, adding: false, album: key) }
             .sheet(item: $sheet) { sheet in
                 Group {
@@ -34,6 +45,7 @@ struct AlbumDetailView: View {
                     case .adding: AlbumPhotoPicker(model: model, key: key)
                     case .ordering: AlbumOrderingView(model: model, key: key)
                     case .moving: CollectionMoveView(model: model, key: key)
+                    case .conditions: AlbumConditionsView(model: model, key: key, total: total, browse: $browse)
                     }
                 }.libraryErrorAlert(model)
             }
@@ -47,6 +59,16 @@ struct AlbumDetailView: View {
             } message: { Text("写真はライブラリに残ります。") }
     }
 
+    private var total: Int64? {
+        photos?.layout?.total
+    }
+
+    private var subtitle: String {
+        guard let value else { return "" }
+        let count = browse.isNarrowed ? total : value.visibleCount
+        return count.map { "\(key.provider.title)・\($0.formatted()) 枚" } ?? key.provider.title
+    }
+
     @ViewBuilder private var content: some View {
         if let value, value.visibleCount > 0 {
             AlbumGrid(
@@ -55,12 +77,18 @@ struct AlbumDetailView: View {
                 candidates: false,
                 selecting: selecting,
                 selected: $selected,
-                navigation: navigation
-            ) { tile in
-                viewer = ViewerRequest(
-                    key: tile.candidate ?? tile.preview.key, tile: tile, source: .album(key), navigation: navigation
-                )
-            }
+                navigation: navigation,
+                browse: browse,
+                show: { photos = $0 },
+                open: { tile in
+                    viewer = ViewerRequest(
+                        key: tile.candidate ?? tile.preview.key,
+                        tile: tile,
+                        source: .matching(browse.options(in: key)),
+                        navigation: navigation
+                    )
+                }
+            )
         } else if value != nil {
             ContentUnavailableView {
                 Label("写真がありません", systemImage: "rectangle.stack")
@@ -90,6 +118,8 @@ struct AlbumDetailView: View {
             }
             if selecting {
                 removal
+            } else if !browse.conditions.isEmpty {
+                ConditionBar(chips: ConditionChip.chips(of: $browse.conditions)) { browse.conditions = [] }
             }
         }
     }
@@ -114,8 +144,17 @@ struct AlbumDetailView: View {
                     selected.removeAll()
                 }.disabled(!value.permissions.remove || model.isBusy || value.visibleCount == 0)
             }
+            if value.visibleCount > 0 {
+                ToolbarItem(placement: .primaryAction) {
+                    AlbumFilterMenu(kinds: kinds, browse: $browse, choosesConditions: choosesConditions)
+                }
+            }
             ToolbarItem(placement: .primaryAction) { actions(value) }
         }
+    }
+
+    private var choosesConditions: Binding<Bool> {
+        Binding { sheet == .conditions } set: { sheet = $0 ? .conditions : nil }
     }
 
     private func actions(_ value: AlbumSummary) -> some View {
@@ -125,14 +164,10 @@ struct AlbumDetailView: View {
                 title = value.title
                 renaming = true
             }.disabled(!value.permissions.rename)
-            if let collection {
-                if collection.abilities.contains(.reorderPhotos) {
-                    Button("写真の順序を変更", systemImage: "arrow.up.arrow.down") { sheet = .ordering }
-                }
-                if collection.abilities.contains(.move) {
-                    Button("フォルダーへ移動", systemImage: "folder") { sheet = .moving }
-                }
-                CollectionCapabilitiesView(model: model, node: collection)
+            if let node {
+                AlbumArrangement(model: model, node: node, order: { sheet = .ordering }, move: { sheet = .moving })
+                    .disabled(!value.fullAccess)
+                AlbumOrigin(node: node)
             }
             Divider()
             Button("アルバムを削除", systemImage: "trash", role: .destructive) { deleting = true }
@@ -142,7 +177,7 @@ struct AlbumDetailView: View {
 }
 
 private enum AlbumSheet: Identifiable {
-    case adding, ordering, moving
+    case adding, ordering, moving, conditions
 
     var id: Self {
         self

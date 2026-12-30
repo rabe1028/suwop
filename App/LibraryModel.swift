@@ -10,6 +10,7 @@ import SwiftUI
     @Published var catalogSeq: Int64 = -1
     @Published var gallery: PhotoWindow?
     @Published var libraryBrowse = LibraryBrowse()
+    var browseSettings: UserDefaults?
     @Published var selection = SelectionCounts(assets: 0, photos: 0)
     @Published var libraryInfo: LibraryInfo?
     @Published var transferTargets: [TransferTarget] = []
@@ -83,7 +84,8 @@ import SwiftUI
     var makeOperationID: @MainActor () -> String = { UUID().uuidString }
     var beforeAppleChange: (@MainActor () throws -> Void)?
     var beforeGallerySelection: (@MainActor () throws -> Void)?
-    var fetchThumbnail: @MainActor (LibraryModel, AssetKey, Bool) async throws -> PlatformImage = loadShellThumbnail
+    var fetchThumbnail: @MainActor (LibraryModel, AssetKey, Bool, PhotoFraming) async throws
+        -> PlatformImage = loadShellThumbnail
     var validateImageRevision: @MainActor (LibraryModel, AssetKey, ContentPresentationContext?, String?) async throws
         -> String? = validateShellImageRevision
     var cachedImage: @MainActor (AssetKey, NSString, NSCache<NSString, PlatformImage>) -> PlatformImage? = cachedRaster
@@ -96,7 +98,7 @@ import SwiftUI
             started = true
             cachedImage = { key, _, _ in images[key] }
             validateImageRevision = { _, _, _, revision in revision }
-            fetchThumbnail = { _, key, _ in
+            fetchThumbnail = { _, key, _, _ in
                 guard let image = images[key] else { throw CancellationError() }
                 return image
             }
@@ -116,7 +118,7 @@ import SwiftUI
             semanticSearch?.library = self
             self.executeEffect = { operation, _ in try await executeEffect(operation) }
             if let thumbnailEffect {
-                fetchThumbnail = { _, key, preview in try await thumbnailEffect(key, preview) }
+                fetchThumbnail = { _, key, preview, _ in try await thumbnailEffect(key, preview) }
             }
             validateImageRevision = { _, key, _, revision in
                 try await runtime.ordinaryContentRevision(
@@ -145,7 +147,7 @@ import SwiftUI
             shell.runtime = runtime
             appleAuthorization = initialAppleAuthorization
             if let thumbnailEffect {
-                fetchThumbnail = { _, key, preview in try await thumbnailEffect(key, preview) }
+                fetchThumbnail = { _, key, preview, _ in try await thumbnailEffect(key, preview) }
             }
             let sessionExecute = sessionExecuteEffect ?? executeEffect
             let sessionExecutor: AppleShell.SessionExecutor = { _, operation, context in
@@ -181,6 +183,7 @@ import SwiftUI
             nativeShell.runtime = runtime
             shell = nativeShell
             semanticSearch = .connected(to: nativeShell, library: self)
+            rememberBrowsing(in: .standard)
             installEffectExecutor { operation, context in
                 try await nativeShell.execute(operation, context: context)
             }

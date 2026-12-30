@@ -87,15 +87,28 @@ private extension LibraryQuery {
 }
 
 struct AlbumGrid: View {
+    private struct Shown: Hashable {
+        let query: ObjectIdentifier?
+        let browse: AlbumBrowse
+    }
+
     @ObservedObject var model: LibraryModel
     let key: AlbumKey
     let candidates: Bool
     let selecting: Bool
     @Binding var selected: Set<AssetKey>
     var navigation: GalleryNavigation?
+    var browse = AlbumBrowse()
+    var show: (PhotoWindow) -> Void = { _ in }
     let open: (PhotoTile) -> Void
     @State private var photos = ListedPhotos()
     @State private var memberReads = OrderedReads()
+
+    private var spec: BrowserOptions {
+        candidates
+            ? BrowserOptions(filter: .all, query: "", sort: .newest, source: .albumCandidates(key))
+            : browse.options(in: key)
+    }
 
     private func isSelected(_ tile: PhotoTile) -> Bool {
         selected.contains(tile.candidate ?? tile.preview.key)
@@ -164,15 +177,17 @@ struct AlbumGrid: View {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .task(id: model.query.map(ObjectIdentifier.init)) {
-            await photos.follow(model, spec: BrowserOptions(
-                filter: .all,
-                query: "",
-                sort: .newest,
-                source: candidates ? .albumCandidates(key) : .album(key)
-            ))
+        .task(id: Shown(query: model.query.map(ObjectIdentifier.init), browse: browse)) {
+            await photos.follow(model, spec: spec)
+            if !Task.isCancelled, let window = photos.window {
+                show(window)
+            }
         }
         .onChange(of: selecting) { _, _ in memberReads.cancel() }
+        .onChange(of: browse.unordered) { _, _ in
+            memberReads.cancel()
+            selected.removeAll()
+        }
         .onDisappear { memberReads.cancel() }
     }
 }

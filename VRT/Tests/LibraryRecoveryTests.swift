@@ -8,7 +8,7 @@ import XCTest
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let model = try await fixture.start()
         try await eventually { model.settled && model.gallery?.layout?.total == 1 }
-        model.show(LibraryBrowse(filter: .favorites, sort: .oldest))
+        model.show(LibraryBrowse(conditions: [.favorite], sort: .oldest))
         try await eventually { model.gallery?.layout?.total == 0 }
 
         try await fixture.runtime.retireBridgeForTesting()
@@ -19,9 +19,9 @@ import XCTest
             await model.recoverRuntime(after: 1, error: error)
         }
         try await eventually { model.runtimeRecovery == .idle && model.settled }
-        XCTAssertEqual(model.libraryBrowse.filter, .favorites)
-        try await eventually { model.view?.browser.filter == .favorites && model.view?.browser.sort == .oldest }
-        try await eventually { model.gallery?.spec.filter == .favorites && model.gallery?.layout?.total == 0 }
+        XCTAssertEqual(model.libraryBrowse.conditions, [.favorite])
+        try await eventually { model.view?.browser.conditions?.favorite == true && model.view?.browser.sort == .oldest }
+        try await eventually { model.gallery?.spec.conditions?.favorite == true && model.gallery?.layout?.total == 0 }
     }
 
     func testStorageFilterWaitsWhileTheStorageIsOutOfReach() async throws {
@@ -31,7 +31,7 @@ import XCTest
         try await eventually { model.settled && model.gallery?.layout?.total == 1 }
         let apple = GalleryDestinationKey(provider: .apple, scope: "foreground-generated")
         XCTAssertEqual(model.libraryInfo?.destinations.map(\.key), [apple])
-        model.show(LibraryBrowse(filter: .favorites, destination: apple))
+        model.show(LibraryBrowse(conditions: [.favorite], destination: apple))
         try await eventually { model.gallery?.spec.destination == apple }
 
         fixture.holdScan = true
@@ -57,9 +57,11 @@ import XCTest
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let model = try await fixture.start()
         try await eventually { model.settled && model.gallery?.layout?.total == 1 }
-        model.show(LibraryBrowse(filter: .videos, destination: .init(provider: .immich, scope: "gone")))
-        try await eventually { model.settled && model.libraryBrowse == LibraryBrowse(filter: .videos) }
-        try await eventually { model.gallery?.spec.destination == nil && model.gallery?.spec.filter == .videos }
+        model.show(LibraryBrowse(conditions: [.kind(.videos)], destination: .init(provider: .immich, scope: "gone")))
+        try await eventually { model.settled && model.libraryBrowse == LibraryBrowse(conditions: [.kind(.videos)]) }
+        try await eventually {
+            model.gallery?.spec.destination == nil && model.gallery?.spec.conditions?.kinds == [.videos]
+        }
     }
 
     func testAlbumsThatCannotBeReadDoNotInterruptASearch() async throws {

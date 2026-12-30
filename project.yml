@@ -207,6 +207,9 @@ targets:
       - path: VRT/Host/ImmichLockedFixtureData.swift
       - path: VRT/Host/ImmichLockedFixtureServer.swift
       - path: VRT/Host/ImmichLockedPhotoFixture.swift
+      - path: VRT/Tests/AdditionDateTests.swift
+      - path: VRT/Tests/AlbumBrowseTests.swift
+      - path: VRT/Tests/AlbumCollectionTests.swift
       - path: VRT/Tests/AlbumSelectionTests.swift
       - path: VRT/Tests/AmazonConnectionQueueTests.swift
       - path: VRT/Tests/AppleMediaTraitsTests.swift
@@ -226,6 +229,8 @@ targets:
       - path: VRT/Tests/ImmichThumbnailIdentityTests.swift
       - path: VRT/Tests/InterruptedDragTests.swift
       - path: VRT/Tests/IsolatedHostFixtureTestCase.swift
+      - path: VRT/Tests/LibraryBrowseTests.swift
+      - path: VRT/Tests/LibraryPreferenceTests.swift
       - path: VRT/Tests/LibraryPresentationContextTests.swift
       - path: VRT/Tests/LibraryReadinessTests.swift
       - path: VRT/Tests/LibraryRecoveryTests.swift
@@ -236,6 +241,8 @@ targets:
       - path: VRT/Tests/OffscreenWindow.swift
       - path: VRT/Tests/OrdinaryLivePairPlaybackJoinTests.swift
       - path: VRT/Tests/OrganizationPresentationTests.swift
+      - path: VRT/Tests/PhotoConditionTests.swift
+      - path: VRT/Tests/PhotoFramingTests.swift
       - path: VRT/Tests/PhotoSearchTests.swift
       - path: VRT/Tests/PrivateMediaAllocationLedgerTests.swift
       - path: VRT/Tests/PrivateMediaCapturedDrainTests.swift
@@ -255,6 +262,7 @@ targets:
       - path: VRT/Tests/SemanticSearchLifecycleTests.swift
       - path: VRT/Tests/SemanticSearchSchedulingTests.swift
       - path: VRT/Tests/StagedRasterAuthorityTests.swift
+      - path: VRT/Tests/SuggestionReadTests.swift
       - path: VRT/Tests/TimelineMonthsTests.swift
       - path: VRT/Tests/TransferSubmissionTests.swift
       - path: VRT/Tests/ViewerPhotosTests.swift

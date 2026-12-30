@@ -45,6 +45,7 @@ struct WindowedPhotoGrid<Header: View>: View {
     /// Gets a way to bring one of its own rows of photos into sight, counted from the top of the header.
     @ViewBuilder let header: (PhotoGridMetrics, _ show: @escaping (CGFloat) -> Void) -> Header
     @AppStorage("galleryDensity") private var density = 3
+    @AppStorage(PhotoFraming.setting) private var framing = PhotoFraming.square
     @State private var reached: Reached?
     @State private var headerHeight: CGFloat = 0
     @State private var position = ScrollPosition(edge: .top)
@@ -177,7 +178,7 @@ struct WindowedPhotoGrid<Header: View>: View {
     @ViewBuilder private func line(_ row: Int, edge: CGFloat) -> some View {
         if let band = window.band(at: row), row == band.id {
             if window.grouping != .all {
-                PhotoDayHeader(section: band.section, selecting: selecting) { selectDay(band) }
+                PhotoDayHeader(section: band.section, sort: window.spec.sort, selecting: selecting) { selectDay(band) }
             }
         } else {
             HStack(spacing: PhotoGridMetrics.spacing) {
@@ -186,8 +187,10 @@ struct WindowedPhotoGrid<Header: View>: View {
                         PhotoTileButton(
                             model: model,
                             tile: tile,
+                            framing: framing,
                             selected: isSelected(tile),
                             selecting: selecting,
+                            sort: window.spec.sort,
                             beginSelection: beginSelection,
                             tap: tap
                         ).frame(width: edge, height: edge)
@@ -409,6 +412,7 @@ private struct RowPlace: View {
 
 private struct PhotoDayHeader: View {
     let section: DateSection
+    let sort: PhotoSort
     let selecting: Bool
     let selectDay: () -> Void
 
@@ -426,7 +430,7 @@ private struct PhotoDayHeader: View {
     }
 
     private var title: String {
-        guard let instant = section.start.instant else { return "撮影日不明" }
+        guard let instant = section.start.instant else { return sort.unknownDate }
         return Date(timeIntervalSince1970: instant).formatted(.dateTime.year().month().day().weekday())
     }
 }
@@ -442,6 +446,12 @@ struct GalleryEmptyResults: View {
             } actions: {
                 if window == model.gallery, model.libraryBrowse.isFiltered {
                     Button("絞り込みを解除") { model.show(model.libraryBrowse.unfiltered) }
+                } else if window == model.gallery, model.libraryBrowse.hidesScreenshots {
+                    Button("スクリーンショットを表示") {
+                        var next = model.libraryBrowse
+                        next.hidesScreenshots = false
+                        model.show(next)
+                    }
                 }
             }
         }

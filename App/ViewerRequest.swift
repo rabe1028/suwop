@@ -6,10 +6,6 @@ struct ViewerRequest: Identifiable {
         case matching(BrowserOptions)
         case listed([PhotoTile])
         case review
-
-        static func album(_ key: AlbumKey) -> Self {
-            .matching(.init(filter: .all, query: "", sort: .newest, source: .album(key)))
-        }
     }
 
     let key: AssetKey
