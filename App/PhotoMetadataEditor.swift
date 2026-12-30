@@ -16,6 +16,7 @@ struct PhotoMetadataEditor: View {
     @State private var descriptionText = ""
     @State private var submitting = false
     @State private var showMap = false
+    @Environment(\.colorScheme) private var colorScheme
     @State private var failure: String?
 
     init(
@@ -80,11 +81,11 @@ struct PhotoMetadataEditor: View {
                     MetadataLocationPicker(selected: { lat, lon in
                         latitude = String(lat)
                         longitude = String(lon)
-                    }, searchPlaces: placeSearch)
+                    }, searchPlaces: placeSearch).preferredColorScheme(colorScheme)
                 }
                 .onChange(of: model.thumbnailGeneration) {
-                    let visible = Set(model.detail?.members.map(\.key) ?? [])
-                    if target.keys.contains(where: { !visible.contains($0) }) {
+                    let keys = Set(target.keys)
+                    if model.details.first(where: { keys.isSubset(of: $0.members.map(\.key)) }) == nil {
                         descriptionText = ""
                         localDate = ""
                         latitude = ""

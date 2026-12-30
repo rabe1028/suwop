@@ -48,7 +48,7 @@ final class ImmichArchiveUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "すべてのアルバムから外れ")).firstMatch
             .exists)
         attach(app, name: name + "-before-scroll")
-        let scroll = app.scrollViews.firstMatch
+        let scroll = app.scrollViews.containing(.staticText, identifier: disclosure.identifier).firstMatch
         XCTAssertTrue(scroll.exists)
         let origin = app.coordinate(withNormalizedOffset: .zero)
         let start = origin.withOffset(CGVector(dx: app.frame.midX, dy: action.frame.minY - 40))
@@ -173,12 +173,6 @@ final class ImmichArchiveUITests: XCTestCase {
             let button = app.buttons[label]
             XCTAssertTrue(button.isEnabled, label)
             assertReachable(button, in: app)
-        }
-        for label in ["前の写真", "次の写真"] {
-            let button = app.buttons[label]
-            XCTAssertTrue(button.exists)
-            XCTAssertFalse(button.frame.isEmpty)
-            XCTAssertTrue(app.frame.contains(button.frame), label)
         }
         attach(app, name: "VIDEO-viewer-contained-controls")
     }

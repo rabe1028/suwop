@@ -88,6 +88,27 @@ fn capture_dates_keep_subseconds_in_both_directions() -> Result<(), String> {
     assert_eq!(date_string(f64::NAN), "");
     Ok(())
 }
+
+#[test]
+fn moving_a_photo_on_the_map_alone_makes_another_revision() -> Result<(), String> {
+    let revision = |latitude: Value, longitude: Value| {
+        let mut json = asset_json();
+        json["exifInfo"] = json!({"latitude": latitude, "longitude": longitude});
+        let asset: Asset = serde_json::from_value(json).map_err(|e| e.to_string())?;
+        Ok::<_, String>(asset.record("scope", None, Some(&[])).revision)
+    };
+    let here = revision(json!(35.0), json!(139.0))?;
+    assert_eq!(here, revision(json!(35.0), json!(139.0))?);
+    for elsewhere in [
+        revision(json!(35.000_001), json!(139.0))?,
+        revision(json!(35.0), json!(139.000_001))?,
+        revision(Value::Null, Value::Null)?,
+    ] {
+        assert_ne!(here, elsewhere);
+    }
+    Ok(())
+}
+
 fn scan(
     version: Version,
     pages: Vec<Value>,
@@ -136,6 +157,7 @@ fn scan_with_motion(
     let mut effects = core.process_event(Event::Refresh {
         permission: false,
         now: 10.0,
+        time_zone: None,
     });
     let mut peak = 0;
     let mut saw_partial = false;
@@ -273,6 +295,7 @@ fn v3_cursor_contract_requests_all_stack_members_and_sidecar_inventory() -> Resu
     assert_eq!(view.state.snapshots[1].assets.len(), 1);
     let body = seen[0].body.as_ref().ok_or("missing request body")?;
     assert_eq!(body["withStacked"], true);
+    assert_eq!(body["withPeople"], true);
     assert_eq!(
         body["filter"]["visibility"]["in"],
         json!(["timeline", "archive"])

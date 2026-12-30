@@ -16,6 +16,7 @@ use suwop_core::{
         TransferPhase,
     },
     immich::{HttpResponse, Session, Version},
+    metadata::{AssetMetadata, AssetMetadataEntry, AssetPerson},
     protection::PersistentProtectedEntry,
     workflow::HashResult,
 };
@@ -74,6 +75,7 @@ struct Shell {
     reconciliation: Option<Value>,
     /// Native facts returned by the fake Immich inventory.
     remote_listing: Vec<Value>,
+    remote_details: Option<Value>,
     pages: std::collections::VecDeque<Value>,
 }
 impl Shell {
@@ -128,6 +130,7 @@ impl Shell {
             observe_write: None,
             reconciliation: None,
             remote_listing: Vec::new(),
+            remote_details: None,
             pages: std::collections::VecDeque::new(),
         }
     }
@@ -292,6 +295,8 @@ impl Shell {
             } else {
                 json!([])
             }
+        } else if request.url.ends_with("/sync/full-sync") {
+            self.pages.pop_front().unwrap_or_else(|| json!([]))
         } else if request.url.ends_with("/search/metadata") {
             self.pages.pop_front().unwrap_or_else(
                 || json!({"assets":{"items":self.remote_listing,"nextCursor":null}}),
@@ -315,7 +320,9 @@ impl Shell {
             if matches!(self.upload_fault, UploadFault::Read) {
                 return Err("read failed".into());
             }
-            self.remote_asset()
+            self.remote_details
+                .clone()
+                .unwrap_or_else(|| self.remote_asset())
         };
         serde_json::to_value(HttpResponse {
             status: 200,
@@ -466,7 +473,9 @@ fn core_from_state(state: CatalogFixture) -> TestCore {
     core_connected_to(state, "immich")
 }
 fn core_connected_to(state: CatalogFixture, scope: &str) -> TestCore {
-    let session = test_session(scope);
+    core_with_session(state, test_session(scope))
+}
+fn core_with_session(state: CatalogFixture, session: Session) -> TestCore {
     TestCore::new_with(
         TestApp,
         suwop_core::app::TestLibrary {
@@ -1015,6 +1024,7 @@ fn failed_intent_save_never_issues_post_or_leaks_into_an_unrelated_save() -> Res
         Event::Refresh {
             permission: false,
             now: 30.0,
+            time_zone: None,
         },
     )?;
     assert!(
@@ -1122,6 +1132,7 @@ fn failed_pre_put_save_keeps_pending_phase_through_refresh_and_explicit_retry() 
             Event::Refresh {
                 permission: true,
                 now: 25.0,
+                time_zone: None,
             },
         )?;
         assert!(first.view().error.is_none(), "{:?}", first.view().error);
@@ -1221,6 +1232,7 @@ fn favorite_updates_the_native_library_and_persists_without_deleting() -> Result
         Event::Refresh {
             permission: false,
             now: 10.0,
+            time_zone: None,
         },
     )?;
     let keys = shell.source.assets.iter().map(|a| a.key.clone()).collect();
@@ -1255,6 +1267,7 @@ fn pending_apple_authorization_keeps_saved_records_and_refreshes_remote() -> Res
         Event::Refresh {
             permission: false,
             now: 10.0,
+            time_zone: None,
         },
     )?;
     let view = core.view();
@@ -1294,6 +1307,7 @@ fn pending_apple_authorization_keeps_saved_records_and_refreshes_remote() -> Res
         Event::Refresh {
             permission: false,
             now: 11.0,
+            time_zone: None,
         },
     )?;
     assert_eq!(core.view().error.as_deref(), Some("permission denied"));
@@ -1304,6 +1318,7 @@ fn pending_apple_authorization_keeps_saved_records_and_refreshes_remote() -> Res
         Event::Refresh {
             permission: false,
             now: 12.0,
+            time_zone: None,
         },
     )?;
     assert_eq!(core.view().error, None);
@@ -1383,6 +1398,7 @@ fn apple_history_signal_keeps_verified_rows_until_fallback_or_revocation() -> Re
     let refresh = || Event::Refresh {
         permission: false,
         now: 10.0,
+        time_zone: None,
     };
     let key = shell.source.assets[0].key.clone();
     let signal = || {
@@ -1484,6 +1500,7 @@ fn apple_history_fast_path_only_commits_after_close() -> Result<(), String> {
     let refresh = || Event::Refresh {
         permission: false,
         now: 10.0,
+        time_zone: None,
     };
     let key = shell.source.assets[0].key.clone();
     let token = || {
@@ -1577,6 +1594,7 @@ fn apple_stream_rejects_oversize_and_non_progressing_batches() -> Result<(), Str
         let mut open = core.process_event(Event::Refresh {
             permission: false,
             now: 10.0,
+            time_zone: None,
         });
         let [Effect::Io(request)] = open.as_slice() else {
             return Err("missing open".into());
@@ -1616,6 +1634,7 @@ fn apple_stream_shows_seen_assets_and_closes_before_granting_access() -> Result<
         let mut effects = core.process_event(Event::Refresh {
             permission: false,
             now: 10.0,
+            time_zone: None,
         });
         let [Effect::Io(scan)] = effects.as_mut_slice() else {
             return Err("missing Apple preview scan".into());
@@ -1713,6 +1732,7 @@ fn single_page_scan_or_open_failure_do_not_retry() -> Result<(), String> {
         let mut effects = core.process_event(Event::Refresh {
             permission: true,
             now: 10.0,
+            time_zone: None,
         });
         let [Effect::Io(preview)] = effects.as_mut_slice() else {
             return Err("missing Apple preview scan".into());
@@ -1761,6 +1781,7 @@ fn favorite_checks_all_scopes_before_any_mutation() -> Result<(), String> {
         Event::Refresh {
             permission: false,
             now: 10.0,
+            time_zone: None,
         },
     )?;
     let mut missing = shell.source.assets[0].key.clone();
@@ -2443,6 +2464,7 @@ fn failed_reconciliation_promotion_rolls_back_before_metadata_or_unrelated_save(
         Event::Refresh {
             permission: false,
             now: 40.0,
+            time_zone: None,
         },
     )?;
     let state = shell.journal.as_ref().ok_or("no journal")?;
@@ -2630,6 +2652,7 @@ fn immich_to_apple_copied(shell: &mut Shell) -> Result<TestCore, String> {
         Event::Refresh {
             permission: false,
             now: 10.0,
+            time_zone: None,
         },
     )?;
     let key = core
@@ -3102,6 +3125,43 @@ mod catalog_refresh {
     }
 
     #[test]
+    fn refresh_groups_photos_by_the_days_of_the_device() -> Test {
+        use suwop_core::query::{DateSections, Grouping};
+        let mut library = TestLibrary::new()?;
+        let mut shell = Shell::new();
+        // 08:30 on 1 June in Tokyo.
+        shell.source.assets[0].captured_at = Some(1_780_270_200.);
+        for (zone, day) in [
+            (None, 20_260_531),
+            (Some("Asia/Tokyo"), 20_260_601),
+            (Some("Unknown/Zone"), 20_260_601),
+            (None, 20_260_601),
+        ] {
+            library.run(
+                Event::Refresh {
+                    permission: false,
+                    now: 10.,
+                    time_zone: zone.map(Into::into),
+                },
+                |op, _| shell.handle(op).map_err(Into::into),
+            )?;
+            assert_eq!(library.model.error, None);
+            let session = SessionSnapshot::from_model(&library.model);
+            let days = DateSections {
+                spec: suwop_core::browser::BrowserOptions::default(),
+                grouping: Grouping::Days,
+                after: None,
+                limit: 8,
+            };
+            let page = library
+                .catalog
+                .snapshot(|tx, seq| days.read(tx, &session, seq.0))?;
+            assert_eq!(page.sections[0].key, Some(day), "{zone:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn interrupted_scan_does_not_leave_apple_previews_visible() -> Test {
         let mut library = TestLibrary::new()?;
         let mut shell = Shell::new();
@@ -3143,6 +3203,7 @@ fn refresh_probe() -> Result<(), Box<dyn std::error::Error>> {
     let mut pending = std::collections::VecDeque::from(core.process_event(Event::Refresh {
         permission: false,
         now: 1_800_000_000.0,
+        time_zone: None,
     }));
     let mut files = 0;
     while let Some(Effect::Io(mut req)) = pending.pop_front() {
@@ -3201,6 +3262,7 @@ fn refresh_remote(shell: &mut Shell, core: &TestCore) -> Result<(), String> {
         Event::Refresh {
             permission: false,
             now: 10.0,
+            time_zone: None,
         },
     )
 }
@@ -3246,6 +3308,178 @@ fn interrupted_listing_keeps_committed_pages_unavailable_until_next_complete_sca
                 && s.access == ScanAccess::Full
                 && s.assets.len() == 1)
     );
+    Ok(())
+}
+
+fn photos_found(core: &TestCore, word: &str) -> Result<u32, Box<dyn std::error::Error>> {
+    Ok(core
+        .catalog
+        .read(|tx| {
+            suwop_core::query::GalleryLayout {
+                spec: suwop_core::browser::BrowserOptions {
+                    query: word.into(),
+                    ..Default::default()
+                },
+                grouping: suwop_core::query::Grouping::All,
+            }
+            .read(tx, &super::queries::session(), 0)
+        })?
+        .total)
+}
+
+#[test]
+fn a_refresh_makes_tags_searchable_without_another_request()
+-> Result<(), Box<dyn std::error::Error>> {
+    let core = core();
+    let mut shell = Shell::new();
+    let listed = shell.remote_asset();
+    shell.remote_listing = vec![listed.clone()];
+    refresh_remote(&mut shell, &core)?;
+    let untagged = shell.http_requests;
+    let family = json!({"id":"b","name":"家族","value":"家族"});
+    for (tags, counts) in [
+        (
+            json!([{"id":"a","name":"海","value":"旅行/海"}, family]),
+            (1, 1),
+        ),
+        (json!([family]), (0, 1)),
+        (json!([]), (0, 0)),
+    ] {
+        let mut details = listed.clone();
+        details["tags"] = tags;
+        shell.remote_details = Some(details);
+        shell.http_requests = 0;
+        refresh_remote(&mut shell, &core)?;
+        assert!(core.view().error.is_none());
+        let found = (photos_found(&core, "旅行")?, photos_found(&core, "家族")?);
+        assert_eq!(found, counts);
+        assert_eq!(shell.http_requests, untagged);
+    }
+    Ok(())
+}
+
+/// Immich 2.7 lists stacks but no tags, and Suwop reads no details of a photo whose stack is known.
+/// It also answers with no people at all, whoever is on the photo.
+#[test]
+fn tags_and_people_that_an_older_server_does_not_list_are_unread_rather_than_absent()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut session = test_session("immich");
+    session.version = Version {
+        major: 2,
+        minor: 7,
+        patch: 5,
+    };
+    let state = CatalogFixture {
+        schema_version: suwop_core::immich_live_writes::CURRENT_SCHEMA_VERSION,
+        apple_scope: "apple".into(),
+        ..CatalogFixture::default()
+    };
+    let core = core_with_session(state, session);
+    let mut shell = Shell::new();
+    let mut listed = shell.remote_asset();
+    listed["createdAt"] = json!("1970-01-01T00:00:01Z");
+    listed["visibility"] = json!("timeline");
+    listed["stack"] = Value::Null;
+    listed["people"] = json!([]);
+    let mut details = listed.clone();
+    details["tags"] = json!([{"id":"a","name":"海","value":"旅行/海"}]);
+    shell.remote_details = Some(details);
+    shell.pages = [json!([listed])].into();
+    refresh_remote(&mut shell, &core)?;
+    assert_eq!(core.view().error, None);
+    assert_eq!(shell.http_requests, 2);
+    let known = core.catalog.read(crate::fixtures::listed_facts)?;
+    let facts = known.get(ID).ok_or("the photo is not listed")?;
+    assert_eq!((&facts.keywords, &facts.people), (&None, &None));
+    assert_eq!(facts.caption.as_deref(), Some(""));
+
+    let learned = AssetMetadata {
+        keywords: Some(vec!["家族".into()]),
+        people: Some(vec![AssetPerson {
+            id: "p".into(),
+            name: "花子".into(),
+        }]),
+        caption: Some("以前の説明".into()),
+        ..AssetMetadata::default()
+    };
+    core.catalog.write(|tx| {
+        tx.put_metadata(&[AssetMetadataEntry {
+            key: AssetKey {
+                provider: Provider::Immich,
+                scope: "immich".into(),
+                asset_id: ID.into(),
+            },
+            metadata: learned.clone(),
+        }])
+    })?;
+    shell.pages = [json!([listed])].into();
+    refresh_remote(&mut shell, &core)?;
+    let known = core.catalog.read(crate::fixtures::listed_facts)?;
+    let facts = known.get(ID).ok_or("the photo is not listed")?;
+    assert_eq!(facts.keywords, learned.keywords);
+    assert_eq!(facts.people, learned.people);
+    assert_eq!(facts.caption.as_deref(), Some(""));
+    Ok(())
+}
+
+#[test]
+fn details_that_cannot_be_used_leave_the_known_tags_alone() -> Result<(), Box<dyn std::error::Error>>
+{
+    for (field, value, found) in [
+        ("isFavorite", json!(false), (0, 1)),
+        ("updatedAt", json!("1970-01-01T00:00:11Z"), (1, 0)),
+        ("visibility", json!("locked"), (1, 0)),
+        ("isTrashed", json!(true), (1, 0)),
+        (
+            "ownerId",
+            json!("33333333-3333-4333-8333-333333333333"),
+            (1, 0),
+        ),
+        ("id", Value::Null, (1, 0)),
+        ("tags", Value::Null, (1, 0)),
+    ] {
+        let core = core();
+        let mut shell = Shell::new();
+        let mut details = shell.remote_asset();
+        let mut listed = details.clone();
+        listed["people"] = json!([{"id":"p","name":"花子","isHidden":false}]);
+        shell.remote_listing = vec![listed];
+        details["tags"] = json!([{"id":"a","name":"以前","value":"以前"}]);
+        shell.remote_details = Some(details.clone());
+        refresh_remote(&mut shell, &core)?;
+        details["tags"] = json!([{"id":"b","name":"以後","value":"以後"}]);
+        details[field] = value;
+        shell.remote_details = Some(details);
+        refresh_remote(&mut shell, &core)?;
+        let tags = (photos_found(&core, "以前")?, photos_found(&core, "以後")?);
+        assert_eq!(tags, found, "{field}");
+        assert_eq!(photos_found(&core, "花子")?, 1, "{field}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_listing_makes_captions_and_shown_people_searchable() -> Result<(), Box<dyn std::error::Error>>
+{
+    let core = core();
+    let mut shell = Shell::new();
+    let mut described = shell.remote_asset();
+    described["exifInfo"]["description"] = json!("夏祭り");
+    described["exifInfo"]["iso"] = json!("unreadable");
+    described["people"] = json!([
+        {"id":"p","name":"花子","isHidden":false},
+        {"id":"h","name":"太郎","isHidden":true}
+    ]);
+    shell.remote_listing = vec![described.clone()];
+    refresh_remote(&mut shell, &core)?;
+    assert!(core.view().error.is_none());
+    let found = |word: &str| photos_found(&core, word);
+    assert_eq!((found("夏祭り")?, found("花子")?), (1, 1));
+    assert_eq!(found("太郎")?, 0);
+    described["exifInfo"]["description"] = json!("冬");
+    shell.remote_listing = vec![described];
+    refresh_remote(&mut shell, &core)?;
+    assert_eq!((found("夏祭り")?, found("冬")?), (0, 1));
     Ok(())
 }
 

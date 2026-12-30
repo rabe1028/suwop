@@ -2,6 +2,14 @@ import Foundation
 import Photos
 import SuwopShell
 
+extension [AppleDescription] {
+    var metadata: [AssetMetadataEntry] {
+        compactMap { record in
+            record.metadata.map { AssetMetadataEntry(key: record.asset.key, metadata: $0) }
+        }
+    }
+}
+
 /// A fetch result never leaves this actor. Only an outstanding scan holds one.
 actor AppleScanCursor {
     static let payloadBytes = 511 * 1024
@@ -18,23 +26,25 @@ actor AppleScanCursor {
             guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == status else { throw CancellationError() }
         }
 
-        mutating func read(_ limit: Int) throws -> [StoredAsset] {
+        mutating func read(_ limit: Int) throws -> [AppleDescription] {
             try validate()
             guard (1 ... 256).contains(limit) else { throw CancellationError() }
             var records: [AppleFacts] = []
             for index in offset ..< min(assets.count, offset + limit) {
                 try Task.checkCancellation()
                 try records.append(autoreleasepool {
-                    try ApplePhotosStore.facts(
-                        assets.object(at: index),
+                    let asset = assets.object(at: index)
+                    return try ApplePhotosStore.facts(
+                        asset,
                         scope: scope,
-                        fullAccess: status == .authorized
+                        fullAccess: status == .authorized,
+                        metadata: ApplePhotosStore.metadata(of: asset)
                     )
                 })
             }
             offset += records.count
             try validate()
-            return try ApplePhotosStore.describeBatch(records)
+            return try ApplePhotosStore.describeBatch(records.markingSelfies())
         }
     }
 
@@ -58,6 +68,7 @@ actor AppleScanCursor {
             PHAssetMediaType.video.rawValue
         )
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        options.prefetchAssetExtendedMetadata = true
         return options
     }
 
@@ -112,7 +123,7 @@ actor AppleScanCursor {
         var cursor = Cursor(scope: scope, status: status, assets: PHAsset.fetchAssets(with: options))
         var records = try cursor.read(checkpoint == nil ? limit : 1)
         if let checkpoint, let first = records.first {
-            try await checkpoint(first.key)
+            try await checkpoint(first.asset.key)
             if limit > 1 {
                 records += try cursor.read(limit - 1)
             }
@@ -123,11 +134,12 @@ actor AppleScanCursor {
             let first = LibrarySnapshot(
                 provider: .apple,
                 scope: scope,
-                assets: batch,
+                assets: batch.map(\.asset),
                 access: status == .authorized ? .full : .limited,
                 scannedAt: Date()
             )
             guard case var .object(fields) = try JSONValue.from(first) else { throw CancellationError() }
+            fields["metadata"] = try .from(batch.metadata)
             if let token {
                 fields["token"] = .string(token.base64EncodedString())
             }
@@ -146,9 +158,9 @@ actor AppleScanCursor {
     /// Leave space for the bridge envelope. A trimmed suffix is read again
     /// from the same immutable fetch result on the next request.
     static func boundedPage(
-        _ records: inout [StoredAsset],
+        _ records: inout [AppleDescription],
         offset: inout Int,
-        encode: ([StoredAsset], Int) throws -> JSONValue
+        encode: ([AppleDescription], Int) throws -> JSONValue
     ) throws -> JSONValue {
         while true {
             try Task.checkCancellation()
@@ -176,7 +188,10 @@ actor AppleScanCursor {
         var records = try cursor.read(limit)
         let total = cursor.assets.count
         let result = try Self.boundedPage(&records, offset: &cursor.offset) { batch, end in
-            try .object(["assets": .from(batch), "done": .bool(end == total)])
+            try .object([
+                "assets": .from(batch.map(\.asset)), "metadata": .from(batch.metadata),
+                "done": .bool(end == total),
+            ])
         }
         try cursor.validate()
         current = cursor

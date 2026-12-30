@@ -21,11 +21,11 @@ states:
         - {role: button, id: previewSource, label: {prefix: "表示元: Immich・"}}
     forbid:
       - {role: button, label: Immich の PIN で変更可否を確認}
-      - {role: staticText, label: お気に入りは Apple Photos・Immich の両方に反映します}
       - {role: secureTextField, id: immichLockedPIN}
     expect:
       - {role: button, label: 原本ファイルを共有, enabled: false}
       - {role: button, label: 写真を編集, enabled: false}
+      - {role: button, label: お気に入りに追加, enabled: false}
   viewer-apple:
     title: Viewer showing the independent Apple copy
     only: {language: en, text_size: L}
@@ -36,10 +36,10 @@ states:
     forbid:
       - {role: image, id: ordinarySelectedPreview}
       - {role: staticText, id: ordinarySelectedReadOnly}
-      - {role: staticText, label: お気に入りは Apple Photos・Immich の両方に反映します}
     expect:
       - {role: button, label: 原本ファイルを共有, enabled: true}
       - {role: button, label: 写真を編集, enabled: true}
+      - {role: button, label: お気に入りに追加, enabled: true}
 transitions:
   - from: gallery
     to: viewer-immich
@@ -50,10 +50,10 @@ transitions:
       - wait: {role: image, id: ordinarySelectedPreview}
         forbid:
           - {role: button, label: Immich の PIN で変更可否を確認}
-          - {role: staticText, label: お気に入りは Apple Photos・Immich の両方に反映します}
         expect:
           - {role: button, label: 原本ファイルを共有, enabled: false}
           - {role: button, label: 写真を編集, enabled: false}
+          - {role: button, label: お気に入りに追加, enabled: false}
   - from: viewer-immich
     to: viewer-apple
     name: Show the Apple copy
@@ -66,10 +66,10 @@ transitions:
         forbid:
           - {role: image, id: ordinarySelectedPreview}
           - {role: staticText, id: ordinarySelectedReadOnly}
-          - {role: staticText, label: お気に入りは Apple Photos・Immich の両方に反映します}
         expect:
           - {role: button, label: 原本ファイルを共有, enabled: true}
           - {role: button, label: 写真を編集, enabled: true}
+          - {role: button, label: お気に入りに追加, enabled: true}
   - from: viewer-apple
     to: viewer-immich
     name: Show the Immich copy again
@@ -84,6 +84,7 @@ transitions:
           - {role: staticText, id: ordinarySelectedReadOnly}
           - {role: button, label: 原本ファイルを共有, enabled: false}
           - {role: button, label: 写真を編集, enabled: false}
+          - {role: button, label: お気に入りに追加, enabled: false}
   - from: viewer-immich
     to: gallery
     name: Close the viewer

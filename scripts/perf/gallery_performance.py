@@ -169,16 +169,16 @@ def export_evidence(directory, identifier, test_url, simulator):
         shutil.copyfile(source, directory / (name + suffix))
 
 
-def publication_after_action(events, start, rendered):
+def completion_after_action(events, name, start, rendered):
     start_us, end_us = start * 1_000_000, rendered * 1_000_000
-    publications = [
+    completions = [
         event["ts"] + event["dur"]
         for event in events
-        if event["name"] == "publish" and start_us <= event["ts"] <= end_us
+        if event["name"] == name and start_us <= event["ts"] <= end_us
     ]
-    if len(publications) != 1 or publications[0] > end_us:
-        raise ValueError("Expected one completed publication between input and visible result")
-    return round((publications[0] - start_us) / 1000, 2)
+    if len(completions) != 1 or completions[0] > end_us:
+        raise ValueError(f"Expected one completed {name} between input and visible result")
+    return round((completions[0] - start_us) / 1000, 2)
 
 
 def times(app, ui, events):
@@ -197,16 +197,21 @@ def times(app, ui, events):
         "scenario_start_to_catalog_settled": ms(app["scenarioStart"], app["catalogSettled"]),
         "scenario_start_to_full_grid_verified": ms(app["scenarioStart"], ui["fullGrid"]),
         "open_to_preview_raster": ms(ui["openPreview"], ui["previewRaster"]),
-        "search_input_to_publication": publication_after_action(
-            events, ui["searchInput"], ui["searchRaster"]
+        "search_input_to_first_page": completion_after_action(
+            events, "galleryPage", ui["searchInput"], ui["searchRaster"]
         ),
         "search_input_to_result_raster": ms(ui["searchInput"], ui["searchRaster"]),
-        "sort_selection_to_publication": publication_after_action(
-            events, ui["sortSelection"], ui["sortRaster"]
+        "sort_selection_to_publication": completion_after_action(
+            events, "publish", ui["sortSelection"], ui["sortRaster"]
         ),
         "sort_selection_to_result_raster": ms(ui["sortSelection"], ui["sortRaster"]),
         "scenario_elapsed": ms(app["scenarioStart"], app["finished"]),
     }
+
+
+def published_whole_pages(photos, count):
+    # The layout can be read after later scan pages were committed.
+    return photos == count or (32 <= photos < count and (photos - 32) % 256 == 0)
 
 
 def scenario(directory):
@@ -235,7 +240,7 @@ def scenario(directory):
     ]
     if (
         app["requestedPhotos"] != count
-        or app["firstPublishedPhotos"] not in (32, count)
+        or not published_whole_pages(app["firstPublishedPhotos"], count)
         or app["peakResidentBytes"] <= 0
         or not (ui["launch"] <= app["fixtureStart"] <= app["fixtureEnd"] <= app["scenarioStart"])
         or not (

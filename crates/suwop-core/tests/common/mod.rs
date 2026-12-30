@@ -76,3 +76,22 @@ pub(super) fn read_journals(
         Ok(())
     })
 }
+
+/// Of every shown copy that a scan has read.
+#[allow(dead_code, reason = "shared by separate test binaries")]
+pub(super) fn listed_facts(
+    tx: &suwop_catalog::ReadTx<'_>,
+) -> Result<
+    std::collections::BTreeMap<String, suwop_core::metadata::AssetMetadata>,
+    suwop_catalog::StoreError,
+> {
+    let mut known = std::collections::BTreeMap::new();
+    for id in 1..200 {
+        for member in tx.photo_members(id, true)? {
+            if let Some(facts) = tx.copy_facts(&member)?.and_then(|facts| facts.metadata) {
+                known.insert(member.asset.key.asset_id, facts);
+            }
+        }
+    }
+    Ok(known)
+}

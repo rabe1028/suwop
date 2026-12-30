@@ -63,6 +63,10 @@ fn real_immich_upload_gps_list_download_stack_sidecar_and_trash() -> Result<(), 
                     Ok(Value::Null)
                 }
                 ShellOperation::ConfirmTrash { .. } => Ok(json!(true)),
+                ShellOperation::AppleScanOpen { ref scope, .. } => {
+                    serde_json::to_value(common::full_snapshot(Provider::Apple, scope.clone(), 1.))
+                        .map_err(|e| e.to_string())
+                }
                 _ => Err("unexpected non-HTTP effect".into()),
             };
             let response = match result {
@@ -187,6 +191,7 @@ async fn exercise(ctx: &Context, address: &str, key: &str, directory: &Path) -> 
             .iter()
             .any(|b| b.contains("sidecar"))
     );
+    Box::pin(tags::exercise(ctx, &session, [&ids[0], &ids[3]])).await?;
     Box::pin(exercise_trash(ctx, &session, &ids)).await
 }
 
@@ -239,6 +244,7 @@ async fn exercise_legacy_trash(
         session.asset(ctx, &ids[1]).await?.visibility.as_deref(),
         Some("archive")
     );
+    Box::pin(tags::exercise(ctx, session, [&ids[0], &ids[1]])).await?;
     Box::pin(exercise_trash(ctx, session, &ids)).await
 }
 
@@ -1386,6 +1392,9 @@ mod metadata_extended;
 
 #[path = "immich_live/external_import.rs"]
 mod external_import;
+
+#[path = "immich_live/tags.rs"]
+mod tags;
 
 #[path = "immich_live/organization_people.rs"]
 mod organization_people;

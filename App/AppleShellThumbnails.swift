@@ -6,7 +6,8 @@ extension AppleShell {
         _ key: AssetKey,
         immich: ImmichConnection?,
         amazonConnection: AmazonConnection? = nil,
-        preview: Bool = false
+        preview: Bool = false,
+        framing: PhotoFraming = .square
     ) async throws -> PlatformImage {
         let context = beginWorkflow()
         let revision = try await ordinaryContent.validate(keys: [key], context: context)
@@ -14,7 +15,7 @@ extension AppleShell {
             let image = try await embeddingAppleStore(scope: key.scope).thumbnail(
                 key,
                 edge: preview ? 2048 : 360,
-                preview: preview
+                preview: preview || framing == .whole
             )
             _ = try await ordinaryContent.validate(keys: [key], context: context, expectedRevision: revision)
             return image
@@ -82,7 +83,9 @@ extension AppleShell {
             guard let providerFixtureThumbnailCredential else { throw PreviewLoadError.missingConnection }
             let credential = try providerFixtureThumbnailCredential(connection)
         #else
-            let credential = try Credentials.read(connection.credentialID)
+            let account = connection.credentialID
+            let credential = try await NativeKeychainRead.run { try Credentials.read(account) }
+            _ = try await ordinaryContent.validate(keys: [key], context: context, expectedRevision: revision)
         #endif
         var fields: [String: JSONValue] = try [
             "address": .string(connection.address),

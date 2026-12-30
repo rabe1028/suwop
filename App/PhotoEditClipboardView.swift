@@ -111,8 +111,9 @@ struct EditPasteRecordsView: View {
             .navigationTitle("編集のコピーと確認")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } } }
         }
+        .showsLibraryErrors(of: model)
         #if os(macOS)
-        .frame(minWidth: 520, minHeight: 560)
+            .frame(minWidth: 520, minHeight: 560)
         #endif
     }
 }

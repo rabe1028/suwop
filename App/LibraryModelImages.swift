@@ -39,7 +39,11 @@ extension LibraryModel {
     }
 
     func isReadOnlyPresentation(_ photo: UnifiedPhoto) -> Bool {
-        selectedPresentation(photo) != nil || pairedPresentation(photo) != nil
+        displayedSource(photo).map { isReadOnly($0.key) } ?? false
+    }
+
+    func isReadOnly(_ key: AssetKey) -> Bool {
+        ordinarySelected.descriptor(for: key) != nil || ordinaryLivePairImages.descriptor(for: key) != nil
     }
 
     func configureImageCaches() {
@@ -50,10 +54,14 @@ extension LibraryModel {
     }
 
     func retireAppleDetail() {
-        if detail?.members.contains(where: { $0.key.provider == .apple }) == true {
-            detail = nil
-        }
+        details.withdrawApple()
         objectWillChange.send()
+    }
+
+    func describeAgain() {
+        if view?.busy == false, details.awaitsAppleCheck {
+            details.appleWasChecked()
+        }
     }
 
     func invalidateThumbnails() {
@@ -70,6 +78,25 @@ extension LibraryModel {
         return try await ordinaryImage(source.key, id: previewIdentifier(photo) as NSString, preview: true)
     }
 
+    func preview(_ ref: PreviewRef) async throws -> PlatformImage {
+        try await ordinaryImage(ref.key, id: tileID(ref) as NSString, preview: true)
+    }
+
+    func preparePreviews(_ refs: [PreviewRef]) {
+        let ordinary = refs.filter {
+            ordinarySelected.descriptor(for: $0.key) == nil && ordinaryLivePairImages.descriptor(for: $0.key) == nil
+        }
+        previewLoads.want(Set(ordinary.map { tileID($0) as NSString }), owner: "viewer")
+        for ref in ordinary {
+            let id = tileID(ref) as NSString
+            if previews.object(forKey: id) == nil {
+                previewLoads.prefetch(id) { [weak self] in
+                    _ = try await self?.validatedImage(ref.key, id: id, preview: true, fetch: true)
+                }
+            }
+        }
+    }
+
     func cachedThumbnail(_ photo: UnifiedPhoto) async -> PlatformImage? {
         guard let source = displayedSource(photo), let id = info(photo)?.id,
               let ref = try? await query?.tiles(.init(ids: [id])).tiles.first?.preview,
@@ -82,13 +109,16 @@ extension LibraryModel {
         )
     }
 
-    func tileID(_ ref: PreviewRef) -> String {
+    /// Only Apple Photos crops a thumbnail. The servers always send the whole photo.
+    func tileID(_ ref: PreviewRef, framing: PhotoFraming = .current) -> String {
         let revision = shell?.presentationEpoch.revision(for: ref.key) ?? 0
-        return "\(thumbnailGeneration)|\(revision)|\(ref.cacheId)"
+        let id = "\(thumbnailGeneration)|\(revision)|\(ref.cacheId)"
+        return framing == .whole && ref.key.provider == .apple ? id + "|whole" : id
     }
 
-    func thumbnail(_ ref: PreviewRef) async throws -> PlatformImage {
-        try await ordinaryImage(ref.key, id: tileID(ref) as NSString, preview: false)
+    func thumbnail(_ ref: PreviewRef, framing: PhotoFraming = .current) async throws -> PlatformImage {
+        let id = tileID(ref, framing: framing) as NSString
+        return try await ordinaryImage(ref.key, id: id, preview: false, framing: framing)
     }
 
     func precache(_ refs: [PreviewRef], start: Bool) {
@@ -101,20 +131,23 @@ extension LibraryModel {
         let ordinary = refs.filter {
             ordinarySelected.descriptor(for: $0.key) == nil && ordinaryLivePairImages.descriptor(for: $0.key) == nil
         }
-        thumbnailLoads.want(Set(ordinary.map { tileID($0) as NSString }), owner: owner)
+        let framing = PhotoFraming.current
+        thumbnailLoads.want(Set(ordinary.map { tileID($0, framing: framing) as NSString }), owner: owner)
         for ref in ordinary {
-            let id = tileID(ref) as NSString
+            let id = tileID(ref, framing: framing) as NSString
             if thumbnails.object(forKey: id) == nil {
                 thumbnailLoads.prefetch(id) { [weak self] in
-                    _ = try await self?.validatedImage(ref.key, id: id, preview: false, fetch: true)
+                    _ = try await self?.validatedImage(ref.key, id: id, preview: false, framing: framing, fetch: true)
                 }
             }
         }
     }
 
-    private func ordinaryImage(_ key: AssetKey, id: NSString, preview: Bool) async throws -> PlatformImage {
+    private func ordinaryImage(
+        _ key: AssetKey, id: NSString, preview: Bool, framing: PhotoFraming = .square
+    ) async throws -> PlatformImage {
         do {
-            let image = try await fetchOrdinaryImage(key, id: id, preview: preview)
+            let image = try await fetchOrdinaryImage(key, id: id, preview: preview, framing: framing)
             #if os(macOS)
                 if preview {
                     LocalTelemetry.shared?.add(.previewRequests)
@@ -133,13 +166,15 @@ extension LibraryModel {
         }
     }
 
-    private func fetchOrdinaryImage(_ key: AssetKey, id: NSString, preview: Bool) async throws -> PlatformImage {
+    private func fetchOrdinaryImage(
+        _ key: AssetKey, id: NSString, preview: Bool, framing: PhotoFraming
+    ) async throws -> PlatformImage {
         let span = PerformanceTrace.begin(preview ? .previewRequest : .thumbnailRequest)
         defer { PerformanceTrace.end(span) }
         if (preview ? previews : thumbnails).object(forKey: id) == nil {
             do {
                 try await (preview ? previewLoads : thumbnailLoads).consume(id) { [weak self] in
-                    _ = try await self?.validatedImage(key, id: id, preview: preview, fetch: true)
+                    _ = try await self?.validatedImage(key, id: id, preview: preview, framing: framing, fetch: true)
                 }
             } catch PreviewLoadError.http(404) where key.provider == .immich {
                 // Only a visible consumer can initiate a range read. Look-ahead never takes this path.
@@ -150,13 +185,14 @@ extension LibraryModel {
             }
             try Task.checkCancellation()
         }
-        return try await validatedImage(key, id: id, preview: preview, fetch: true)
+        return try await validatedImage(key, id: id, preview: preview, framing: framing, fetch: true)
     }
 
     private func validatedImage(
         _ key: AssetKey,
         id: NSString,
         preview: Bool,
+        framing: PhotoFraming = .square,
         fetch: Bool,
         embedded: Bool = false
     ) async throws -> PlatformImage {
@@ -174,7 +210,7 @@ extension LibraryModel {
             image = try await shell.embeddedPreview(key, connection: connection, preview: preview)
         } else {
             guard fetch else { throw CancellationError() }
-            image = try await displayReady(loadThumbnail(key, preview: preview))
+            image = try await displayReady(loadThumbnail(key, preview: preview, framing: framing))
         }
         _ = try await validateOrdinary(key, context: context, revision: revision)
         try Task.checkCancellation()

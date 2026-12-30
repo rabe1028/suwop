@@ -3,7 +3,10 @@ use crate::{Result, Store, error, jobs::normalized, worker::STEP_FAILURE};
 use rusqlite::{OptionalExtension, Transaction, params};
 use std::fs::File;
 
-use suwop_core::analysis::{AnalysisBudget, SimilarityHit};
+use suwop_core::{
+    analysis::{AnalysisBudget, SimilarityHit},
+    domain::{AssetKey, Provider},
+};
 
 #[derive(Debug)]
 struct Chunk {
@@ -39,6 +42,16 @@ fn drop_shard(tx: &Transaction<'_>, shard: i64) -> Result<()> {
     tx.execute("DELETE FROM shards WHERE id=?1", [shard])
         .map_err(error)?;
     Ok(())
+}
+/// The vectors of these jobs leave with them, also from a shard that other photos still use.
+fn forget_detached(tx: &Transaction<'_>) -> Result<bool> {
+    let forgotten = tx
+        .execute(
+            "DELETE FROM jobs WHERE id IN (SELECT id FROM jobs WHERE state='obsolete' AND shard IS NULL LIMIT 512)",
+            [],
+        )
+        .map_err(error)?;
+    Ok(forgotten > 0)
 }
 impl Store {
     pub(crate) fn analysis_lock(&self) -> Result<File> {
@@ -226,7 +239,7 @@ impl Store {
                 drop_shard(&tx, shard)?;
                 Some(1)
             } else {
-                None
+                forget_detached(&tx)?.then_some(0)
             }
         };
         tx.commit().map_err(error)?;
@@ -274,14 +287,12 @@ impl Store {
         }
         let mut hits = Vec::with_capacity(best.len());
         for (distance, job) in best {
-            let asset: Option<(String,String)> = tx.query_row("SELECT k.json,a.revision FROM jobs j JOIN assets a ON a.id=j.asset AND a.revision=j.revision JOIN analysis_asset_keys k ON k.id=a.id JOIN shards s ON s.id=j.shard WHERE j.id=?1 AND j.state='done' AND s.state='ready'",[job],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(error)?;
-            if let Some((key_json, revision)) = asset {
-                hits.push(SimilarityHit {
-                    asset: serde_json::from_str(&key_json).map_err(error)?,
-                    revision,
-                    distance,
-                });
-            }
+            let hit = tx.query_row("SELECT c.provider,c.name,x.native_id,x.revision FROM jobs j JOIN assets a ON a.id=j.asset AND a.revision=j.revision JOIN asset x ON x.pk=a.pk JOIN scope c ON c.id=a.scope_id JOIN shards s ON s.id=j.shard WHERE j.id=?1 AND j.state='done' AND s.state='ready'",[job],|r|Ok(SimilarityHit {
+                asset: AssetKey { provider: Provider::stored(r.get(0)?).ok_or(rusqlite::Error::InvalidQuery)?, scope: r.get(1)?, asset_id: r.get(2)? },
+                revision: r.get(3)?,
+                distance,
+            })).optional().map_err(error)?;
+            hits.extend(hit);
         }
         Ok(hits)
     }

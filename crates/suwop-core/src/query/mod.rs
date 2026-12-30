@@ -2,15 +2,21 @@ mod anchors;
 pub mod shared_index;
 pub use anchors::*;
 mod changes;
+mod conditions;
+mod copies;
 mod gallery;
 mod sections;
+mod suggestions;
 use crate::{
     browser::BrowserOptions,
     domain::{AssetKey, Presence},
     media::PlaybackKind,
 };
+pub use conditions::*;
+pub use copies::*;
 pub use sections::SectionHint;
 use serde::{Deserialize, Serialize};
+pub use suggestions::*;
 pub use suwop_catalog::{Catalog, ReadTx, StoreError};
 type Result<T> = std::result::Result<T, StoreError>;
 
@@ -59,6 +65,9 @@ pub struct GalleryPage {
 #[serde(rename_all = "camelCase")]
 pub struct PhotoTiles {
     pub ids: Vec<i64>,
+    /// Leaves out photos that no longer meet the conditions of this search. Its content is not compared.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spec: Option<BrowserOptions>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -110,6 +119,7 @@ pub struct Cursor {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ordinal: Option<i64>,
     pub id: i64,
+    /// The date of the photo, or of its addition when the photos are sorted by that.
     pub instant: Option<f64>,
     pub name: Option<String>,
 }

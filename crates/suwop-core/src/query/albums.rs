@@ -9,6 +9,15 @@ pub struct Albums {
     pub key: Option<AlbumKey>,
     pub after: Option<AlbumCursor>,
     pub limit: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<AlbumListOrder>,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum AlbumListOrder {
+    Original,
+    Name,
 }
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
@@ -16,6 +25,11 @@ pub struct Albums {
 pub struct AlbumCursor {
     pub scope: i64,
     pub ordinal: i64,
+    /// The normalized title and the row that continue a list in the order of names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<i64>,
 }
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
@@ -28,6 +42,9 @@ pub struct AlbumSummary {
     pub visible_count: u32,
     pub full_access: bool,
     pub cover: Option<PreviewRef>,
+    /// Absent if the provider did not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<crate::albums::CollectionKind>,
 }
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
@@ -103,9 +120,18 @@ impl Albums {
         _seq: u64,
     ) -> Result<Vec<AlbumSummary>> {
         bounded(self.limit, 200)?;
-        let b = gallery::browse(tx, s, &BrowserOptions::default(), Grouping::All)?;
+        if self.sort == Some(AlbumListOrder::Name) && self.key.is_none() {
+            let after = self.after.as_ref().map_or(("", 0), |cursor| {
+                (
+                    cursor.name.as_deref().unwrap_or_default(),
+                    cursor.id.unwrap_or_default(),
+                )
+            });
+            let rows = tx.albums_by_name(s.apple_ok, access(tx, s)?, after, self.limit)?;
+            return summaries(tx, s, rows);
+        }
         let after = self.after.as_ref().map_or((0, 0), |v| (v.scope, v.ordinal));
-        tx.albums_page(
+        let rows = tx.albums_page(
             s.apple_ok,
             access(tx, s)?,
             after,
@@ -114,8 +140,18 @@ impl Albums {
                 .as_ref()
                 .map(|k| (k.provider, k.scope.as_str(), k.album_id.as_str())),
             None,
-        )?
-        .into_iter()
+        )?;
+        summaries(tx, s, rows)
+    }
+}
+
+fn summaries(
+    tx: &ReadTx<'_>,
+    s: &SessionSnapshot,
+    rows: Vec<AlbumRow>,
+) -> Result<Vec<AlbumSummary>> {
+    let b = gallery::browse(tx, s, &BrowserOptions::default(), Grouping::All)?;
+    rows.into_iter()
         .map(|row| {
             let (visible_count, id) = if row.readable {
                 tx.album_stats(row.id)?
@@ -126,12 +162,18 @@ impl Albums {
                 .tiles(id.as_slice())?
                 .pop()
                 .map(|t| PhotoTile::from(t).preview);
+            let kind = row
+                .kind
+                .clone()
+                .and_then(|kind| serde_json::from_value(kind.into()).ok());
             Ok(AlbumSummary {
+                key: key(&row),
                 cursor: AlbumCursor {
                     scope: row.scope,
                     ordinal: row.ordinal,
+                    name: Some(row.title_key),
+                    id: Some(row.id),
                 },
-                key: key(&row),
                 title: row.title,
                 permissions: if row.editable {
                     serde_json::from_str(&row.permissions)?
@@ -141,8 +183,35 @@ impl Albums {
                 visible_count,
                 full_access: row.full,
                 cover,
+                kind,
             })
         })
         .collect()
+}
+
+pub(super) fn titled(
+    tx: &ReadTx<'_>,
+    s: &SessionSnapshot,
+    limit: u32,
+    matches: impl Fn(&str) -> bool,
+) -> Result<Vec<AlbumSummary>> {
+    const PAGE: u32 = 200;
+    let access = access(tx, s)?;
+    let mut found = vec![];
+    let mut after = (0, 0);
+    loop {
+        let page = tx.albums_page(s.apple_ok, access, after, PAGE, None, None)?;
+        let complete = page.len() < PAGE as usize;
+        if let Some(last) = page.last() {
+            after = (last.scope, last.ordinal);
+        }
+        found.extend(
+            page.into_iter()
+                .filter(|row| row.readable && matches(&row.title)),
+        );
+        if complete || found.len() >= limit as usize {
+            found.truncate(limit as usize);
+            return summaries(tx, s, found);
+        }
     }
 }
