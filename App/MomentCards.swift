@@ -8,12 +8,15 @@ struct Moments {
 }
 
 extension View {
-    func readsMoments(_ moments: Binding<Moments>, of model: LibraryModel) -> some View {
-        func reading(_ kind: MomentKind) -> MomentReading {
+    func readsMoments(
+        _ moments: Binding<Moments>, of model: LibraryModel, shown: [CollectionSection]
+    ) -> some View {
+        func reading(_ kind: MomentKind, for section: CollectionSection) -> MomentReading {
             MomentReading(
                 model: model,
                 kind: kind,
                 limit: Moments.shown,
+                isShown: shown.contains(section),
                 groups: Binding(
                     get: { moments.wrappedValue.groups[kind] ?? [] },
                     set: { moments.wrappedValue.groups[kind] = $0 }
@@ -21,7 +24,9 @@ extension View {
                 today: moments.today
             )
         }
-        return modifier(reading(.days)).modifier(reading(.memories)).modifier(reading(.trips))
+        return modifier(reading(.days, for: .days))
+            .modifier(reading(.memories, for: .memories))
+            .modifier(reading(.trips, for: .trips))
     }
 }
 
@@ -113,6 +118,7 @@ private struct MomentReading: ViewModifier {
     private struct Reading: Equatable {
         let catalog: Int64
         let today: Date
+        let isShown: Bool
     }
 
     private static let dayChanged = NotificationCenter.default
@@ -121,19 +127,34 @@ private struct MomentReading: ViewModifier {
     @ObservedObject var model: LibraryModel
     let kind: MomentKind
     let limit: Int64
+    var isShown = true
     @Binding var groups: [RecordGroupSummary]
     @Binding var today: Date
 
     func body(content: Content) -> some View {
         content
-            .task(id: Reading(catalog: model.catalogSeq, today: today)) {
-                // A scan publishes many times, and trips look at every photo with a location.
-                if !groups.isEmpty {
-                    try? await Task.sleep(for: .milliseconds(500))
-                }
-                guard !Task.isCancelled else { return }
-                await model.reading { groups = try await kind.read($0, limit: limit, now: today) }
+            .task(id: Reading(catalog: model.catalogSeq, today: today, isShown: isShown)) {
+                await model.showMoments(kind, limit: limit, now: today, isShown: isShown, in: $groups)
             }
             .onReceive(Self.dayChanged) { _ in today = .now }
+    }
+}
+
+extension LibraryModel {
+    /// Photos can be hidden or protected while a section is, so its old cards must not come back with it.
+    func showMoments(
+        _ kind: MomentKind, limit: Int64, now: Date, isShown: Bool, in groups: Binding<[RecordGroupSummary]>
+    ) async {
+        guard isShown else { return groups.wrappedValue = [] }
+        // A scan publishes many times, and trips look at every photo with a location.
+        if !groups.wrappedValue.isEmpty {
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        guard !Task.isCancelled else { return }
+        await reading { query in
+            let read = try await kind.read(query, limit: limit, now: now)
+            try Task.checkCancellation()
+            groups.wrappedValue = read
+        }
     }
 }

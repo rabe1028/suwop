@@ -138,7 +138,11 @@ private struct PersonScreen: View {
             }
         }
         .task(id: model.catalogSeq) {
-            await model.reading { person = try await $0.people(.init(keys: [key], limit: 1)).first }
+            await model.reading { query in
+                let found = try await query.people(.init(keys: [key], limit: 1)).first
+                try Task.checkCancellation()
+                person = found
+            }
         }
     }
 }

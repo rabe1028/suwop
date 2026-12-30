@@ -1,5 +1,6 @@
 import SuwopShell
 @testable import SuwopVRTHost
+import SwiftUI
 import XCTest
 
 final class MomentTests: XCTestCase {
@@ -39,6 +40,24 @@ final class MomentTests: XCTestCase {
         let later = DatedLibrary.newest.addingTimeInterval(365 * 86400)
         let memories = try await MomentKind.memories.read(query, limit: 1, now: later)
         XCTAssertEqual(memories.map(\.cover?.key), [DatedLibrary.key(0)])
+    }
+
+    @MainActor func testCardsOfAHiddenSectionDoNotComeBackWithIt() async throws {
+        let library = try await DatedLibrary([0, 1])
+        var written: [[RecordGroupSummary]] = [[]]
+        let groups = Binding(get: { written.last ?? [] }, set: { written.append($0) })
+        func show(_ isShown: Bool) async {
+            await library.model.showMoments(.days, limit: 12, now: now, isShown: isShown, in: groups)
+        }
+        await show(true)
+        XCTAssertEqual(groups.wrappedValue.map(\.cover?.key), [DatedLibrary.key(0), DatedLibrary.key(1)])
+        await show(false)
+        XCTAssertTrue(groups.wrappedValue.isEmpty)
+        written = [groups.wrappedValue]
+        try await library.contain([1])
+        await show(true)
+        XCTAssertEqual(groups.wrappedValue.map(\.cover?.key), [DatedLibrary.key(1)])
+        XCTAssertFalse(written.joined().contains { $0.cover?.key == DatedLibrary.key(0) })
     }
 
     private func label(_ group: RecordGroup, place: String? = nil) -> MomentLabel {
