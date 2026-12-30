@@ -8,7 +8,7 @@ import XCTest
     private var current = true
     private var discarded = 0
     private var isUnreadable = false
-    private var soundChanges: [Bool] = []
+    private var soundChanges: [PlaybackSound.Use] = []
 
     func testNothingIsReadBeforeSomeoneAsksToPlay() async throws {
         var reads = 0
@@ -37,7 +37,7 @@ import XCTest
         XCTAssertNil(player.player.currentItem)
         XCTAssertEqual(playback.phase, .idle)
         XCTAssertEqual(discarded, 1)
-        XCTAssertEqual(soundChanges, [true, false])
+        XCTAssertEqual(soundChanges, [.audible, .none])
     }
 
     func testMovieIsOnlyOnItsOwnPage() async throws {
@@ -195,7 +195,10 @@ import XCTest
 
     private func playback(_ load: @escaping PagePlayback.Load) -> PagePlayback {
         PagePlayback(
-            sound: PlaybackSound(othersArePlaying: { false }, activate: { self.soundChanges.append($0) }),
+            sound: PlaybackSound(othersArePlaying: { false }, apply: { use, mixes in
+                self.soundChanges.append(use)
+                mixes()
+            }),
             describe: { _ in .video },
             load: load
         )

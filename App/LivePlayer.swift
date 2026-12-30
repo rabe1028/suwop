@@ -9,6 +9,7 @@ import PhotosUI
     private(set) var isPlaying = false
     @ObservationIgnored private let holder = UUID()
     @ObservationIgnored private let sound: PlaybackSound
+    @ObservationIgnored private var isWanted = false
 
     init(_ photo: PHLivePhoto, sound: PlaybackSound) {
         self.photo = photo
@@ -17,13 +18,18 @@ import PhotosUI
     }
 
     func play() {
-        isPlaying = true
-        sound.hold(holder, !isMuted)
+        isWanted = true
+        sound.hold(holder, muted: isMuted) { [weak self] in
+            if self?.isWanted == true {
+                self?.isPlaying = true
+            }
+        }
     }
 
     func stop() {
+        isWanted = false
         isPlaying = false
-        sound.hold(holder, false)
+        sound.release(holder)
     }
 }
 
