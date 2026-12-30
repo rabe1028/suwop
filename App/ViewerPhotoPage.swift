@@ -8,6 +8,7 @@ struct ViewerPhotoPage: View {
     let sceneID: String
     let tapped: @MainActor () -> Void
     let zoomed: @MainActor (Bool) -> Void
+    let liveText: LiveText
     @State private var image: PlatformImage?
     @State private var imageIdentifier = ""
     @State private var failure: String?
@@ -107,6 +108,10 @@ struct ViewerPhotoPage: View {
             if isShown, key.provider == .apple, DetailRaster.isNeeded(toShow: edge, insteadOf: image) {
                 wantsDetail = true
             }
+        }
+        if isShown {
+            picture.liveText = liveText
+            picture.isTextHighlighted = liveText.isHighlighted
         }
         return picture
     }

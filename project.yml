@@ -236,6 +236,7 @@ targets:
       - path: VRT/Tests/LibraryPreferenceTests.swift
       - path: VRT/Tests/LibraryPresentationContextTests.swift
       - path: VRT/Tests/LibraryReadinessTests.swift
+      - path: VRT/Tests/LiveTextTests.swift
       - path: VRT/Tests/LibraryRecoveryTests.swift
       - path: VRT/Tests/MacSweepTests.swift
       - path: VRT/Tests/MetadataObserverOrderingTests.swift

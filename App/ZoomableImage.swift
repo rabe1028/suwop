@@ -8,6 +8,8 @@ struct ZoomableImage {
     let zoomed: @MainActor (Bool) -> Void
     /// Gets the pixels that the longer side takes on screen after each change of size.
     var magnified: @MainActor (CGFloat) -> Void = { _ in }
+    var liveText: LiveText?
+    var isTextHighlighted = false
 }
 
 #if os(iOS)
@@ -21,6 +23,11 @@ struct ZoomableImage {
             view.zoomed = zoomed
             view.magnified = magnified
             view.display(image, label: label, identifier: identifier)
+            view.text.follow(liveText, isHighlighted: isTextHighlighted)
+        }
+
+        static func dismantleUIView(_ view: ZoomView, coordinator _: ()) {
+            view.text.stop()
         }
     }
 
@@ -28,6 +35,7 @@ struct ZoomableImage {
         var tapped: @MainActor () -> Void = {}
         var zoomed: @MainActor (Bool) -> Void = { _ in }
         var magnified: @MainActor (CGFloat) -> Void = { _ in }
+        private(set) lazy var text = PictureText(on: picture)
         private let picture = UIImageView()
         private var page = CGSize.zero
         private let shield = ViewerDismissalShield()
@@ -62,6 +70,8 @@ struct ZoomableImage {
             double.numberOfTapsRequired = 2
             let single = UITapGestureRecognizer(target: self, action: #selector(singleTapped))
             single.require(toFail: double)
+            double.delegate = text
+            single.delegate = text
             addGestureRecognizer(double)
             addGestureRecognizer(single)
             shield.attach(to: self)
@@ -213,6 +223,14 @@ struct ZoomableImage {
                     }.onEnded { _ in settle(in: size) })
                     .onTapGesture(count: 2) { toggleZoom(in: size) }
                     .onTapGesture { picture.tapped() }
+                    .overlay {
+                        PictureText(
+                            image: picture.image, liveText: picture.liveText, isHighlighted: picture.isTextHighlighted
+                        )
+                        .frame(width: shown(in: size).width, height: shown(in: size).height)
+                        .offset(offset)
+                        .allowsHitTesting(picture.isTextHighlighted)
+                    }
                     .onAppear { page = size }
                     .onChange(of: size) { _, size in page = size }
             }

@@ -69,7 +69,8 @@ import XCTest
             tile: tiles[0],
             sceneID: "test",
             tapped: { self.taps += 1 },
-            zoomed: { self.reports.append($0) }
+            zoomed: { self.reports.append($0) },
+            liveText: LiveText()
         ))
         return photos
     }

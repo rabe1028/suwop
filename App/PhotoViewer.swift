@@ -16,6 +16,7 @@ struct PhotoViewer: View {
     @State private var chrome = true
     @State private var enlarged = false
     @State private var confirmingShare = false
+    @State private var liveText = LiveText()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.protectionSceneID) private var inheritedSceneID
     private let navigation: GalleryNavigation?
@@ -131,7 +132,8 @@ struct PhotoViewer: View {
                         tile: tile,
                         sceneID: protectionOwner,
                         tapped: { showChrome(!chrome) },
-                        zoomed: enlarge
+                        zoomed: enlarge,
+                        liveText: liveText
                     )
                 }
                 .ignoresSafeArea()
@@ -220,6 +222,11 @@ private extension PhotoViewer {
 
     var footer: some View {
         VStack(spacing: 12) {
+            if liveText.isAvailable, chrome || enlarged || liveText.isHighlighted {
+                LiveTextButton(liveText: liveText)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.horizontal, 16)
+            }
             if model.isBusy {
                 PhotoOperationStatus(model: model).padding(.horizontal, 12)
             }
