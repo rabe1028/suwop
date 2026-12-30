@@ -104,7 +104,8 @@ final class VisualRegressionTests: XCTestCase {
             throw SuwopError("This fixture must never request image inference")
         })
         let library = try SnapshotFixtures.model()
-        try await capture("semantic-search", view: SemanticSearchView(search: search, library: library, open: { _ in }))
+        search.library = library
+        try await capture("semantic-search", view: NavigationStack { ContentAnalysisView(semantic: search) })
         let configured = try await store.configureInference(dimensions: 256, budget: 1536 << 20)
         try await store.pauseInference(key: configured.modelKey)
         await search.restore()
@@ -118,7 +119,7 @@ final class VisualRegressionTests: XCTestCase {
         XCTAssertEqual(search.inference?.state, "paused")
         try await capture(
             "semantic-search-paused-large-text",
-            view: SemanticSearchView(search: search, library: library, open: { _ in }),
+            view: NavigationStack { ContentAnalysisView(semantic: search) },
             largeText: true,
             scrollToBottom: true
         )

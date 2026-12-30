@@ -66,6 +66,7 @@ import SwiftUI
     var deferredRefreshes = LibraryDeferredRefreshes()
     var pendingConnectionEvents: [[String: JSONValue]] = []
     var albumsRequested = false
+    var failsQuietly = false
     let thumbnails = NSCache<NSString, PlatformImage>()
     let previews = NSCache<NSString, PlatformImage>()
     let thumbnailLoads = ImageLoadQueue(width: 8)
@@ -214,7 +215,7 @@ import SwiftUI
         appleAuthorization = authorization
         guard assetsChanged else {
             if albumsRequested {
-                refreshAlbums()
+                refreshAlbums(quietly: deferredRefreshes.quietAlbums)
             }
             return
         }
@@ -309,6 +310,7 @@ extension LibraryModel {
     func send(
         _ event: [String: JSONValue],
         preservingError: Bool = false,
+        quietly: Bool = false,
         confirmationSceneID: String? = nil,
         completion: (@MainActor (Bool) -> Void)? = nil
     ) {
@@ -321,6 +323,7 @@ extension LibraryModel {
                 deferredRefreshes.afterTrash || deferredRefreshes.verifyingFullNotice
         )
         deferredRefreshes.afterTrash = false
+        failsQuietly = quietly
         if !preservingError {
             errorMessage = nil
         }
@@ -328,6 +331,7 @@ extension LibraryModel {
         work = Task {
             defer {
                 preservingDiagnostic = false
+                failsQuietly = false
                 deferredRefreshes.verifyingFullNotice = false
                 work = nil
                 resumeDeferredWork()
@@ -340,7 +344,7 @@ extension LibraryModel {
                 try await resolveRequests(requests, context: presentationContext)
                 completion?(view?.error == nil)
             } catch {
-                if !preservingError || errorMessage == nil {
+                if !quietly, !preservingError || errorMessage == nil {
                     errorMessage = error.userFacingMessage
                 }
                 completion?(false)
@@ -394,7 +398,7 @@ extension LibraryModel {
         immichArchive.receive(snapshot)
         ordinarySelected.receive(snapshot)
         shell?.ordinaryLivePairEffects.reconcile(snapshot.view.ordinaryLivePairs)
-        if let failure = view?.error, failure != previousError, errorMessage == nil {
+        if let failure = view?.error, failure != previousError, errorMessage == nil, !failsQuietly {
             errorMessage = failure
         }
     }

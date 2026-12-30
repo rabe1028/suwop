@@ -12,7 +12,7 @@ extension XCUIApplication {
         components.host = "launch"
         components.queryItems = [URLQueryItem(name: "nonce", value: nonce)]
             + arguments.map { URLQueryItem(name: "argument", value: $0) }
-        guard state == .runningForeground, let url = components.url else { return launch() }
+        guard canReplaceItsContent, let url = components.url else { return launch() }
         XCUIDevice.shared.system.open(url)
         activate()
         let marker = staticTexts.matching(identifier: "vrtLaunchNonce")
@@ -20,5 +20,10 @@ extension XCUIApplication {
         if !marker.waitUntilPresent(timeout: 5) {
             launch()
         }
+    }
+
+    /// UIKit can abort when a tab goes away during a search. The app itself never removes its tabs.
+    @MainActor private var canReplaceItsContent: Bool {
+        state == .runningForeground && !searchFields.firstMatch.exists
     }
 }

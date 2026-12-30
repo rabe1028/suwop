@@ -1,4 +1,28 @@
+import SuwopShell
 import SwiftUI
+
+struct ScreenSection<Trailing: View, Content: View>: View {
+    let title: String
+    @ViewBuilder let trailing: () -> Trailing
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                Spacer()
+                trailing().font(.subheadline)
+            }
+            content()
+        }
+    }
+}
+
+extension ScreenSection where Trailing == EmptyView {
+    init(_ title: String, @ViewBuilder content: @escaping () -> Content) {
+        self.init(title: title, trailing: { EmptyView() }, content: content)
+    }
+}
 
 struct ReadableGrid<Content: View>: View {
     private let limit: CGFloat
@@ -31,12 +55,41 @@ struct ReadableGrid<Content: View>: View {
     }
 }
 
+struct MediaKindLabel: View {
+    let filter: PhotoFilter
+    let count: Int64
+
+    var body: some View {
+        HStack {
+            Label(filter.title, systemImage: filter.symbol)
+            Spacer()
+            Text(count.formatted()).foregroundStyle(.secondary)
+        }
+        .font(.subheadline)
+        .padding(12)
+        .panel(cornerRadius: 12)
+        .accessibilityElement(children: .combine)
+    }
+}
+
 extension View {
+    func leadingTitle() -> some View {
+        #if os(iOS)
+            toolbarTitleDisplayMode(.inlineLarge)
+        #else
+            self
+        #endif
+    }
+
     func inlineTitle() -> some View {
         #if os(iOS)
             navigationBarTitleDisplayMode(.inline)
         #else
             self
         #endif
+    }
+
+    func panel(cornerRadius: CGFloat = 16) -> some View {
+        background(.quaternary.opacity(0.6), in: .rect(cornerRadius: cornerRadius))
     }
 }

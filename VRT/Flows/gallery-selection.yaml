@@ -157,8 +157,7 @@ transitions:
     to: split-favorited
     name: Add the selection to favorites
     do:
-      - {tap: {role: button, label: 選択した写真の操作, enabled: true}}
-      - {tap: {role: button, label: お気に入りに追加}}
+      - {tap: {role: button, label: お気に入りに追加, enabled: true}}
   - from: split-favorited
     to: favorites-filter
     name: Show only favorites
@@ -179,8 +178,7 @@ transitions:
       - {wait: {role: button, id: photo-b, selected: false}}
       - wait: {role: staticText, id: fixtureFavoriteWrites}
         expect: [{role: staticText, id: fixtureFavoriteWrites, label: "1"}]
-      - {tap: {role: button, label: 選択した写真の操作, enabled: true}}
-      - {tap: {role: button, label: お気に入りに追加}}
+      - {tap: {role: button, label: お気に入りに追加, enabled: true}}
   - from: name-sorted
     to: merged-second
     name: Merge the originals again
@@ -193,8 +191,7 @@ transitions:
     to: merged-favorited
     name: Favorite every current member
     do:
-      - {tap: {role: button, label: 選択した写真の操作, enabled: true}}
-      - {tap: {role: button, label: お気に入りに追加}}
+      - {tap: {role: button, label: お気に入りに追加, enabled: true}}
   - from: merged-favorited
     to: split-second
     name: Split the originals once more

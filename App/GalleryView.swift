@@ -17,16 +17,11 @@ struct InteractiveGallery: View {
     @State private var destination: GalleryDestinationKey?
     @State private var originalMatch: OriginalMatchFilter?
     @State private var sort: PhotoSort = .newest
-    @State private var query = ""
-    @State private var contentSearch = false
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var selecting = false
+    @State private var screen = UUID()
     @State private var viewer: ViewerRequest?
     @State private var navigation = GalleryNavigation()
     @State private var confirmIndex = false
     @State private var creatingAlbum = false
-    @State private var confirmingShare = false
-    @State private var transferDestination: TransferTarget?
     @AppStorage("galleryDensity") private var density = 3
     @State private var timeline: Grouping = .all
 
@@ -50,22 +45,11 @@ struct InteractiveGallery: View {
         }
     #endif
 
+    private var selecting: Binding<Bool> {
+        model.selecting(on: screen)
+    }
+
     var body: some View {
-        presentedGallery
-            .onChange(of: contentSearchVisible, initial: true) { _, visible in
-                model.semanticSearch?.presentContentSearch(sceneID: sceneID, presented: visible)
-            }
-            .onAppear {
-                model.semanticSearch?.presentContentSearch(sceneID: sceneID, presented: contentSearchVisible)
-            }
-            .onDisappear { model.semanticSearch?.presentContentSearch(sceneID: sceneID, presented: false) }
-    }
-
-    private var contentSearchVisible: Bool {
-        scenePhase == .active && tab == 2 && contentSearch && model.semanticSearch != nil
-    }
-
-    private var presentedGallery: some View {
         content.photoViewer($viewer, model: model, sceneID: sceneID)
     }
 
@@ -75,14 +59,20 @@ struct InteractiveGallery: View {
             GalleryTab(selected: tab == 1) {
                 GalleryModelContent(model: model) { collections }
             }.tabItem { Label("コレクション", systemImage: "square.stack") }.tag(1)
-            GalleryTab(selected: tab == 2) { searchContent }
-                .tabItem { Label("検索", systemImage: "magnifyingglass") }.tag(2)
+            GalleryTab(selected: tab == 2) {
+                PhotoSearchView(
+                    model: model,
+                    sceneID: sceneID,
+                    presented: tab == 2,
+                    selecting: selecting,
+                    open: { viewer = $0 }
+                )
+            }.tabItem { Label("検索", systemImage: "magnifyingglass") }.tag(2)
         }
         .onChange(of: timeline) { _, value in
             navigation.continue(in: value)
             model.openGallery(value)
         }
-        .onChange(of: query) { _, _ in updateBrowse() }
         .onChange(of: filter) { _, _ in updateBrowse() }
         .onChange(of: activeDestination) { _, _ in updateBrowse() }
         .onChange(of: originalMatch) { _, _ in updateBrowse() }
@@ -92,13 +82,7 @@ struct InteractiveGallery: View {
             }
             updateBrowse()
         }
-        .onChange(of: tab) { _, value in
-            if value == 2 {
-                filter = .all
-            } else {
-                query = ""
-            }
-        }
+        .onChange(of: tab) { _, _ in selecting.wrappedValue = false }
     }
 
     private var librarySheets: some View {
@@ -107,22 +91,19 @@ struct InteractiveGallery: View {
                 sceneID: sceneID,
                 model: ObjectIdentifier(model),
                 window: model.gallery.map(ObjectIdentifier.init),
-                search: model.semanticSearch.map(ObjectIdentifier.init),
                 destinations: model.galleryStorageChoices,
                 pending: model.pendingAppleCount,
                 loadingEmpty: model.browser?.total == 0 && model.isBusy,
                 tab: tab,
                 empty: model.browser?.total == 0,
                 noMatches: model.gallery?.layout?.total == 0,
-                contentSearch: contentSearch,
                 creatingAlbum: creatingAlbum,
                 showOrganization: showOrganization,
-                selecting: selecting,
+                selecting: selecting.wrappedValue,
                 filter: filter,
                 destination: destination,
                 originalMatch: originalMatch,
                 sort: sort,
-                query: query,
                 density: density,
                 timeline: timeline
             )
@@ -142,58 +123,11 @@ struct InteractiveGallery: View {
             .confirmationDialog("原本をダウンロードして照合しますか？", isPresented: $confirmIndex, titleVisibility: .visible) {
                 Button("原本を照合") { model.indexOriginals() }
             } message: { Text("iCloud・Amazon Photos 上の原本を取得する場合があります。元の写真は変更しません。") }
-            .confirmationDialog(
-                "選択した写真を転送",
-                isPresented: Binding(
-                    get: { transferDestination != nil },
-                    set: {
-                        if !$0 {
-                            transferDestination = nil
-                        }
-                    }
-                ),
-                titleVisibility: .visible
-            ) {
-                if let target = transferDestination, let connection = target.connection {
-                    Button("原本をコピー") { transferSelection(to: connection, intent: .copy) }
-                    if target.acceptsMove {
-                        Button("コピーして移動を準備") { transferSelection(to: connection, intent: .move) }
-                    }
-                }
-            } message: {
-                Text("コピー後も元の写真は残ります。移動は転送履歴で確認して完了します。")
-            }
-            .confirmationDialog("原本ファイルを共有", isPresented: $confirmingShare, titleVisibility: .visible) {
-                Button("\(model.selection.photos) 件の原本を共有") { model.applySelection("share") }
-                Button("現在の内容を共有") { model.applySelection("shareCurrentImages", ["removeLocation": .bool(false)]) }
-                    .disabled(!model.selection.actions.contains(.shareCurrent))
-                Button("位置情報を除いて共有") { model.applySelection("shareCurrentImages", ["removeLocation": .bool(true)]) }
-                    .disabled(!model.selection.actions.contains(.shareCurrent))
-            } message: { Text("元の形式で共有します。位置情報などのメタデータ、Live Photo の動画、RAW 原本を含みます。") }
-    }
-
-    private var searchContent: some View {
-        VStack(spacing: 0) {
-            Picker("検索方法", selection: $contentSearch) {
-                Text("名前・日付").tag(false)
-                Text("写真の内容").tag(true)
-            }.pickerStyle(.segmented).padding(.horizontal)
-            if contentSearch, let search = model.semanticSearch {
-                SemanticSearchView(search: search, library: model) { viewer = ViewerRequest(key: $0) }
-            } else {
-                library
-            }
-        }
     }
 
     private var library: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if tab == 2 {
-                    TextField("名前・撮影年月日を検索", text: $query)
-                        .textFieldStyle(.roundedBorder).padding(.horizontal).padding(.bottom, 8)
-                        .accessibilityIdentifier("photoSearch")
-                }
                 if !(model.browser?.total == 0) {
                     controls
                 }
@@ -205,11 +139,11 @@ struct InteractiveGallery: View {
                             WindowedPhotoGrid(
                                 model: model,
                                 window: window,
-                                selecting: selecting,
-                                beginSelection: { selecting = true },
+                                selecting: selecting.wrappedValue,
+                                beginSelection: { selecting.wrappedValue = true },
                                 navigation: navigation,
                                 tap: { tile in
-                                    if selecting {
+                                    if selecting.wrappedValue {
                                         model.select(tile, selected: !tile.selected)
                                     } else {
                                         viewer = ViewerRequest(tile, navigation: navigation)
@@ -231,23 +165,12 @@ struct InteractiveGallery: View {
                 }
                 footer
             }
-            .navigationTitle(tab == 2 ? "検索" : filter == .all ? "ライブラリ" : filter.title)
+            .navigationTitle(filter == .all ? "ライブラリ" : filter.title)
             .toolbar {
-                if selecting {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("すべて選択") {
-                            model.selectAll()
-                        }.disabled(model.gallery?.layout?.total == 0)
-                    }
+                if timeline.showsPhotos {
+                    GallerySelectionToolbar(model: model, window: { model.gallery }, selecting: selecting)
                 }
-                ToolbarItemGroup(placement: .primaryAction) {
-                    Button(selecting ? "キャンセル" : "選択") {
-                        selecting.toggle()
-                        if !selecting {
-                            model.clearGallerySelection()
-                        }
-                    }.accessibilityIdentifier("selectPhotos")
-                        .disabled(!selecting && (model.browser?.total == 0 || !timeline.showsPhotos))
+                ToolbarItem(placement: .primaryAction) {
                     optionsMenu
                 }
             }
@@ -343,62 +266,10 @@ private extension InteractiveGallery {
 }
 
 extension InteractiveGallery {
-    private func transferSelection(to destination: GalleryDestinationKey, intent: TransferIntent) {
-        do {
-            try model.applySelection("copy", [
-                "destination": .from(destination),
-                "intent": .from(intent),
-                "now": .number(Date().timeIntervalSince1970),
-            ])
-            model.showTransfers = true
-        } catch { model.errorMessage = error.userFacingMessage }
-    }
-
     private var footer: some View {
         GalleryFooter(model: model) {
-            if selecting {
-                HStack {
-                    Text("\(model.selection.photos) 件を選択").font(.subheadline)
-                        .accessibilityIdentifier("gallerySelectionCount")
-                    Spacer()
-                    Menu {
-                        Button("原本ファイルを共有", systemImage: "square.and.arrow.up") { confirmingShare = true }
-                            .disabled(!model.selection.actions.contains(.share))
-                        Menu("転送先を選択", systemImage: "arrow.left.arrow.right") {
-                            ForEach(model.transferTargets.filter { $0.connection != nil }, id: \.connection) { target in
-                                if let connection = target.connection {
-                                    Button(model.contextualConnectionTitle(connection)) { transferDestination = target }
-                                }
-                            }
-                        }.disabled(!model.canTransfer || !model.selection.actions.contains(.transfer))
-                        Button("お気に入りに追加", systemImage: "heart") { model.applySelection(
-                            "favorite",
-                            ["value": .bool(true)]
-                        ) }.disabled(!model.selection.actions.contains(.favorite))
-                        Button("お気に入りから削除", systemImage: "heart.slash") { model.applySelection(
-                            "favorite",
-                            ["value": .bool(false)]
-                        ) }.disabled(!model.selection.actions.contains(.favorite))
-                        Button("Apple 側のすべてのコピーに編集をペースト", systemImage: "doc.on.clipboard") {
-                            model.applySelection("pasteEdits")
-                        }.disabled(!model.selection.actions.contains(.pasteEdits))
-                        Button("選択した Apple 側のすべてのコピーを削除", role: .destructive) { model.applySelection("trashApple") }
-                            .disabled(!model.selection.actions.contains(.trashApple))
-                        Button("選択した Apple Photos のコピーを非表示") { model.applySelection("hideApple") }
-                            .disabled(!model.selection.actions.contains(.hideApple))
-                            .accessibilityIdentifier("hideSelectedApplePhotos")
-                        Button("Immich のゴミ箱に移す", role: .destructive) { model.applySelection("trashImmich") }
-                            .disabled(!model.selection.actions.contains(.trashImmich))
-                        if model.selection.actions.contains(.trashBoth) {
-                            Button("両方から削除（原本一致のみ）", role: .destructive) {
-                                model.applySelection("trashBoth")
-                            }.accessibilityIdentifier("trashSelectedBoth")
-                        }
-                        Button("選択を解除") { model.clearGallerySelection() }
-                    } label: { Label("選択した写真の操作", systemImage: "ellipsis.circle") }
-                        .disabled(!model.selection.actions.contains(.clear) || model.isBusy || model
-                            .gallerySelectionPending)
-                }
+            if selecting.wrappedValue {
+                GallerySelectionBar(model: model)
             } else if !(model.browser?.total == 0), let count = model.galleryPhotoCount {
                 Text(count).font(.caption).foregroundStyle(.secondary)
             }
@@ -410,8 +281,7 @@ extension InteractiveGallery {
             destination: activeDestination,
             filter: filter,
             originalMatch: originalMatch,
-            query: query,
-            referenceDay: LocalDay().number,
+            query: "",
             sort: sort,
             timeZone: TimeZone.current.identifier
         ))
@@ -504,8 +374,7 @@ private extension InteractiveGallery {
     }
 
     func collectionRow(_ value: PhotoFilter, count: Int64) -> some View {
-        Button { query = ""
-            destination = nil
+        Button { destination = nil
             originalMatch = nil
             filter = value
             tab = 0
