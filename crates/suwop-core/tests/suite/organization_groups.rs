@@ -138,8 +138,9 @@ fn every_group_opens_as_exactly_the_photos_that_it_counts() -> Test {
         }
         .read(tx, &session, 0)
     })?;
-    let (world, city) = catalog.read(|tx| {
+    let (days, world, city) = catalog.read(|tx| {
         Ok((
+            RecentDays { limit: 60 }.read(tx, &session, 0)?,
             map(0., 0., 360.).read(tx, &session, 0)?,
             map(TOKYO.0, TOKYO.1, 0.2).read(tx, &session, 0)?,
         ))
@@ -149,9 +150,10 @@ fn every_group_opens_as_exactly_the_photos_that_it_counts() -> Test {
     };
     assert_eq!(counts(&places), [3, 2, 1]);
     assert_eq!(counts(&dates), [2]);
+    assert_eq!(counts(&days), [1, 1, 2, 2]);
     assert_eq!(counts(&world), [6]);
     assert_eq!(counts(&city), [2, 1]);
-    for groups in [places, dates, world, city] {
+    for groups in [places, dates, days, world, city] {
         assert_grid_matches(&catalog, &session, &groups)?;
     }
     Ok(())
@@ -251,7 +253,11 @@ fn archived_locked_and_closed_libraries_reach_no_group() -> Test {
             .read(|tx| map(0., 0., 360.).read(tx, &closed(), 0))?
             .is_empty()
     );
-    for group in [IN_TOKYO, RecordGroup::Assets { ids: vec![1] }] {
+    let new_year = RecordGroup::Days {
+        first: 20_250_101,
+        last: 20_250_101,
+    };
+    for group in [IN_TOKYO, new_year, RecordGroup::Assets { ids: vec![1] }] {
         let shown = |session| page(&apple, &session, within(group.clone()));
         assert!(shown(closed())?.tiles.is_empty());
         assert_eq!(shown(session())?.tiles.len(), 1);
@@ -279,7 +285,38 @@ fn a_running_scan_shows_only_the_copies_that_it_has_seen() -> Test {
         clusters.iter().map(|group| group.count).collect::<Vec<_>>(),
         [1]
     );
-    assert_grid_matches(&catalog, &closed(), &clusters)
+    assert_grid_matches(&catalog, &closed(), &clusters)?;
+    let days = catalog.read(|tx| RecentDays { limit: 5 }.read(tx, &closed(), 0))?;
+    assert_eq!(days.len(), 1);
+    assert_grid_matches(&catalog, &closed(), &days)
+}
+
+#[test]
+fn a_trip_shows_every_photo_of_its_days() -> Test {
+    let mut photos: Vec<_> = (0..20)
+        .map(|day| (Some(f64::from(day)), Some(TOKYO)))
+        .collect();
+    photos.extend([
+        (Some(30.), Some(OSAKA)),
+        (Some(31.), None),
+        (Some(32.), Some(OSAKA)),
+    ]);
+    let catalog = library(assets(&photos))?;
+    let trips = catalog.read(|tx| Trips { limit: 100 }.read(tx, &session(), 0))?;
+    assert_eq!(trips.len(), 1);
+    assert!(matches!(
+        trips[0].group,
+        RecordGroup::Days {
+            first: 20_250_131,
+            last: 20_250_202
+        }
+    ));
+    assert_eq!(trips[0].count, 3);
+    assert_eq!(trips[0].latitude, Some(34.69));
+    assert_grid_matches(&catalog, &session(), &trips)?;
+    let hidden = catalog.read(|tx| Trips { limit: 100 }.read(tx, &closed(), 0))?;
+    assert!(hidden.is_empty());
+    Ok(())
 }
 
 #[test]
@@ -325,6 +362,15 @@ fn group_requests_are_bounded() -> Test {
             .read(|tx| map(0., 0., f64::NAN).read(tx, &session(), 0))
             .is_err()
     );
+    catalog.read(|tx| {
+        for limit in [0, 61] {
+            assert!(RecentDays { limit }.read(tx, &session(), 0).is_err());
+        }
+        for limit in [0, 101] {
+            assert!(Trips { limit }.read(tx, &session(), 0).is_err());
+        }
+        Ok(())
+    })?;
     for group in [
         RecordGroup::MapCell {
             level: 3,
@@ -366,6 +412,12 @@ fn groups_of_a_large_library_stay_quick() -> Test {
                 started.elapsed()
             );
         };
+        let started = Instant::now();
+        let trips = Trips { limit: 100 }.read(tx, &session, 0)?;
+        report("trips", started, trips.len());
+        let started = Instant::now();
+        let days = RecentDays { limit: 12 }.read(tx, &session, 0)?;
+        report("days", started, days.len());
         for span in [360., 10., 0.5, 0.01, 360.] {
             let started = Instant::now();
             let clusters = map(35.6, 139.6, span).read(tx, &session, 0)?;

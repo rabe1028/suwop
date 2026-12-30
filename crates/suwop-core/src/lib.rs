@@ -30,6 +30,7 @@ pub mod transfer_lifecycle;
 mod transfer_presentation;
 pub mod transport;
 pub mod trash;
+mod trips;
 pub mod workflow;
 
 mod provider;

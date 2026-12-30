@@ -1,9 +1,12 @@
 mod common;
+mod days;
 mod names;
 mod nearest;
 mod totals;
 pub use common::{CommonAlbum, CommonFacet};
 pub use totals::Survey;
+
+pub use days::PhotoDay;
 
 use crate::{
     PresenceClass, ReadTx, Result, ScopeFlags, StoreError, WriteTx, assets,

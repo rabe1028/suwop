@@ -5175,6 +5175,13 @@ public struct Receipts: Codable, Sendable {
     }
 }
 
+public struct RecentDays: Codable, Sendable {
+    public var limit: Int64
+    public init(limit: Int64) {
+        self.limit = limit
+    }
+}
+
 public struct RecordEntry: Codable, Sendable {
     public var member: OrganizationMember
     public var ordinal: Int64
@@ -5247,6 +5254,22 @@ public struct RecordGroupNearbyData: Codable, Sendable {
     }
 }
 
+public struct RecordGroupDaysData: Codable, Sendable {
+    public var first: Int64
+    public var last: Int64
+    public init(first: Int64, last: Int64) {
+        self.first = first
+        self.last = last
+    }
+    private enum CodingKeys: String, CodingKey { case first, last }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["first", "last"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        first = try values.decode(Int64.self, forKey: .first)
+        last = try values.decode(Int64.self, forKey: .last)
+    }
+}
+
 public struct RecordGroupAssetsData: Codable, Sendable {
     public var ids: [Int64]
     public init(ids: [Int64] = []) {
@@ -5266,6 +5289,7 @@ public enum RecordGroup: Codable, Sendable {
     case `recollection`(OrganizationDate)
     case `mapCell`(RecordGroupMapCellData)
     case `nearby`(RecordGroupNearbyData)
+    case `days`(RecordGroupDaysData)
     case `assets`(RecordGroupAssetsData)
     private enum CodingKeys: String, CodingKey { case type, data }
     public init(from decoder: any Decoder) throws {
@@ -5286,6 +5310,9 @@ public enum RecordGroup: Codable, Sendable {
         case "nearby":
             try requireSchemaKeys(decoder, allowed: ["type", "data"])
             self = .nearby(try values.decode(RecordGroupNearbyData.self, forKey: .data))
+        case "days":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .days(try values.decode(RecordGroupDaysData.self, forKey: .data))
         case "assets":
             try requireSchemaKeys(decoder, allowed: ["type", "data"])
             self = .assets(try values.decode(RecordGroupAssetsData.self, forKey: .data))
@@ -5311,6 +5338,9 @@ public enum RecordGroup: Codable, Sendable {
             try values.encode(data, forKey: .data)
         case let .nearby(data):
             try values.encode("nearby", forKey: .type)
+            try values.encode(data, forKey: .data)
+        case let .days(data):
+            try values.encode("days", forKey: .type)
             try values.encode(data, forKey: .data)
         case let .assets(data):
             try values.encode("assets", forKey: .type)
@@ -6300,6 +6330,13 @@ public struct TrashWindow: Codable, Sendable {
     public init(next: Int64? = nil, rows: [TrashRow] = []) {
         self.next = next
         self.rows = rows
+    }
+}
+
+public struct Trips: Codable, Sendable {
+    public var limit: Int64
+    public init(limit: Int64) {
+        self.limit = limit
     }
 }
 

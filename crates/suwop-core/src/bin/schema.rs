@@ -50,6 +50,8 @@ struct Protocol {
     record_group_summary: suwop_core::query::RecordGroupSummary,
     record_entry: suwop_core::query::RecordEntry,
     photo_map: suwop_core::query::PhotoMap,
+    recent_days: suwop_core::query::RecentDays,
+    trips: suwop_core::query::Trips,
     asset_tiles: suwop_core::query::AssetTiles,
     asset_tile: suwop_core::query::AssetTile,
     asset_metadata_entry: suwop_core::metadata::AssetMetadataEntry,

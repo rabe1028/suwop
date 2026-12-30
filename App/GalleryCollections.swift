@@ -8,13 +8,17 @@ struct GalleryCollections: View {
     let presented: Bool
     @Binding var showsOrganization: Bool
     @State private var creatingAlbum = false
+    @State private var moments = Moments()
     @State private var pages = RowPages<AlbumSummary>(size: 20)
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
+                    MomentSection(model: model, kind: .days, moments: moments, sceneID: sceneID)
                     albums
+                    MomentSection(model: model, kind: .memories, moments: moments, sceneID: sceneID)
+                    MomentSection(model: model, kind: .trips, moments: moments, sceneID: sceneID)
                     if !kinds.isEmpty {
                         mediaKinds
                     }
@@ -50,6 +54,7 @@ struct GalleryCollections: View {
                     showsOrganization = false
                 }
             }
+            .readsMoments($moments, of: model)
             .task { model.refreshAlbums() }
             .task(id: model.catalogSeq) { await model.reload(pages, albumPage) }
             .sheet(isPresented: $creatingAlbum) { AlbumCreationView(model: model) }

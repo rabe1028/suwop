@@ -12,14 +12,7 @@ struct OrganizationBrowserView: View {
     @State private var reference: OrganizationDate?
 
     private func load() async {
-        let calendar = Calendar(identifier: .gregorian)
-        let today = Date()
-        let date = OrganizationDate(
-            day: Int64(calendar.component(.day, from: today)),
-            month: Int64(calendar.component(.month, from: today)),
-            timeZone: calendar.timeZone.identifier,
-            year: Int64(calendar.component(.year, from: today))
-        )
+        let date = OrganizationDate(.now)
         await model.reading { query in
             let years = try await query.organizationRecollections(.init(reference: date))
             try Task.checkCancellation()

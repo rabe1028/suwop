@@ -203,6 +203,14 @@ public final class LibraryQuery: WindowReading {
         try await read(40, request)
     }
 
+    public func recentDays(_ request: RecentDays) async throws -> [RecordGroupSummary] {
+        try await read(41, request)
+    }
+
+    public func trips(_ request: Trips) async throws -> [RecordGroupSummary] {
+        try await read(42, request)
+    }
+
     public func assetTiles(_ request: AssetTiles) async throws -> [AssetTile] {
         try await read(43, request)
     }

@@ -243,6 +243,7 @@ targets:
       - path: VRT/Tests/MacSweepTests.swift
       - path: VRT/Tests/MetadataObserverOrderingTests.swift
       - path: VRT/Tests/MetadataSubmissionTests.swift
+      - path: VRT/Tests/MomentTests.swift
       - path: VRT/Tests/MoviePlayerTests.swift
       - path: VRT/Tests/NativeSubmissionGateTests.swift
       - path: VRT/Tests/OffscreenWindow.swift

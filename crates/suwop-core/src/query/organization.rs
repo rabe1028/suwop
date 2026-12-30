@@ -1,7 +1,9 @@
 mod map;
 mod members;
+mod moments;
 pub use map::PhotoMap;
 pub use members::{AssetTile, AssetTiles};
+pub use moments::{RecentDays, Trips};
 
 use super::{
     BrowserOptions, Grouping, PhotoTile, PreviewRef, ReadTx, Result, SessionSnapshot, StoreError,
@@ -83,6 +85,11 @@ pub enum RecordGroup {
         latitude: f64,
         longitude: f64,
     },
+    /// First and last day of the timeline as yyyymmdd.
+    Days {
+        first: i32,
+        last: i32,
+    },
     /// Copies that a reply of `AssetTiles` named.
     Assets {
         ids: Vec<i64>,
@@ -104,6 +111,7 @@ impl RecordGroup {
                 latitude,
                 longitude,
             } => Group::Area(map::around(*latitude, *longitude).ok_or(StoreError::Invalid)?),
+            Self::Days { first, last } => Group::Dates(*first, *last),
             Self::Assets { ids } => {
                 bounded(
                     u32::try_from(ids.len()).unwrap_or(u32::MAX),

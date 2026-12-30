@@ -1,6 +1,8 @@
 mod map;
+mod moments;
 
 pub use map::{MapCluster, MapGrid};
+pub use moments::DatedPlace;
 
 use crate::{
     ReadTx, Result, assets,
@@ -14,6 +16,8 @@ pub enum Group {
     Place(i64),
     Duplicate(Vec<u8>),
     Day(i64, i64),
+    /// First and last day of the timeline as yyyymmdd.
+    Dates(i32, i32),
     Area(Area),
     Assets(Vec<i64>),
 }
@@ -79,6 +83,10 @@ impl Group {
                 args.extend([(*start).into(), (*end).into()]);
                 "a.captured_at>=? AND a.captured_at<?".into()
             }
+            Self::Dates(first, last) => {
+                args.extend([i64::from(*first).into(), i64::from(*last).into()]);
+                "a.photo_id IN (SELECT id FROM photo WHERE local_day BETWEEN ? AND ?)".into()
+            }
             Self::Area(area) => {
                 args.extend(cell_rows(area.south, area.north));
                 args.extend([area.south, area.north, area.west, area.east].map(Value::Real));
@@ -97,6 +105,10 @@ impl Group {
 
     /// A condition on `photo` that follows the other conditions and arguments of a window.
     pub(crate) fn photos(&self, current: u64, open: bool, args: &mut Vec<Value>) -> String {
+        if let Self::Dates(first, last) = self {
+            args.extend([i64::from(*first).into(), i64::from(*last).into()]);
+            return " AND photo.local_day BETWEEN ? AND ?".into();
+        }
         format!(
             " AND photo.id IN (SELECT a.photo_id FROM asset a JOIN scope s ON s.id=a.scope_id
              WHERE {} AND {})",
