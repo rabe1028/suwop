@@ -39,7 +39,11 @@ extension LibraryModel {
     }
 
     func isReadOnlyPresentation(_ photo: UnifiedPhoto) -> Bool {
-        selectedPresentation(photo) != nil || pairedPresentation(photo) != nil
+        displayedSource(photo).map { isReadOnly($0.key) } ?? false
+    }
+
+    func isReadOnly(_ key: AssetKey) -> Bool {
+        ordinarySelected.descriptor(for: key) != nil || ordinaryLivePairImages.descriptor(for: key) != nil
     }
 
     func configureImageCaches() {
@@ -50,10 +54,14 @@ extension LibraryModel {
     }
 
     func retireAppleDetail() {
-        if detail?.members.contains(where: { $0.key.provider == .apple }) == true {
-            detail = nil
-        }
+        details.withdrawApple()
         objectWillChange.send()
+    }
+
+    func describeAgain() {
+        if view?.busy == false, details.awaitsAppleCheck {
+            details.appleWasChecked()
+        }
     }
 
     func invalidateThumbnails() {
@@ -68,6 +76,25 @@ extension LibraryModel {
     func preview(_ photo: UnifiedPhoto) async throws -> PlatformImage {
         guard let source = displayedSource(photo) else { throw CancellationError() }
         return try await ordinaryImage(source.key, id: previewIdentifier(photo) as NSString, preview: true)
+    }
+
+    func preview(_ ref: PreviewRef) async throws -> PlatformImage {
+        try await ordinaryImage(ref.key, id: tileID(ref) as NSString, preview: true)
+    }
+
+    func preparePreviews(_ refs: [PreviewRef]) {
+        let ordinary = refs.filter {
+            ordinarySelected.descriptor(for: $0.key) == nil && ordinaryLivePairImages.descriptor(for: $0.key) == nil
+        }
+        previewLoads.want(Set(ordinary.map { tileID($0) as NSString }), owner: "viewer")
+        for ref in ordinary {
+            let id = tileID(ref) as NSString
+            if previews.object(forKey: id) == nil {
+                previewLoads.prefetch(id) { [weak self] in
+                    _ = try await self?.validatedImage(ref.key, id: id, preview: true, fetch: true)
+                }
+            }
+        }
     }
 
     func cachedThumbnail(_ photo: UnifiedPhoto) async -> PlatformImage? {

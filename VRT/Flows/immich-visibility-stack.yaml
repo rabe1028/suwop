@@ -41,9 +41,3 @@ transitions:
           - {role: textField, id: immichLockedEmail}
           - {role: secureTextField, id: immichLockedPIN}
           - {role: button, id: confirmImmichVisibility}
-  - from: menu
-    to: gallery
-    name: Dismiss the menu and close the viewer
-    do:
-      - {back: true}
-      - {tap: {role: button, label: 写真を閉じる}}

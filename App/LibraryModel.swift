@@ -15,8 +15,7 @@ import SwiftUI
     @Published var transferTargets: [TransferTarget] = []
     @Published var history = LibraryHistory()
     var historyRequests: [HistoryFamily: UUID] = [:]
-    @Published var detail: SuwopShell.PhotoInfo?
-    let galleryNavigation = GalleryNavigation()
+    @Published var details = PhotoDetails()
     var registry = WindowRegistry()
     var refreshReads: Task<Void, Never>?
     var galleryRequest: GalleryLayout?
@@ -238,7 +237,7 @@ import SwiftUI
         }
         shell?.invalidateContentPresentations()
         invalidateThumbnails()
-        detail = nil
+        details.withdraw()
         if !sameFull {
             redactErrorAfterAccessChange()
         }
@@ -379,7 +378,7 @@ extension LibraryModel {
             if !preservingDiagnostic {
                 redactErrorAfterAccessChange()
             }
-            detail = nil
+            details.withdraw()
         }
         if view?.protectedView.generation != snapshot.view.protectedView.generation {
             shell?.invalidateProtectedPresentations()
@@ -387,6 +386,7 @@ extension LibraryModel {
         ordinaryLivePairImages.receive(snapshot)
         let previousError = view?.error
         view = snapshot.view
+        describeAgain()
         updateWindows(snapshot)
         protection.receive(snapshot)
         immichLocked.receive(snapshot)

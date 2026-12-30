@@ -11,7 +11,7 @@ states:
     identify:
       all:
         - {role: staticText, label: {contains: PRIVATE-}}
-        - {role: staticText, label: {contains: "37.12345"}}
+        - {role: link, label: 撮影場所をマップで開く}
       none: [{role: staticText, label: 写真を表示できません}]
   hidden:
     title: Info after the Apple source is hidden
@@ -21,9 +21,13 @@ states:
     forbid:
       - {role: staticText, label: {contains: PRIVATE-}}
       - {role: staticText, label: {contains: "37.12345"}}
+      - {role: link, label: 撮影場所をマップで開く}
       - {role: button, label: Apple Photos から削除}
 transitions:
   - from: info
     to: hidden
     name: Hide the Apple source
-    do: [{tap: {role: button, id: visibilityHideFixture}}]
+    do:
+      - {tap: {role: button, label: {prefix: Apple Photos、}}}
+      - {wait: {role: staticText, label: {contains: "37.12345"}}}
+      - {tap: {role: button, id: visibilityHideFixture}}
