@@ -159,6 +159,11 @@ struct AlbumDetailView: View {
 
     private func actions(_ value: AlbumSummary) -> some View {
         Menu("アルバムの操作", systemImage: "ellipsis.circle") {
+            Button("スライドショー", systemImage: "play.rectangle") {
+                Task { viewer = await model.slideshow(of: key, browse, choosing: selected) }
+            }
+            .accessibilityIdentifier("startSlideshow")
+            .disabled(value.visibleCount == 0)
             Button("写真を追加", systemImage: "plus") { sheet = .adding }.disabled(!value.permissions.add)
             Button("名前を変更", systemImage: "pencil") {
                 title = value.title

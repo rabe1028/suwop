@@ -12,9 +12,10 @@ struct ViewerRequest: Identifiable {
     var tile: PhotoTile?
     var source = Source.library
     var navigation: GalleryNavigation?
+    var slideshow: SlideshowPhotos?
 
     var id: String {
-        key.id
+        slideshow == nil ? key.id : "slideshow|\(key.id)"
     }
 }
 

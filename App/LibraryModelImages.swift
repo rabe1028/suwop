@@ -82,6 +82,19 @@ extension LibraryModel {
         try await ordinaryImage(ref.key, id: tileID(ref) as NSString, preview: true)
     }
 
+    /// Not cached: one of these takes as much memory as all previews together.
+    func detail(_ key: AssetKey) async throws -> PlatformImage {
+        guard key.provider == .apple, !isReadOnly(key) else { throw CancellationError() }
+        let context = shell?.beginWorkflow()
+        let revision = try await validateOrdinary(key, context: context)
+        let generation = thumbnailGeneration
+        let image = try await displayReady(fetchDetail(self, key))
+        _ = try await validateOrdinary(key, context: context, revision: revision)
+        try Task.checkCancellation()
+        guard generation == thumbnailGeneration, !isReadOnly(key) else { throw CancellationError() }
+        return image
+    }
+
     func preparePreviews(_ refs: [PreviewRef]) {
         let ordinary = refs.filter {
             ordinarySelected.descriptor(for: $0.key) == nil && ordinaryLivePairImages.descriptor(for: $0.key) == nil
@@ -222,7 +235,8 @@ extension LibraryModel {
     /// Decodes off the main thread so a prefetched raster does not stall its first frame.
     private func displayReady(_ image: PlatformImage) async -> PlatformImage {
         #if os(iOS)
-            await image.byPreparingForDisplay() ?? image
+            // UIKit never answers for an empty picture, so its load would not end.
+            image.size == .zero ? image : await image.byPreparingForDisplay() ?? image
         #else
             image
         #endif

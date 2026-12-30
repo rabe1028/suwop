@@ -153,6 +153,14 @@ import SuwopShell
         display(tile)
     }
 
+    /// Shows a photo that was not reached by turning. A list that lacks it takes it in after the one on screen.
+    func visit(_ tile: PhotoTile) {
+        if source.list != nil, !listed.contains(where: { $0.id == tile.id }) {
+            listed.insert(tile, at: index.map { $0 + 1 } ?? 0)
+        }
+        turned(to: tile, at: index ?? 0)
+    }
+
     func point(to key: AssetKey, in photo: UnifiedPhoto) {
         cursor.point(to: key, in: photo)
     }

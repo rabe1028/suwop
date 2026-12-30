@@ -3,6 +3,8 @@ import SwiftUI
 
 struct GallerySelectionBar: View {
     @ObservedObject var model: LibraryModel
+    let spec: () -> BrowserOptions?
+    let open: (ViewerRequest) -> Void
     @State private var confirmingShare = false
     @State private var destination: TransferTarget?
 
@@ -23,7 +25,7 @@ struct GallerySelectionBar: View {
             more
         }
         .labelStyle(.iconOnly).font(.title3)
-        .disabled(!actions.contains(.clear) || model.isBusy || model.gallerySelectionPending)
+        .disabled(model.isBusy || model.gallerySelectionPending)
         .padding(.horizontal, 20).padding(.vertical, 10)
         .confirmationDialog("原本ファイルを共有", isPresented: $confirmingShare, titleVisibility: .visible) {
             Button("\(model.selection.photos) 件の原本を共有") { model.applySelection("share") }
@@ -72,7 +74,13 @@ struct GallerySelectionBar: View {
     }
 
     private var more: some View {
-        Menu("選択した写真の操作", systemImage: "ellipsis.circle") {
+        Menu(actions.contains(.clear) ? "選択した写真の操作" : "写真の操作", systemImage: "ellipsis.circle") {
+            Button(
+                actions.contains(.clear) ? "選択した写真のスライドショー" : "すべての写真のスライドショー",
+                systemImage: "play.rectangle",
+                action: startSlideshow
+            )
+            .accessibilityIdentifier("startSlideshow")
             if model.canTransfer, actions.contains(.transfer) {
                 Menu("転送先を選択", systemImage: "arrow.left.arrow.right") {
                     ForEach(model.transferTargets.filter { $0.connection != nil }, id: \.connection) { target in
@@ -94,7 +102,17 @@ struct GallerySelectionBar: View {
                     model.applySelection("pasteEdits")
                 }
             }
-            Button("選択を解除", systemImage: "xmark.circle") { model.clearGallerySelection() }
+            if actions.contains(.clear) {
+                Button("選択を解除", systemImage: "xmark.circle") { model.clearGallerySelection() }
+            }
+        }
+    }
+
+    private func startSlideshow() {
+        Task {
+            if let spec = spec(), let request = await model.slideshow(ofSelected: spec) {
+                open(request)
+            }
         }
     }
 

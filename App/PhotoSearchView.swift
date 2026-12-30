@@ -27,7 +27,9 @@ struct PhotoSearchView: View {
                 .navigationTitle("検索")
                 .leadingTitle()
                 .toolbar { toolbar }
-                .safeAreaBar(edge: .bottom) { LibraryBar(model: model, selecting: selecting) }
+                .safeAreaBar(edge: .bottom) {
+                    LibraryBar(model: model, selecting: selecting, spec: { search.answer?.spec }, open: open)
+                }
                 .tabBarHidden(selecting)
                 .navigationDestination(item: $album) { AlbumDetailView(model: model, key: $0) }
                 .navigationDestination(isPresented: $showsAnalysis) {

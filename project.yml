@@ -217,10 +217,12 @@ targets:
       - path: VRT/Tests/AppleTrashCompletionTests.swift
       - path: VRT/Tests/BoundedJoinTests.swift
       - path: VRT/Tests/BridgeJSONValueTests.swift
+      - path: VRT/Tests/BurstTests.swift
       - path: VRT/Tests/CollectionSubmissionTests.swift
       - path: VRT/Tests/ConnectionTitleTests.swift
       - path: VRT/Tests/DatedLibrary.swift
       - path: VRT/Tests/DescriptionDraftTests.swift
+      - path: VRT/Tests/DetailRasterTests.swift
       - path: VRT/Tests/EffectBatchTests.swift
       - path: VRT/Tests/ForegroundAuthorizationTests.swift
       - path: VRT/Tests/ImportCaptureDateTests.swift
@@ -235,14 +237,19 @@ targets:
       - path: VRT/Tests/LibraryPreferenceTests.swift
       - path: VRT/Tests/LibraryPresentationContextTests.swift
       - path: VRT/Tests/LibraryReadinessTests.swift
+      - path: VRT/Tests/LiveTextTests.swift
       - path: VRT/Tests/LibraryRecoveryTests.swift
       - path: VRT/Tests/MacSweepTests.swift
       - path: VRT/Tests/MetadataObserverOrderingTests.swift
       - path: VRT/Tests/MetadataSubmissionTests.swift
+      - path: VRT/Tests/MoviePlayerTests.swift
       - path: VRT/Tests/NativeSubmissionGateTests.swift
       - path: VRT/Tests/OffscreenWindow.swift
       - path: VRT/Tests/OrdinaryLivePairPlaybackJoinTests.swift
       - path: VRT/Tests/OrganizationPresentationTests.swift
+      - path: VRT/Tests/PageMotionTests.swift
+      - path: VRT/Tests/PageOriginalsTests.swift
+      - path: VRT/Tests/PagePlaybackTests.swift
       - path: VRT/Tests/PhotoConditionTests.swift
       - path: VRT/Tests/PhotoDetailRowsTests.swift
       - path: VRT/Tests/PhotoFramingTests.swift
@@ -266,6 +273,7 @@ targets:
       - path: VRT/Tests/SemanticSearchBackgroundTests.swift
       - path: VRT/Tests/SemanticSearchLifecycleTests.swift
       - path: VRT/Tests/SemanticSearchSchedulingTests.swift
+      - path: VRT/Tests/SlideshowTests.swift
       - path: VRT/Tests/StagedRasterAuthorityTests.swift
       - path: VRT/Tests/SuggestionReadTests.swift
       - path: VRT/Tests/TimelineMonthsTests.swift
