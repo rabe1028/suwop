@@ -6,6 +6,8 @@ struct ZoomableImage {
     let identifier: String
     let tapped: @MainActor () -> Void
     let zoomed: @MainActor (Bool) -> Void
+    /// Gets the pixels that the longer side takes on screen after each change of size.
+    var magnified: @MainActor (CGFloat) -> Void = { _ in }
 }
 
 #if os(iOS)
@@ -17,6 +19,7 @@ struct ZoomableImage {
         func updateUIView(_ view: ZoomView, context _: Context) {
             view.tapped = tapped
             view.zoomed = zoomed
+            view.magnified = magnified
             view.display(image, label: label, identifier: identifier)
         }
     }
@@ -24,6 +27,7 @@ struct ZoomableImage {
     final class ZoomView: UIScrollView, UIScrollViewDelegate {
         var tapped: @MainActor () -> Void = {}
         var zoomed: @MainActor (Bool) -> Void = { _ in }
+        var magnified: @MainActor (CGFloat) -> Void = { _ in }
         private let picture = UIImageView()
         private var page = CGSize.zero
         private let shield = ViewerDismissalShield()
@@ -117,6 +121,12 @@ struct ZoomableImage {
             }
         }
 
+        func scrollViewDidEndZooming(_: UIScrollView, with _: UIView?, atScale _: CGFloat) {
+            if enlarged {
+                magnified(max(picture.frame.width, picture.frame.height) * traitCollection.displayScale)
+            }
+        }
+
         @objc private func singleTapped() {
             tapped()
         }
@@ -177,10 +187,12 @@ struct ZoomableImage {
 
     private struct MagnifiedImage: View {
         let picture: ZoomableImage
+        @State private var page = CGSize.zero
         @State private var scale: CGFloat = 1
         @State private var settledScale: CGFloat = 1
         @State private var offset = CGSize.zero
         @State private var settledOffset = CGSize.zero
+        @Environment(\.displayScale) private var displayScale
 
         var body: some View {
             GeometryReader { geometry in
@@ -191,16 +203,18 @@ struct ZoomableImage {
                     .gesture(MagnifyGesture().onChanged { value in
                         scale = min(6, max(1, settledScale * value.magnification))
                         offset = bounded(settledOffset, in: size)
-                    }.onEnded { _ in settle() })
+                    }.onEnded { _ in settle(in: size) })
                     .simultaneousGesture(DragGesture().onChanged { value in
                         guard scale > 1 else { return }
                         offset = bounded(CGSize(
                             width: settledOffset.width + value.translation.width,
                             height: settledOffset.height + value.translation.height
                         ), in: size)
-                    }.onEnded { _ in settle() })
-                    .onTapGesture(count: 2) { toggleZoom() }
+                    }.onEnded { _ in settle(in: size) })
+                    .onTapGesture(count: 2) { toggleZoom(in: size) }
                     .onTapGesture { picture.tapped() }
+                    .onAppear { page = size }
+                    .onChange(of: size) { _, size in page = size }
             }
             .clipped()
             .onChange(of: scale > 1) { _, enlarged in picture.zoomed(enlarged) }
@@ -208,28 +222,37 @@ struct ZoomableImage {
             .accessibilityAddTraits(.isImage)
             .accessibilityLabel(picture.label)
             .accessibilityIdentifier(picture.identifier)
-            .accessibilityAction(named: "拡大・縮小") { toggleZoom() }
+            .accessibilityAction(named: "拡大・縮小") { toggleZoom(in: page) }
         }
 
-        private func toggleZoom() {
+        private func toggleZoom(in page: CGSize) {
             withAnimation {
                 scale = scale > 1 ? 1 : 2.5
                 offset = .zero
             }
-            settle()
+            settle(in: page)
         }
 
-        private func settle() {
+        private func settle(in page: CGSize) {
             settledScale = scale
             settledOffset = offset
+            if scale > 1 {
+                let shown = shown(in: page)
+                picture.magnified(max(shown.width, shown.height) * displayScale)
+            }
+        }
+
+        private func shown(in page: CGSize) -> CGSize {
+            let image = picture.image.size
+            guard image.width > 0, image.height > 0 else { return .zero }
+            let ratio = min(page.width / image.width, page.height / image.height) * scale
+            return CGSize(width: image.width * ratio, height: image.height * ratio)
         }
 
         private func bounded(_ value: CGSize, in page: CGSize) -> CGSize {
-            let image = picture.image.size
-            guard image.width > 0, image.height > 0 else { return .zero }
-            let fit = min(page.width / image.width, page.height / image.height)
-            let width = max(0, (image.width * fit * scale - page.width) / 2)
-            let height = max(0, (image.height * fit * scale - page.height) / 2)
+            let shown = shown(in: page)
+            let width = max(0, (shown.width - page.width) / 2)
+            let height = max(0, (shown.height - page.height) / 2)
             return CGSize(
                 width: min(width, max(-width, value.width)),
                 height: min(height, max(-height, value.height))

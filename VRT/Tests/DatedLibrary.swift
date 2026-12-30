@@ -93,6 +93,15 @@ import XCTest
         get throws { try XCTUnwrap(model.query) }
     }
 
+    /// Shows a photo the way one is that can only be looked at.
+    func makeReadOnly(_ photo: Int) throws {
+        var view = try XCTUnwrap(model.view)
+        view.ordinarySelectedPresentation = [
+            .init(currentVisibility: .timeline, generation: 1, key: Self.key(photo), proofID: "test"),
+        ]
+        model.ordinarySelected.receive(RuntimeSnapshot(revision: .max, view: view))
+    }
+
     static let album = AlbumKey(provider: .apple, scope: "test", albumID: "album")
 
     static func key(_ photo: Int) -> AssetKey {
