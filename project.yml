@@ -218,6 +218,7 @@ targets:
       - path: VRT/Tests/BoundedJoinTests.swift
       - path: VRT/Tests/BridgeJSONValueTests.swift
       - path: VRT/Tests/BurstTests.swift
+      - path: VRT/Tests/CollectionArrangementTests.swift
       - path: VRT/Tests/CollectionSubmissionTests.swift
       - path: VRT/Tests/ConnectionTitleTests.swift
       - path: VRT/Tests/DatedLibrary.swift
@@ -243,6 +244,7 @@ targets:
       - path: VRT/Tests/MacSweepTests.swift
       - path: VRT/Tests/MetadataObserverOrderingTests.swift
       - path: VRT/Tests/MetadataSubmissionTests.swift
+      - path: VRT/Tests/MomentTests.swift
       - path: VRT/Tests/MoviePlayerTests.swift
       - path: VRT/Tests/NativeSubmissionGateTests.swift
       - path: VRT/Tests/OffscreenWindow.swift
@@ -251,12 +253,16 @@ targets:
       - path: VRT/Tests/PageMotionTests.swift
       - path: VRT/Tests/PageOriginalsTests.swift
       - path: VRT/Tests/PagePlaybackTests.swift
+      - path: VRT/Tests/PeopleTests.swift
       - path: VRT/Tests/PhotoConditionTests.swift
       - path: VRT/Tests/PhotoDetailRowsTests.swift
       - path: VRT/Tests/PhotoFramingTests.swift
+      - path: VRT/Tests/PhotoGroupTests.swift
       - path: VRT/Tests/PhotoInfoTests.swift
       - path: VRT/Tests/PhotoLabelsTests.swift
+      - path: VRT/Tests/PhotoMapTests.swift
       - path: VRT/Tests/PhotoSearchTests.swift
+      - path: VRT/Tests/PinTests.swift
       - path: VRT/Tests/PlaceNamesTests.swift
       - path: VRT/Tests/PrivateMediaAllocationLedgerTests.swift
       - path: VRT/Tests/PrivateMediaCapturedDrainTests.swift
@@ -266,6 +272,7 @@ targets:
       - path: VRT/Tests/PrivateMediaRenameTests.swift
       - path: VRT/Tests/PrivateVideoInspectionOwnershipTests.swift
       - path: VRT/Tests/PrivateVideoNamespaceTests.swift
+      - path: VRT/Tests/RecentPhotosTests.swift
       - path: VRT/Tests/PrivateVideoRenewalCancellationTests.swift
       - path: VRT/Tests/PrivateVideoRenewalOrderingTests.swift
       - path: VRT/Tests/PrivateVideoRenewalQuiescenceTests.swift

@@ -77,6 +77,10 @@ extension LibraryQuery {
         let dates = try await organizationRecollections(.init(reference: date))
         guard let group = places.first?.group, detail.receipt?.id == id else { throw SuwopError("Missing detail") }
         let records = try await organizationRecords(.init(group: group, limit: 100))
+        let spec = BrowserOptions(filter: .all, query: "", sort: .newest, source: .records(group))
+        guard try await layout(.init(grouping: .all, spec: spec)).total > 0 else {
+            throw SuwopError("Missing group section")
+        }
         print(
             "Selection \(selection.photos) targets \(targets.count) receipts \(receipts.count) blockers \(detail.moveBlockers.count)"
         )

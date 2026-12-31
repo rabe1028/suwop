@@ -199,6 +199,30 @@ public final class LibraryQuery: WindowReading {
         try await read(21, request)
     }
 
+    public func photoMap(_ request: PhotoMap) async throws -> [RecordGroupSummary] {
+        try await read(40, request)
+    }
+
+    public func recentDays(_ request: RecentDays) async throws -> [RecordGroupSummary] {
+        try await read(41, request)
+    }
+
+    public func trips(_ request: Trips) async throws -> [RecordGroupSummary] {
+        try await read(42, request)
+    }
+
+    public func assetTiles(_ request: AssetTiles) async throws -> [AssetTile] {
+        try await read(43, request)
+    }
+
+    public func people(_ request: People) async throws -> [PersonSummary] {
+        try await read(44, request)
+    }
+
+    public func pinnedAlbums(_ request: PinnedAlbums) async throws -> [PinnedAlbum] {
+        try await read(45, request)
+    }
+
     public func sharedIndexPage(after: Int64) async throws -> IndexPage {
         try await read(31, IndexExport(after: after))
     }

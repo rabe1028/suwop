@@ -38,7 +38,7 @@ struct PhotoAlbumSection: View {
         if !list.rows.isEmpty || list.remaining > 0 {
             Section("アルバム") {
                 ForEach(list.rows, id: \.key) { album in
-                    NavigationLink(value: album.key) {
+                    NavigationLink(value: PhotoInfoPage.album(album.key)) {
                         Label {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(album.title)

@@ -24,8 +24,8 @@ struct LibraryDeferredRefreshes {
 }
 
 extension LibraryModel {
-    /// Navigation events have no native IO and must overtake a held people page.
-    /// Their own short queue preserves leave/reopen order without waiting for that page.
+    /// Navigation events have no native IO and must overtake a held workflow.
+    /// Their own short queue preserves leave/reopen order without waiting for it.
     func queueOrganizationNavigation(_ event: [String: JSONValue]) {
         guard runtimeRecovery == .idle, let runtime else { return }
         let previous = organizationNavigationWork

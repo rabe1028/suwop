@@ -2,10 +2,9 @@ import SuwopShell
 import SwiftUI
 import UIKit
 
-/// Synthetic protocol replies drive the production connect, scan and people workflow.
+/// Synthetic protocol replies drive the production connect and scan workflow.
 /// There is no network transport, native photo library or direct ViewModel injection.
 @MainActor private final class OrganizationPeopleUIFixture: ObservableObject {
-    enum ReplyMode { case success, failure, held }
     static let address = "https://organization-people-fixture.example"
     static let endpoint = address + "/api"
     static let owner = "33333333-3333-4333-8333-333333333333"
@@ -15,10 +14,6 @@ import UIKit
     @Published private(set) var model: LibraryModel?
     @Published private(set) var nativeContentSize = "pending"
     @Published private(set) var failure: String?
-    @Published private(set) var heldPage = false
-    @Published private(set) var peopleReads = 0
-    var mode: ReplyMode = .success
-    private var held: CheckedContinuation<Void, Never>?
     private var revoked = false
 
     func start() async {
@@ -77,13 +72,6 @@ import UIKit
         } catch { failure = error.userFacingMessage }
     }
 
-    func releasePage() {
-        mode = .success
-        held?.resume()
-        held = nil
-        heldPage = false
-    }
-
     func revoke() {
         revoked = true
         model?.refresh()
@@ -130,12 +118,12 @@ import UIKit
                 provider: .apple,
                 scope: "organization-people-apple"
             ))
-        case "http": return try await http((operation.data ?? .null).decode(HttpRequest.self))
+        case "http": return try http((operation.data ?? .null).decode(HttpRequest.self))
         default: throw SuwopError("Unexpected people UI fixture effect: \(operation.type)")
         }
     }
 
-    private func http(_ request: HttpRequest) async throws -> JSONValue {
+    private func http(_ request: HttpRequest) throws -> JSONValue {
         guard request.url.hasPrefix(Self.endpoint + "/") else { throw SuwopError("Unexpected people fixture origin") }
         let path = String(request.url.dropFirst(Self.endpoint.count + 1))
         let body: JSONValue
@@ -148,7 +136,7 @@ import UIKit
             switch path {
             case "users/me": body = .object(["id": .string(Self.owner)])
             case "albums": body = .array([])
-            case "search/metadata": return try await search(request)
+            case "search/metadata": return try search()
             case "assets/\(Self.assetID)": body = raw(Self.assetID)
             case "assets/\(Self.protectedID)": body = raw(Self.protectedID)
             default:
@@ -162,26 +150,8 @@ import UIKit
         return try .from(HttpResponse(body: body, status: 200))
     }
 
-    private func search(_ request: HttpRequest) async throws -> JSONValue {
-        let namesPhotos = request.body["filter"]["or"] != .null
-        let items: [JSONValue]
-        if namesPhotos {
-            peopleReads += 1
-            let requested = try request.body["filter"]["or"].decode([JSONValue].self)
-                .compactMap { $0["id"]["eq"].string }
-            guard requested == [Self.assetID]
-            else { throw SuwopError("People query included protected or unknown source") }
-            if mode == .failure {
-                return try .from(HttpResponse(body: .null, status: 503))
-            }
-            if mode == .held {
-                heldPage = true
-                await withCheckedContinuation { held = $0 }
-            }
-            items = [raw(Self.assetID)]
-        } else {
-            items = revoked ? [] : [raw(Self.assetID), raw(Self.protectedID)]
-        }
+    private func search() throws -> JSONValue {
+        let items: [JSONValue] = revoked ? [] : [raw(Self.assetID), raw(Self.protectedID)]
         return try .from(HttpResponse(body: .object([
             "assets": .object([
                 "items": .array(items),
@@ -196,14 +166,9 @@ import UIKit
     var body: some View {
         VStack(spacing: 0) {
             Menu("検証の操作") {
-                Button("人物読取を失敗") { fixture.mode = .failure }.accessibilityIdentifier("fixturePeopleFailure")
-                Button("人物読取を保留") { fixture.mode = .held }.accessibilityIdentifier("fixturePeopleHold")
-                Button("人物読取を解放") { fixture.releasePage() }.accessibilityIdentifier("fixturePeopleRelease")
                 Button("権限を取消") { fixture.revoke() }.accessibilityIdentifier("fixturePeopleRevoke")
             }.accessibilityIdentifier("organizationFixtureActions")
             Text(fixture.nativeContentSize).font(.caption).accessibilityIdentifier("fixtureNativeContentSize")
-            Text(fixture.heldPage ? "held" : "ready").font(.caption).accessibilityIdentifier("fixturePeoplePage")
-            Text("\(fixture.peopleReads)").font(.caption).accessibilityIdentifier("fixturePeopleReads")
             if let model = fixture.model {
                 if VRTLaunch.arguments.contains("--start-at-organization-browser") {
                     GalleryView(organizationFixtureModel: model)

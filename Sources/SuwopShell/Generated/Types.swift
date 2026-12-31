@@ -950,6 +950,24 @@ public struct AssetReply: Codable, Sendable {
     }
 }
 
+public struct AssetTile: Codable, Sendable {
+    public var asset: Int64
+    public var key: AssetKey
+    public var tile: PhotoTile
+    public init(asset: Int64, key: AssetKey, tile: PhotoTile) {
+        self.asset = asset
+        self.key = key
+        self.tile = tile
+    }
+}
+
+public struct AssetTiles: Codable, Sendable {
+    public var keys: [AssetKey]
+    public init(keys: [AssetKey] = []) {
+        self.keys = keys
+    }
+}
+
 public struct Batch: Codable, Sendable {
     public var formatVersion: Int64
     public var id: String
@@ -4230,38 +4248,6 @@ public struct OrganizationMember: Codable, Sendable {
     }
 }
 
-public struct OrganizationPeopleView: Codable, Sendable {
-    public var error: String?
-    public var groups: [OrganizationPersonGroup]
-    public var loaded: Bool
-    public var loading: Bool
-    public var partialCoverage: Bool
-    public var truncated: Bool
-    public init(error: String? = nil, groups: [OrganizationPersonGroup] = [], loaded: Bool, loading: Bool, partialCoverage: Bool, truncated: Bool) {
-        self.error = error
-        self.groups = groups
-        self.loaded = loaded
-        self.loading = loading
-        self.partialCoverage = partialCoverage
-        self.truncated = truncated
-    }
-}
-
-public struct OrganizationPersonGroup: Codable, Sendable {
-    public var id: String
-    public var members: [OrganizationMember]
-    public var name: String
-    public var personID: String
-    public var scope: String
-    public init(id: String, members: [OrganizationMember] = [], name: String, personID: String, scope: String) {
-        self.id = id
-        self.members = members
-        self.name = name
-        self.personID = personID
-        self.scope = scope
-    }
-}
-
 public struct OrganizationPlaces: Codable, Sendable {
     public var after: Int64?
     public var limit: Int64
@@ -4538,12 +4524,49 @@ public struct PendingUpload: Codable, Sendable {
     }
 }
 
+public struct People: Codable, Sendable {
+    public var after: PersonCursor?
+    public var keys: [PersonKey]
+    public var limit: Int64
+    public init(after: PersonCursor? = nil, keys: [PersonKey] = [], limit: Int64) {
+        self.after = after
+        self.keys = keys
+        self.limit = limit
+    }
+}
+
+public struct PersonCursor: Codable, Sendable {
+    public var count: Int64
+    public var id: Int64
+    public var isUnnamed: Bool
+    public init(count: Int64, id: Int64, isUnnamed: Bool) {
+        self.count = count
+        self.id = id
+        self.isUnnamed = isUnnamed
+    }
+}
+
 public struct PersonKey: Codable, Sendable {
     public var id: String
     public var scope: String
     public init(id: String, scope: String) {
         self.id = id
         self.scope = scope
+    }
+}
+
+public struct PersonSummary: Codable, Sendable {
+    public var count: Int64
+    public var cover: PreviewRef?
+    public var cursor: PersonCursor
+    public var key: PersonKey
+    public var name: String
+    public init(count: Int64, cover: PreviewRef? = nil, cursor: PersonCursor, key: PersonKey, name: String) {
+        self.count = count
+        self.cover = cover
+        self.cursor = cursor
+        self.key = key
+        self.name = name
     }
 }
 
@@ -4659,6 +4682,21 @@ public struct PhotoInfo: Codable, Sendable {
     }
 }
 
+public struct PhotoMap: Codable, Sendable {
+    public var across: Int64
+    public var latitude: Double
+    public var latitudeSpan: Double
+    public var longitude: Double
+    public var longitudeSpan: Double
+    public init(across: Int64, latitude: Double, latitudeSpan: Double, longitude: Double, longitudeSpan: Double) {
+        self.across = across
+        self.latitude = latitude
+        self.latitudeSpan = latitudeSpan
+        self.longitude = longitude
+        self.longitudeSpan = longitudeSpan
+    }
+}
+
 public struct PhotoPosition: Codable, Sendable {
     public var index: Int64
     public var section: Int64?
@@ -4722,6 +4760,24 @@ public struct PhotoTiles: Codable, Sendable {
     public init(ids: [Int64] = [], spec: BrowserOptions? = nil) {
         self.ids = ids
         self.spec = spec
+    }
+}
+
+public struct PinnedAlbum: Codable, Sendable {
+    public var album: AlbumSummary?
+    public var gone: Bool
+    public var key: AlbumKey
+    public init(album: AlbumSummary? = nil, gone: Bool, key: AlbumKey) {
+        self.album = album
+        self.gone = gone
+        self.key = key
+    }
+}
+
+public struct PinnedAlbums: Codable, Sendable {
+    public var keys: [AlbumKey]
+    public init(keys: [AlbumKey] = []) {
+        self.keys = keys
     }
 }
 
@@ -5142,12 +5198,21 @@ public struct Receipts: Codable, Sendable {
     }
 }
 
+public struct RecentDays: Codable, Sendable {
+    public var limit: Int64
+    public init(limit: Int64) {
+        self.limit = limit
+    }
+}
+
 public struct RecordEntry: Codable, Sendable {
     public var member: OrganizationMember
     public var ordinal: Int64
-    public init(member: OrganizationMember, ordinal: Int64) {
+    public var preview: PreviewRef
+    public init(member: OrganizationMember, ordinal: Int64, preview: PreviewRef) {
         self.member = member
         self.ordinal = ordinal
+        self.preview = preview
     }
 }
 
@@ -5177,10 +5242,78 @@ public struct RecordGroupDuplicateData: Codable, Sendable {
     }
 }
 
+public struct RecordGroupMapCellData: Codable, Sendable {
+    public var column: Int64
+    public var level: Int64
+    public var row: Int64
+    public init(column: Int64, level: Int64, row: Int64) {
+        self.column = column
+        self.level = level
+        self.row = row
+    }
+    private enum CodingKeys: String, CodingKey { case column, level, row }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["column", "level", "row"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        column = try values.decode(Int64.self, forKey: .column)
+        level = try values.decode(Int64.self, forKey: .level)
+        row = try values.decode(Int64.self, forKey: .row)
+    }
+}
+
+public struct RecordGroupNearbyData: Codable, Sendable {
+    public var latitude: Double
+    public var longitude: Double
+    public init(latitude: Double, longitude: Double) {
+        self.latitude = latitude
+        self.longitude = longitude
+    }
+    private enum CodingKeys: String, CodingKey { case latitude, longitude }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["latitude", "longitude"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        latitude = try values.decode(Double.self, forKey: .latitude)
+        longitude = try values.decode(Double.self, forKey: .longitude)
+    }
+}
+
+public struct RecordGroupDaysData: Codable, Sendable {
+    public var first: Int64
+    public var last: Int64
+    public init(first: Int64, last: Int64) {
+        self.first = first
+        self.last = last
+    }
+    private enum CodingKeys: String, CodingKey { case first, last }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["first", "last"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        first = try values.decode(Int64.self, forKey: .first)
+        last = try values.decode(Int64.self, forKey: .last)
+    }
+}
+
+public struct RecordGroupAssetsData: Codable, Sendable {
+    public var ids: [Int64]
+    public init(ids: [Int64] = []) {
+        self.ids = ids
+    }
+    private enum CodingKeys: String, CodingKey { case ids }
+    public init(from decoder: any Decoder) throws {
+        try requireSchemaKeys(decoder, allowed: ["ids"])
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        ids = try values.decode([Int64].self, forKey: .ids)
+    }
+}
+
 public enum RecordGroup: Codable, Sendable {
     case `place`(RecordGroupPlaceData)
     case `duplicate`(RecordGroupDuplicateData)
     case `recollection`(OrganizationDate)
+    case `mapCell`(RecordGroupMapCellData)
+    case `nearby`(RecordGroupNearbyData)
+    case `days`(RecordGroupDaysData)
+    case `assets`(RecordGroupAssetsData)
     private enum CodingKeys: String, CodingKey { case type, data }
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -5194,6 +5327,18 @@ public enum RecordGroup: Codable, Sendable {
         case "recollection":
             try requireSchemaKeys(decoder, allowed: ["type", "data"])
             self = .recollection(try values.decode(OrganizationDate.self, forKey: .data))
+        case "mapCell":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .mapCell(try values.decode(RecordGroupMapCellData.self, forKey: .data))
+        case "nearby":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .nearby(try values.decode(RecordGroupNearbyData.self, forKey: .data))
+        case "days":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .days(try values.decode(RecordGroupDaysData.self, forKey: .data))
+        case "assets":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .assets(try values.decode(RecordGroupAssetsData.self, forKey: .data))
         default:
             throw DecodingError.dataCorruptedError(forKey: .type, in: values,
                 debugDescription: "Unknown enum tag")
@@ -5211,17 +5356,31 @@ public enum RecordGroup: Codable, Sendable {
         case let .recollection(data):
             try values.encode("recollection", forKey: .type)
             try values.encode(data, forKey: .data)
+        case let .mapCell(data):
+            try values.encode("mapCell", forKey: .type)
+            try values.encode(data, forKey: .data)
+        case let .nearby(data):
+            try values.encode("nearby", forKey: .type)
+            try values.encode(data, forKey: .data)
+        case let .days(data):
+            try values.encode("days", forKey: .type)
+            try values.encode(data, forKey: .data)
+        case let .assets(data):
+            try values.encode("assets", forKey: .type)
+            try values.encode(data, forKey: .data)
         }
     }
 }
 
 public struct RecordGroupSummary: Codable, Sendable {
     public var count: Int64
+    public var cover: PreviewRef?
     public var group: RecordGroup
     public var latitude: Double?
     public var longitude: Double?
-    public init(count: Int64, group: RecordGroup, latitude: Double? = nil, longitude: Double? = nil) {
+    public init(count: Int64, cover: PreviewRef? = nil, group: RecordGroup, latitude: Double? = nil, longitude: Double? = nil) {
         self.count = count
+        self.cover = cover
         self.group = group
         self.latitude = latitude
         self.longitude = longitude
@@ -5613,14 +5772,13 @@ public struct ShellView: Codable, Sendable {
     public var ordinarySelectedPending: [OrdinarySelectedImageRequest]
     public var ordinarySelectedPresentation: [OrdinarySelectedPresentation]
     public var organizationReference: OrganizationDate?
-    public var people: OrganizationPeopleView
     public var privateContentRevision: String
     public var privateMediaCleanup: [PrivateMediaCleanupView]
     public var protectedView: ProtectedView
     public var remoteVersion: Version?
     public var serverVersion: String?
     public var status: String
-    public init(amazonConnection: AmazonConnection? = nil, amazonConnections: [AmazonConnection] = [], appleScanActive: Bool, appleScope: String, browser: BrowserOptions, busy: Bool, canTransfer: Bool, connection: ConnectionSettings? = nil, connectionNames: [ConnectionName] = [], contentChangeIndependentProviders: [Provider] = [], editClipboard: EditClipboard? = nil, error: String? = nil, immichArchiveView: ImmichArchiveView, immichConnections: [ImmichConnection] = [], immichLiveResources: ImmichLiveResourcesView? = nil, immichLockedView: ImmichLockedView, immichVisibilityView: ImmichVisibilityView, importNotices: [ImportNotice] = [], libraryReadiness: LibraryReadiness, liveKeepPrompt: LiveKeepPrompt? = nil, livePlacementCleanup: LivePlacementCleanup? = nil, livePlacementHistory: LivePlacementHistory, livePlacementPrompt: LivePlacementPrompt? = nil, ordinaryLiveActions: [OrdinaryLivePairAction] = [], ordinaryLiveImagePending: [PairImagePending] = [], ordinaryLiveImages: [PairImageAccess] = [], ordinaryLivePairs: [PairPresentation] = [], ordinaryLiveProgress: OrdinaryLiveReadProgress? = nil, ordinarySelectedGeneration: Int64, ordinarySelectedImages: [OrdinarySelectedImageAccess] = [], ordinarySelectedPending: [OrdinarySelectedImageRequest] = [], ordinarySelectedPresentation: [OrdinarySelectedPresentation] = [], organizationReference: OrganizationDate? = nil, people: OrganizationPeopleView, privateContentRevision: String, privateMediaCleanup: [PrivateMediaCleanupView] = [], protectedView: ProtectedView, remoteVersion: Version? = nil, serverVersion: String? = nil, status: String) {
+    public init(amazonConnection: AmazonConnection? = nil, amazonConnections: [AmazonConnection] = [], appleScanActive: Bool, appleScope: String, browser: BrowserOptions, busy: Bool, canTransfer: Bool, connection: ConnectionSettings? = nil, connectionNames: [ConnectionName] = [], contentChangeIndependentProviders: [Provider] = [], editClipboard: EditClipboard? = nil, error: String? = nil, immichArchiveView: ImmichArchiveView, immichConnections: [ImmichConnection] = [], immichLiveResources: ImmichLiveResourcesView? = nil, immichLockedView: ImmichLockedView, immichVisibilityView: ImmichVisibilityView, importNotices: [ImportNotice] = [], libraryReadiness: LibraryReadiness, liveKeepPrompt: LiveKeepPrompt? = nil, livePlacementCleanup: LivePlacementCleanup? = nil, livePlacementHistory: LivePlacementHistory, livePlacementPrompt: LivePlacementPrompt? = nil, ordinaryLiveActions: [OrdinaryLivePairAction] = [], ordinaryLiveImagePending: [PairImagePending] = [], ordinaryLiveImages: [PairImageAccess] = [], ordinaryLivePairs: [PairPresentation] = [], ordinaryLiveProgress: OrdinaryLiveReadProgress? = nil, ordinarySelectedGeneration: Int64, ordinarySelectedImages: [OrdinarySelectedImageAccess] = [], ordinarySelectedPending: [OrdinarySelectedImageRequest] = [], ordinarySelectedPresentation: [OrdinarySelectedPresentation] = [], organizationReference: OrganizationDate? = nil, privateContentRevision: String, privateMediaCleanup: [PrivateMediaCleanupView] = [], protectedView: ProtectedView, remoteVersion: Version? = nil, serverVersion: String? = nil, status: String) {
         self.amazonConnection = amazonConnection
         self.amazonConnections = amazonConnections
         self.appleScanActive = appleScanActive
@@ -5654,7 +5812,6 @@ public struct ShellView: Codable, Sendable {
         self.ordinarySelectedPending = ordinarySelectedPending
         self.ordinarySelectedPresentation = ordinarySelectedPresentation
         self.organizationReference = organizationReference
-        self.people = people
         self.privateContentRevision = privateContentRevision
         self.privateMediaCleanup = privateMediaCleanup
         self.protectedView = protectedView
@@ -6197,6 +6354,13 @@ public struct TrashWindow: Codable, Sendable {
     }
 }
 
+public struct Trips: Codable, Sendable {
+    public var limit: Int64
+    public init(limit: Int64) {
+        self.limit = limit
+    }
+}
+
 public struct UnifiedPhoto: Codable, Sendable {
     public var assets: [StoredAsset]
     public var presence: Presence
@@ -6532,6 +6696,7 @@ public enum WindowSource: Codable, Sendable {
     case `gallery`
     case `album`(AlbumKey)
     case `albumCandidates`(AlbumKey)
+    case `records`(RecordGroup)
     private enum CodingKeys: String, CodingKey { case type, data }
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -6545,6 +6710,9 @@ public enum WindowSource: Codable, Sendable {
         case "albumCandidates":
             try requireSchemaKeys(decoder, allowed: ["type", "data"])
             self = .albumCandidates(try values.decode(AlbumKey.self, forKey: .data))
+        case "records":
+            try requireSchemaKeys(decoder, allowed: ["type", "data"])
+            self = .records(try values.decode(RecordGroup.self, forKey: .data))
         default:
             throw DecodingError.dataCorruptedError(forKey: .type, in: values,
                 debugDescription: "Unknown enum tag")
@@ -6560,6 +6728,9 @@ public enum WindowSource: Codable, Sendable {
             try values.encode(data, forKey: .data)
         case let .albumCandidates(data):
             try values.encode("albumCandidates", forKey: .type)
+            try values.encode(data, forKey: .data)
+        case let .records(data):
+            try values.encode("records", forKey: .type)
             try values.encode(data, forKey: .data)
         }
     }

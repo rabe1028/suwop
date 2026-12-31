@@ -63,6 +63,7 @@ struct PhotoViewer: View {
             .plays(playback, playable, in: model, isActive: scenePhase != .background)
             .task(id: model.query.map(ObjectIdentifier.init)) { await photos.open(model) }
             .keepsUp(photos, with: model)
+            .remembersViewed(photos, in: model)
             .task(id: photos.subject(in: model)) { await findBurst() }
             .onChange(of: photos.neighbours, initial: true) { _, neighbours in
                 model.preparePreviews([neighbours.next, neighbours.previous].compactMap(\.self))
