@@ -289,7 +289,11 @@ fn an_album_change_reloads_only_windows_that_search() -> Test {
 
 #[test]
 fn a_search_during_the_first_scan_uses_only_seen_photos() -> Test {
-    let mut assets = assets(&[("first.jpg", (2025, 7, 10)), ("second.jpg", (2025, 7, 10))]);
+    let mut assets = assets(&[
+        ("first.jpg", (2025, 7, 10)),
+        ("older.jpg", (2024, 7, 10)),
+        ("unseen.jpg", (2026, 7, 10)),
+    ]);
     for asset in &mut assets {
         asset.is_favorite = true;
     }
@@ -298,7 +302,7 @@ fn a_search_during_the_first_scan_uses_only_seen_photos() -> Test {
         let scope = tx.scope(Provider::Apple, "apple")?;
         tx.upsert_assets(scope, &assets, Upsert::Verified)?;
         let scan = tx.begin_scan(scope)?;
-        tx.scan_batch(scan, &assets[..1], &[])?;
+        tx.scan_batch(scan, &assets[..2], &[])?;
         Ok(())
     })?;
     let library = Library {
@@ -310,17 +314,31 @@ fn a_search_during_the_first_scan_uses_only_seen_photos() -> Test {
         ("2025年", vec![0]),
         ("2025-7", vec![0]),
         ("2025-1", vec![]),
-        ("7月", vec![0]),
-        ("お気に入り", vec![0]),
-        ("icloud", vec![0]),
-        ("jpg", vec![0]),
-        ("second", vec![]),
-        ("2024年", vec![]),
+        ("7月", vec![0, 1]),
+        ("お気に入り", vec![0, 1]),
+        ("icloud", vec![0, 1]),
+        ("jpg", vec![0, 1]),
+        ("unseen", vec![]),
+        ("2026年", vec![]),
         ("動画", vec![]),
         ("immich", vec![]),
     ] {
         assert_eq!(library.find(query)?, expected, "{query}");
     }
+    let outline = library.outline("jpg")?;
+    let periods: Vec<_> = outline
+        .periods
+        .iter()
+        .map(|period| (period.phrase.as_str(), period.count, &period.cover.key))
+        .collect();
+    assert_eq!(
+        periods,
+        [
+            ("2025年", 1, &library.assets[0].key),
+            ("2024年", 1, &library.assets[1].key),
+        ]
+    );
+    assert_eq!((outline.media, outline.fields), (None, None));
     Ok(())
 }
 
@@ -526,17 +544,30 @@ fn a_year_shows_its_newest_photo() -> Test {
         ("b.jpg", (2025, 12, 31)),
         ("c.jpg", (2025, 12, 1)),
         ("d.jpg", (2024, 12, 31)),
+        ("e.jpg", (2025, 12, 31)),
     ]))?;
-    let covers: Vec<_> = library
-        .outline("")?
-        .periods
+    let tied = page(&library.catalog, &library.session, search("2025-12-31"))?;
+    assert_eq!(library.indexes(&tied.tiles), [1, 4]);
+    let newest = tied
+        .tiles
         .into_iter()
-        .map(|period| period.cover.key)
+        .max_by_key(|tile| tile.id)
+        .ok_or("missing newest tile")?;
+
+    let outline = library.outline("")?;
+    let periods: Vec<_> = outline
+        .periods
+        .iter()
+        .map(|period| (period.phrase.as_str(), period.count, &period.cover.key))
         .collect();
     assert_eq!(
-        covers,
-        [library.assets[1].key.clone(), library.assets[3].key.clone()]
+        periods,
+        [
+            ("2025年", 4, &newest.preview.key),
+            ("2024年", 1, &library.assets[3].key),
+        ]
     );
+    assert_eq!(outline.fields, Some(vec![]));
     Ok(())
 }
 
