@@ -1,15 +1,19 @@
 mod common;
+mod days;
 mod names;
 mod nearest;
 mod totals;
 pub use common::{CommonAlbum, CommonFacet};
 pub use totals::Survey;
 
+pub use days::PhotoDay;
+
 use crate::{
     PresenceClass, ReadTx, Result, ScopeFlags, StoreError, WriteTx, assets,
     choice::Choice,
     materialize::zone,
     model::{AssetKey, Presence, Provider},
+    organization::Group,
     presence,
     search::{self, Columns, Term},
 };
@@ -44,18 +48,23 @@ pub struct Criteria {
     pub terms: Vec<Term>,
     pub choices: Vec<Choice>,
     pub allowed: Option<Vec<Presence>>,
+    pub group: Option<Group>,
 }
 
 impl Criteria {
     fn unfiltered(&self) -> bool {
+        self.terms.is_empty() && self.unfiltered_except_terms()
+    }
+
+    fn unfiltered_except_terms(&self) -> bool {
         self.album.is_none()
             && self.require == 0
             && self.exclude == 0
             && self.provider.is_none()
             && self.destination.is_none()
-            && self.terms.is_empty()
             && self.choices.is_empty()
             && self.allowed.is_none()
+            && self.group.is_none()
     }
 
     fn by_name(&self) -> bool {
@@ -162,6 +171,7 @@ pub struct Browse<'a> {
     criteria: Criteria,
     flags: ScopeFlags,
     predicate: String,
+    joined_text_predicate: Option<String>,
     args: Vec<Value>,
     scanning: bool,
     /// The ids of the photos, once they are known.
@@ -243,7 +253,20 @@ impl ReadTx<'_> {
         for choice in &criteria.choices {
             let _ = write!(predicate, " AND {}", choice.predicate(criteria.apple_ok));
         }
-        predicate.push_str(&search::predicate(&criteria.terms, &columns, &mut args));
+        let (photo, texts) = search::predicates(&criteria.terms, &columns, &mut args);
+        predicate.push_str(&photo);
+        let mut joined_text_predicate = None;
+        if !texts.is_empty() {
+            if criteria.album.is_none() && criteria.allowed.is_none() {
+                // A survey already joins the text row. Keep EXISTS semantics if it is missing.
+                joined_text_predicate =
+                    Some(format!("{predicate} AND words.photo_id IS NOT NULL{texts}"));
+            }
+            let _ = write!(
+                predicate,
+                " AND EXISTS(SELECT 1 FROM photo_text WHERE photo_id=photo.id{texts})"
+            );
+        }
         let scanning=!criteria.apple_ok && self.db.query_row("SELECT EXISTS(SELECT 1 FROM scan_seen x JOIN scope s ON s.id=x.scope_id WHERE s.provider=0)",[],|r|r.get::<_,bool>(0))?;
         if scanning
             && self.fresh_apple_scan
@@ -259,6 +282,13 @@ impl ReadTx<'_> {
                 "(({predicate}) OR EXISTS(SELECT 1 FROM asset seen JOIN scan_seen x ON x.scope_id=seen.scope_id AND x.asset_pk=seen.pk JOIN scope ss ON ss.id=seen.scope_id WHERE seen.photo_id=photo.id AND seen.eligible AND ss.provider=0))"
             );
         }
+        if let Some(group) = &criteria.group {
+            let group = group.photos(criteria.current, criteria.apple_ok, &mut args);
+            predicate.push_str(&group);
+            if let Some(joined) = &mut joined_text_predicate {
+                joined.push_str(&group);
+            }
+        }
         Ok(Browse {
             scanning,
             settled: None,
@@ -267,6 +297,7 @@ impl ReadTx<'_> {
             criteria,
             flags,
             predicate,
+            joined_text_predicate,
             args,
         })
     }

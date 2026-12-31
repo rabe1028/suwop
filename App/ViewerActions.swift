@@ -6,8 +6,10 @@ struct ViewerActions: View {
     let photo: UnifiedPhoto?
     let record: AssetReply?
     let sceneID: String
+    let willPlayOriginal: () -> Void
     let share: () -> Void
     let present: (ViewerSheet) -> Void
+    let startSlideshow: () -> Void
 
     private var isDisabled: Bool {
         photo.map(model.isReadOnlyPresentation) ?? true || model.isBusy
@@ -23,8 +25,8 @@ struct ViewerActions: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            if let photo, let kind = model.playbackKind(photo) {
-                playback(photo, kind: kind)
+            if let photo, model.pairedPresentation(photo) != nil {
+                pairedPlayback(photo)
             }
             Button(action: share) { ViewerSymbol("square.and.arrow.up") }
                 .disabled(isDisabled).accessibilityLabel("原本ファイルを共有")
@@ -36,13 +38,11 @@ struct ViewerActions: View {
         }
     }
 
-    private func playback(_ photo: UnifiedPhoto, kind: PlaybackKind) -> some View {
-        Button { model.play(photo) } label: { ViewerSymbol(kind == .live ? "livephoto.play" : "play.fill") }
+    private func pairedPlayback(_ photo: UnifiedPhoto) -> some View {
+        Button { model.play(photo) } label: { ViewerSymbol("livephoto.play") }
             .disabled(model.isBusy || model.selectedPresentation(photo) != nil)
-            .accessibilityIdentifier(
-                model.pairedPresentation(photo) != nil ? "playDisplayedOrdinaryLivePair" : "playOriginal"
-            )
-            .accessibilityLabel(kind == .live ? "Live Photo の原本を再生" : "動画の原本を再生")
+            .accessibilityIdentifier("playDisplayedOrdinaryLivePair")
+            .accessibilityLabel("Live Photo の原本を再生")
     }
 
     private var favorite: some View {
@@ -122,6 +122,19 @@ private extension ViewerActions {
         }
         .disabled(source == nil)
         .accessibilityIdentifier("protectDisplayedSource")
+        Divider()
+        Button("スライドショー", systemImage: "play.rectangle", action: startSlideshow)
+            .accessibilityIdentifier("startSlideshow")
+        if let photo, let kind = model.playbackKind(photo) {
+            Button(
+                kind == .live ? "Live Photo の原本を再生" : "動画の原本を再生",
+                systemImage: kind == .live ? "livephoto.play" : "play"
+            ) {
+                willPlayOriginal()
+                model.play(photo)
+            }
+            .accessibilityIdentifier("playOriginal")
+        }
     }
 
     func edit(_ title: String, symbol: String, reverting: Bool) -> some View {

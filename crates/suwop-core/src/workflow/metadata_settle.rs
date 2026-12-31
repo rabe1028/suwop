@@ -22,6 +22,9 @@ pub(super) async fn after_write(
         for fresh in &mut normalized {
             if let Some(previous) = expected.iter().find(|old| old.asset.key == fresh.asset.key) {
                 fresh.asset.revision.clone_from(&previous.asset.revision);
+                if edits.first().is_some_and(|edit| edit.field() == "keywords") {
+                    fresh.values.keywords.clone_from(&previous.values.keywords);
+                }
                 if let Some(index) = keys.iter().position(|key| *key == fresh.asset.key)
                     && edits
                         .get(index)
@@ -69,6 +72,9 @@ pub(super) fn unchanged_fields(
         || (field != "location"
             && (before.latitude != after.latitude || before.longitude != after.longitude))
         || (field != "description" && before.description != after.description)
+        || (field != "caption" && before.caption != after.caption)
+        || (field != "rating" && before.rating != after.rating)
+        || (field != "keywords" && before.keywords != after.keywords)
     {
         return Err(
             "指定していないメタデータも変化しました。結果不明として保持し、再送しません。".into(),
@@ -95,6 +101,8 @@ mod tests {
     use super::unchanged_fields;
     use crate::metadata::{MetadataEdit, MetadataValues};
 
+    type Drift = fn(&mut MetadataValues);
+
     #[test]
     fn selected_change_never_authorizes_collateral_metadata_drift() {
         let before = MetadataValues {
@@ -103,6 +111,9 @@ mod tests {
             latitude: Some(35.0),
             longitude: Some(139.0),
             description: "original".into(),
+            caption: Some("provider caption".into()),
+            rating: Some(3),
+            keywords: Some(vec!["海".into()]),
         };
         let mut after = before.clone();
         after.description = "new caption".into();
@@ -116,6 +127,32 @@ mod tests {
         assert!(
             unchanged_fields(&before, &after, &caption, crate::domain::Provider::Apple).is_err()
         );
+        let labels: [(MetadataEdit, Drift); 3] = [
+            (MetadataEdit::Rating { stars: 5 }, |values| {
+                values.rating = Some(5);
+            }),
+            (
+                MetadataEdit::Caption {
+                    text: "changed".into(),
+                },
+                |values| values.caption = Some("changed".into()),
+            ),
+            (
+                MetadataEdit::Keywords {
+                    add: vec!["山".into()],
+                    remove: vec![],
+                },
+                |values| values.keywords = Some(vec!["山".into(), "海".into()]),
+            ),
+        ];
+        for (index, (_, change)) in labels.iter().enumerate() {
+            let mut after = before.clone();
+            change(&mut after);
+            for (other, (edit, _)) in labels.iter().enumerate() {
+                let kept = unchanged_fields(&before, &after, edit, crate::domain::Provider::Apple);
+                assert_eq!(kept.is_ok(), index == other);
+            }
+        }
         let mut after = before.clone();
         after.latitude = Some(37.0);
         after.longitude = Some(-122.0);
@@ -150,6 +187,7 @@ mod tests {
             latitude: None,
             longitude: None,
             description: "unchanged".into(),
+            ..Default::default()
         };
         let mut after = before.clone();
         after.time_zone = Some("America/Los_Angeles".into());

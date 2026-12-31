@@ -58,19 +58,79 @@ import XCTest
     func testKeywordsFollowTheCatalogAndTheChosenConditions() async throws {
         let sea = AssetMetadata(keywords: ["海", "夏"])
         let library = try await DatedLibrary([0, 1, 2], facts: [0: sea, 1: AssetMetadata(keywords: ["海"])])
-        let reads = SuggestionReads(pause: .zero, interval: .zero)
-        let spec = LibraryBrowse(conditions: [.keyword("海")]).options
-        let question = try SuggestionQuestion(
-            .init(axes: [.keyword], limit: 20, spec: spec, word: ""), reader: library.query
-        )
+        let interval = Duration.milliseconds(500)
+        let reads = SuggestionReads(pause: .zero, interval: interval)
+        let question = try keywords(in: library, chosen: [.keyword("海")])
+        let start = ContinuousClock.now
         let following = Task { await reads.follow(question, in: library.model) }
         try await eventually { reads.answered != nil }
         XCTAssertEqual(reads.answered?.suggestions.map(\.text), ["夏"])
         XCTAssertEqual(reads.answered?.suggestions.map(\.count), [1])
         try await library.contain([0, 1, 2], facts: [0: sea, 1: sea])
         try await eventually { reads.answered?.suggestions.map(\.count) == [2] }
+        XCTAssertGreaterThanOrEqual(start.duration(to: .now), interval, "Changes in a row are read together")
         following.cancel()
         await following.value
+    }
+
+    func testAChangeAfterAQuietTimeIsReadAtOnce() async throws {
+        let library = try await DatedLibrary([0, 1], facts: [0: AssetMetadata(keywords: ["海"])])
+        let wait = Duration.milliseconds(1500)
+        let reads = SuggestionReads(pause: wait, interval: wait)
+        let question = try keywords(in: library)
+        let following = Task { await reads.follow(question, in: library.model) }
+        try await eventually { reads.answered?.suggestions.map(\.count) == [1] }
+        try await Task.sleep(for: wait + .milliseconds(200))
+        let sea = AssetMetadata(keywords: ["海"])
+        try await library.contain([0, 1], facts: [0: sea, 1: sea])
+        let changed = ContinuousClock.now
+        try await eventually { reads.answered?.suggestions.map(\.count) == [2] }
+        XCTAssertLessThan(changed.duration(to: .now), wait)
+        following.cancel()
+        await following.value
+    }
+
+    func testANameIsGoneOnceItsPhotoLeftWhileOutOfSight() async throws {
+        let library = try await DatedLibrary([0, 1], facts: [0: AssetMetadata(keywords: ["秘密"])])
+        let reads = SuggestionReads(pause: .milliseconds(100))
+        let question = try keywords(in: library)
+        let seen = Task { await reads.follow(question, in: library.model) }
+        try await eventually { reads.answered?.suggestions.map(\.text) == ["秘密"] }
+        seen.cancel()
+        await reads.follow(nil, in: library.model)
+        XCTAssertNil(reads.answered)
+        await seen.value
+
+        try await library.contain([1])
+        XCTAssertNil(reads.answered)
+        let seenAgain = Task { await reads.follow(question, in: library.model) }
+        try await eventually { reads.answered != nil }
+        XCTAssertEqual(reads.answered?.suggestions.map(\.text), [])
+        seenAgain.cancel()
+        await seenAgain.value
+    }
+
+    func testAReadThatEndsOutOfSightIsNotKept() async throws {
+        let library = try await DatedLibrary([0])
+        let held = HeldReads()
+        let reads = SuggestionReads(pause: .zero)
+        await reads.answer(question("海")) { _ in HeldReads.found("海辺") }
+        let seen = Task { await reads.answer(question("京"), read: held.read) }
+        try await eventually { held.asked == ["京"] }
+        seen.cancel()
+        await reads.follow(nil, in: library.model)
+        held.reply("京都")
+        await seen.value
+        XCTAssertNil(reads.answered)
+    }
+
+    private func keywords(
+        in library: DatedLibrary, chosen: [PhotoCondition] = []
+    ) throws -> SuggestionQuestion {
+        let spec = LibraryBrowse(conditions: chosen).options
+        return try SuggestionQuestion(
+            .init(axes: [.keyword], limit: 20, spec: spec, word: ""), reader: library.query
+        )
     }
 
     private func question(_ word: String, after settled: String = "") -> SuggestionQuestion {

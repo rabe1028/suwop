@@ -7,17 +7,18 @@ extension AppleShell {
         immich: ImmichConnection?,
         amazonConnection: AmazonConnection? = nil,
         preview: Bool = false,
-        framing: PhotoFraming = .square
+        framing: PhotoFraming = .square,
+        in place: ImagePlace = .library
     ) async throws -> PlatformImage {
         let context = beginWorkflow()
-        let revision = try await ordinaryContent.validate(keys: [key], context: context)
+        let revision = try await ordinaryContent.validate(key, in: place, context: context)
         if key.provider == .apple {
             let image = try await embeddingAppleStore(scope: key.scope).thumbnail(
                 key,
                 edge: preview ? 2048 : 360,
                 preview: preview || framing == .whole
             )
-            _ = try await ordinaryContent.validate(keys: [key], context: context, expectedRevision: revision)
+            _ = try await ordinaryContent.validate(key, in: place, context: context, expectedRevision: revision)
             return image
         }
         if key.provider == .amazon {
@@ -26,7 +27,7 @@ extension AppleShell {
                 "type": .string("preview"), "connection": .from(amazonConnection), "key": .from(key),
             ])).decode(AmazonRequest.self)
             let bytes = try await amazonHTTP.image(request)
-            _ = try await ordinaryContent.validate(keys: [key], context: context, expectedRevision: revision)
+            _ = try await ordinaryContent.validate(key, in: place, context: context, expectedRevision: revision)
             guard let image = PlatformImage(data: bytes) else { throw PreviewLoadError.invalidImage }
             return image
         }
@@ -38,11 +39,12 @@ extension AppleShell {
             binding: immich,
             context: context,
             revision: revision,
-            preview: preview
+            preview: preview,
+            in: place
         )
-        _ = try await ordinaryContent.validate(keys: [key], context: context, expectedRevision: revision)
+        _ = try await ordinaryContent.validate(key, in: place, context: context, expectedRevision: revision)
         let bytes = try await embeddingThumbnail(request)
-        _ = try await ordinaryContent.validate(keys: [key], context: context, expectedRevision: revision)
+        _ = try await ordinaryContent.validate(key, in: place, context: context, expectedRevision: revision)
         guard let image = PlatformImage(data: bytes) else { throw PreviewLoadError.invalidImage }
         return image
     }
@@ -52,14 +54,16 @@ extension AppleShell {
         binding: ImmichConnection,
         context: ContentPresentationContext,
         revision: String?,
-        preview: Bool
+        preview: Bool,
+        in place: ImagePlace = .library
     ) async throws -> HttpRequest {
         let fields = try await thumbnailFields(
             key,
             binding: binding,
             context: context,
             revision: revision,
-            preview: preview
+            preview: preview,
+            in: place
         )
         let request = try CoreBridge.utility(7, input: .object(fields)).decode(HttpRequest.self)
         #if SUWOP_PROVIDER_CONFIG_ACCEPTANCE
@@ -75,7 +79,8 @@ extension AppleShell {
         binding: ImmichConnection,
         context: ContentPresentationContext,
         revision: String?,
-        preview: Bool
+        preview: Bool,
+        in place: ImagePlace = .library
     ) async throws -> [String: JSONValue] {
         let connection = binding.settings
         let expectedScope = binding.scope
@@ -85,7 +90,7 @@ extension AppleShell {
         #else
             let account = connection.credentialID
             let credential = try await NativeKeychainRead.run { try Credentials.read(account) }
-            _ = try await ordinaryContent.validate(keys: [key], context: context, expectedRevision: revision)
+            _ = try await ordinaryContent.validate(key, in: place, context: context, expectedRevision: revision)
         #endif
         var fields: [String: JSONValue] = try [
             "address": .string(connection.address),
@@ -103,7 +108,7 @@ extension AppleShell {
             account: connection.credentialID,
             credential: credential
         ) { try await self.executeHTTP(identityRequest) }
-        _ = try await ordinaryContent.validate(keys: [key], context: context, expectedRevision: revision)
+        _ = try await ordinaryContent.validate(key, in: place, context: context, expectedRevision: revision)
         fields["identityProbe"] = .bool(false)
         fields["identity"] = try .from(identity)
         return fields

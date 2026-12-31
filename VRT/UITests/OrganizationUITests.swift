@@ -9,118 +9,44 @@ final class OrganizationUITests: XCTestCase {
         navigationAndRevocation(large: true)
     }
 
-    @MainActor func testActualPeopleReadFailureHiddenExclusionAndPendingLeave() {
+    @MainActor func testActualPeopleExcludeHiddenAndProtectedNamesAndRevocation() {
         peopleFlow(large: false)
     }
 
-    @MainActor func testAX3ActualPeopleReadFailureHiddenExclusionAndPendingLeave() {
+    @MainActor func testAX3ActualPeopleExcludeHiddenAndProtectedNamesAndRevocation() {
         peopleFlow(large: true)
     }
 
     @MainActor private func peopleFlow(large: Bool) {
         let app = XCUIApplication()
-        app.launch(fixture: ["--organization-people-fixture"]
-            + (large ? ["--large-text", "--start-at-organization-browser"] : []))
-        // The AX3 navigation case and the reopen below both exercise the real entry.
-        if large {
-            XCTAssertTrue(app.navigationBars["見つける"].waitUntilPresent(timeout: 30))
-        } else {
-            XCTAssertTrue(app.buttons["photo-11111111-1111-4111-8111-111111111111"].waitUntilPresent(timeout: 30))
-            app.tabBars.buttons["コレクション"].tap()
-            openOrganizationBrowser(in: app)
-        }
+        app.launch(fixture: ["--organization-people-fixture"] + (large ? ["--large-text"] : []))
+        let photo = app.buttons["photo-11111111-1111-4111-8111-111111111111"]
+        XCTAssertTrue(photo.waitUntilPresent(timeout: 30))
+        app.tabBars.buttons["コレクション"].tap()
         XCTAssertEqual(app.staticTexts["fixtureNativeContentSize"].label, large ? "AX3" : "large")
-        let load = app.buttons["organizationLoadPeople"]
-        XCTAssertTrue(load.waitUntilPresent(timeout: 10))
-        XCTAssertEqual(
-            app.staticTexts["fixturePeopleReads"].label,
-            "0",
-            "Opening organization cannot implicitly read server people"
-        )
-        enabledTap(load, in: app)
-        let person = app.buttons["organizationPerson-22222222-2222-4222-8222-222222222222"]
+        let person = app.buttons["person-22222222-2222-4222-8222-222222222222"]
+        tapVisible(app.buttons["allPeople"], in: app)
+        XCTAssertTrue(app.navigationBars["人物"].waitUntilPresent(timeout: 10))
         XCTAssertTrue(person.waitUntilPresent(timeout: 15))
-        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "HIDDEN SERVER PERSON"))
-            .firstMatch.exists)
-        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "PROTECTED ONLY PERSON"))
-            .firstMatch.exists)
-        revealForCapture(person, in: app)
+        XCTAssertTrue(person.label.contains("GENERATED VISIBLE PERSON"))
+        for name in ["HIDDEN SERVER PERSON", "PROTECTED ONLY PERSON"] {
+            XCTAssertFalse(app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch.exists)
+        }
         attach(app, name: "organization-people-success-\(large ? "AX3" : "normal")")
         tapVisible(person, in: app)
-        let member = app.buttons["organizationMember-11111111-1111-4111-8111-111111111111"]
-        tapVisible(member, in: app)
-        let closeReview = app.buttons["写真を閉じる"]
-        XCTAssertTrue(closeReview.waitUntilPresent(timeout: 10))
-        XCTAssertFalse(app.buttons["previewSource"].exists)
-        guard dismissReview(closeReview, in: app) else { return }
-        let memberBack = app.navigationBars.buttons.matching(
-            NSPredicate(format: "identifier == %@ AND label == %@", "BackButton", "見つける")
-        ).firstMatch
-        guard tapWhenReady(memberBack, in: app, name: "People member-list back button") else { return }
-        guard member.waitUntilAbsent(timeout: 10) else {
-            failTransition("The People member list did not return to the browser", in: app)
-            return
-        }
-
-        guard fixtureAction("fixturePeopleFailure", in: app) else { return }
-        enabledTap(load, in: app)
-        XCTAssertTrue(app.staticTexts["organizationPeopleError"].waitUntilPresent(timeout: 15))
-        XCTAssertFalse(person.exists)
-        revealForCapture(app.staticTexts["organizationPeopleError"], in: app)
-        attach(app, name: "organization-people-error-\(large ? "AX3" : "normal")")
-        guard !large else {
-            return
-        }
-        guard rejectHeldPeopleReply(load: load, person: person, in: app) else { return }
-        let reads = app.staticTexts["fixturePeopleReads"]
-        attach(app, name: "organization-people-old-reply-rejected-\(large ? "AX3" : "normal")")
-        guard readPeopleAfterReopening(load, reads: reads, in: app) else { return }
-        guard person.waitUntilPresent(timeout: 15) else {
-            failTransition("The new People read did not display the expected person", in: app)
-            return
-        }
-        tapVisible(person, in: app)
-        XCTAssertTrue(member.waitUntilPresent(timeout: 10))
+        XCTAssertTrue(app.navigationBars["GENERATED VISIBLE PERSON"].waitUntilPresent(timeout: 10))
+        tapVisible(photo, in: app)
+        let closeViewer = app.buttons["写真を閉じる"]
+        XCTAssertTrue(closeViewer.waitUntilPresent(timeout: 10))
+        XCTAssertTrue(app.buttons["写真の保存先と情報"].exists)
+        guard dismissReview(closeViewer, in: app) else { return }
+        XCTAssertTrue(photo.waitUntilPresent(timeout: 10))
         guard fixtureAction("fixturePeopleRevoke", in: app) else { return }
-        XCTAssertTrue(app.staticTexts["このグループを表示できません"].waitUntilPresent(timeout: 15))
-        XCTAssertFalse(app.staticTexts["GENERATED VISIBLE PERSON"].exists)
-        XCTAssertFalse(member.exists)
+        XCTAssertTrue(app.staticTexts["この人物を表示できません"].waitUntilPresent(timeout: 15))
+        XCTAssertFalse(app.navigationBars["GENERATED VISIBLE PERSON"].exists)
+        XCTAssertFalse(photo.exists)
         attach(app, name: "organization-people-revoked-\(large ? "AX3" : "normal")")
-        XCTAssertEqual(reads.label, "4", "Reopening requires exactly one new People read")
-    }
-
-    @MainActor private func rejectHeldPeopleReply(
-        load: XCUIElement, person: XCUIElement, in app: XCUIApplication
-    ) -> Bool {
-        guard fixtureAction("fixturePeopleHold", in: app) else { return false }
-        reach(load, in: app)
-        enabledTap(load, in: app)
-        let pageState = app.staticTexts["fixturePeoplePage"]
-        guard waitUntilUI(timeout: 10, condition: { pageState.exists && pageState.label == "held" }) else {
-            failTransition("The People request did not enter the held state", in: app)
-            return false
-        }
-        app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(app.navigationBars["見つける"].waitUntilAbsent(timeout: 10))
-        openOrganizationBrowser(in: app)
-        XCTAssertTrue(load.waitUntilPresent(timeout: 10))
-        XCTAssertFalse(person.exists)
-        guard fixtureAction("fixturePeopleRelease", in: app) else { return false }
-        guard waitUntilUI(timeout: 10, condition: { load.exists && load.isEnabled }) else {
-            failTransition("People Load did not become enabled after the held reply", in: app)
-            return false
-        }
-        XCTAssertFalse(person.exists, "A held reply from the closed screen must not reinstall names after reopening")
-        XCTAssertEqual(app.staticTexts["fixturePeopleReads"].label, "3")
-        return true
-    }
-
-    @MainActor private func enabledTap(_ element: XCUIElement, in app: XCUIApplication) {
-        guard waitUntilUI(timeout: 10, condition: { element.exists && element.isEnabled }) else {
-            failTransition("People Load did not become enabled", in: app)
-            return
-        }
-        tapVisible(element, in: app)
     }
 
     @MainActor private func dismissReview(_ close: XCUIElement, in app: XCUIApplication) -> Bool {
@@ -179,32 +105,28 @@ final class OrganizationUITests: XCTestCase {
         for (index, route) in routes.enumerated() {
             let group = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", route)).firstMatch
             tapVisible(group, in: app)
-            let member = app.buttons["organizationMember-a"]
-            XCTAssertTrue(
-                app.collectionViews["organizationMembers"].waitUntilPresent(timeout: 10),
-                "Group tap must open its physical member list"
-            )
-            if route == "organizationPlace-" {
-                let map = app.descendants(matching: .any)["organizationPlaceMap"].firstMatch
-                XCTAssertTrue(map.waitUntilPresent(timeout: 10))
-                XCTAssertTrue(map.label.contains("35.12"))
-                XCTAssertTrue(map.label.contains("139.12"))
-                attach(app, name: "organization-place-map-\(large ? "AX3" : "normal")")
+            let comparesCopies = route == "organizationDuplicate-"
+            let member = comparesCopies ? app.buttons["organizationMember-a"] : memberPhoto(in: app)
+            XCTAssertTrue(member.waitUntilPresent(timeout: 10), "Group tap must open what it holds")
+            if route == "organizationPlace-", !showPlaceMap(large: large, in: app) {
+                return
             }
-            reach(member, in: app)
             attach(app, name: "\(route)\(large ? "AX3" : "normal")-members")
-            tapVisible(member, in: app)
+            guard tapWhenReady(member, in: app, name: "Group member") else { return }
             let closeReview = app.buttons["写真を閉じる"]
             XCTAssertTrue(closeReview.waitUntilPresent(timeout: 10))
-            XCTAssertFalse(app.buttons["previewSource"].exists, "Review cannot switch to a different physical source")
-            XCTAssertFalse(app.buttons["写真の保存先と情報"].exists, "Review must not expose mutation-capable info")
+            XCTAssertEqual(
+                app.buttons["写真の保存先と情報"].exists,
+                !comparesCopies,
+                "Only the comparison of copies hides mutation-capable info"
+            )
             attach(app, name: "\(route)\(large ? "AX3" : "normal")-review")
             guard dismissReview(closeReview, in: app) else { return }
             XCTAssertTrue(member.waitUntilPresent(timeout: 10))
             guard fixtureAction("fixtureRevoke", in: app) else { return }
             XCTAssertTrue(app.staticTexts["このグループを表示できません"].waitUntilPresent(timeout: 10))
-            XCTAssertFalse(app.descendants(matching: .any)["organizationPlaceMap"].firstMatch.exists)
             XCTAssertFalse(app.buttons["organizationMember-a"].exists)
+            XCTAssertFalse(memberPhoto(in: app).exists)
             XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "ALPHA-PRIVATE"))
                 .firstMatch.exists)
             XCTAssertFalse(app.navigationBars.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "緯度"))
@@ -217,12 +139,12 @@ final class OrganizationUITests: XCTestCase {
     }
 
     @MainActor private func restoreOrganizationBrowser(in app: XCUIApplication) -> Bool {
-        let list = app.collectionViews["organizationMembers"]
+        let unavailable = app.staticTexts["このグループを表示できません"]
         let back = app.navigationBars.buttons.matching(
             NSPredicate(format: "identifier == %@ AND label == %@", "BackButton", "見つける")
         ).firstMatch
         guard tapWhenReady(back, in: app, name: "Organization browser back button") else { return false }
-        guard list.waitUntilAbsent(timeout: 10) else {
+        guard unavailable.waitUntilAbsent(timeout: 10) else {
             failTransition("The Organization member list did not return to the browser", in: app)
             return false
         }
@@ -330,36 +252,21 @@ final class OrganizationUITests: XCTestCase {
     }
 }
 
-extension OrganizationUITests {
-    @MainActor private func readPeopleAfterReopening(
-        _ load: XCUIElement, reads: XCUIElement, in app: XCUIApplication
-    ) -> Bool {
-        reach(load, in: app)
-        guard load.waitUntilReady(timeout: 10) else {
-            failTransition("The People Load button did not become ready after reopening", in: app)
-            return false
-        }
-        guard reads.label == "3" else {
-            failTransition("Reopening started a People read before the Load action", in: app)
-            return false
-        }
-        load.tap()
-        // The first tap after reopening can be swallowed. Repeat this read-only action
-        // only while the fixture shows no new request and the same button is ready.
-        let observedRead = waitUntilUI(timeout: 3, condition: { reads.label != "3" })
-        if !observedRead, load.waitUntilReady(timeout: 10), reads.label == "3" {
-            load.tap()
-            _ = waitUntilUI(timeout: 3, condition: { reads.label != "3" })
-        }
-        guard reads.label == "4" else {
-            failTransition("Reopening did not accept exactly one new People read", in: app)
-            return false
-        }
-        return true
-    }
-}
-
 private extension OrganizationUITests {
+    @MainActor func memberPhoto(in app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "identifier IN %@", ["photo-a", "photo-b"])).firstMatch
+    }
+
+    @MainActor func showPlaceMap(large: Bool, in app: XCUIApplication) -> Bool {
+        guard tapWhenReady(app.buttons["organizationPlace"], in: app, name: "Place map button") else { return false }
+        let map = app.descendants(matching: .any)["organizationPlaceMap"].firstMatch
+        XCTAssertTrue(map.waitUntilPresent(timeout: 10))
+        XCTAssertTrue(map.label.contains("35.12"))
+        XCTAssertTrue(map.label.contains("139.12"))
+        attach(app, name: "organization-place-map-\(large ? "AX3" : "normal")")
+        return tapWhenReady(app.buttons["閉じる"], in: app, name: "Place map close button")
+    }
+
     @MainActor func revealForCapture(_ element: XCUIElement, in app: XCUIApplication) {
         XCTAssertTrue(element.waitUntilPresent(timeout: 10))
         for _ in 0 ..< 12 {

@@ -69,6 +69,9 @@ struct LibraryQueryTests {
         #expect(dates.isEmpty)
         let records = try await query.organizationRecords(.init(group: .place(.init(cell: 0)), limit: 100))
         #expect(records.isEmpty)
+        let members = try await query.assetTiles(.init(keys: [.init(provider: .apple, scope: "empty", assetID: "one")]))
+        #expect(members.isEmpty)
+        await #expect(throws: SuwopError.self) { try await query.assetTiles(.init(keys: [])) }
         let library = try await query.librarySummary()
         #expect(library.scopes.isEmpty)
         let asset = try await query.assetRecord(.init(key: .init(provider: .apple, scope: "empty", assetID: "one")))

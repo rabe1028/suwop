@@ -36,7 +36,7 @@ One owner per piece of state. "Bound" is what the owner may hold in memory in st
 | Connections, names, `apple_scope`, `edit_clipboard`, settings | SQLite `connection` and `kv`. Rust `Roster` is a write-through cache | Number of connections |
 | Credentials | Keychain, referenced by credential ID | None |
 | Immich `Session`, generations, `WriteGate`, `busy`, `status`, `error` | Rust `Model` | Constant |
-| Private session models (`immich_locked`, `protection`, `immich_archive`, `ordinary_selected`, people pages) | Rust `Model`. PR 7 audits each field. A collection keyed by asset that a select-all or a scope listing can fill moves to a session table | The PR 7 audit records each field's bound |
+| Private session models (`immich_locked`, `protection`, `immich_archive`, `ordinary_selected`) | Rust `Model`. PR 7 audits each field. A collection keyed by asset that a select-all or a scope listing can fill moves to a session table | The PR 7 audit records each field's bound |
 | Analysis outbox and vector index | SQLite analysis tables, unchanged. The `assets` projection table is dropped (§2.5) | One job batch (32) |
 | Gallery selection | SQLite `selection` (session table) | None. Swift holds a count |
 | Preview preferences | SQLite `preview_preference` (session table, OD-F) | None |
