@@ -62,11 +62,10 @@ struct GalleryCollections: View {
     @ViewBuilder private func section(_ section: CollectionSection) -> some View {
         switch section {
         case .pins: PinnedSection(model: model, sceneID: sceneID)
-        case .days: moment(.days)
         case .albums: AlbumsSection(model: model)
         case .people: PeopleSection(model: model, sceneID: sceneID)
-        case .memories: moment(.memories)
-        case .trips: moment(.trips)
+        case .savedSearches: SavedSearchSection(model: model, sceneID: sceneID)
+        case .days, .memories, .trips: moments(of: section)
         case .map: MapSection(model: model, sceneID: sceneID)
         case .kinds: KindsSection(model: model, sceneID: sceneID)
         case .recents: RecentPhotosSection(model: model, sceneID: sceneID)
@@ -74,7 +73,9 @@ struct GalleryCollections: View {
         }
     }
 
-    private func moment(_ kind: MomentKind) -> some View {
-        MomentSection(model: model, kind: kind, moments: moments, sceneID: sceneID)
+    @ViewBuilder private func moments(of section: CollectionSection) -> some View {
+        if let kind = section.moments {
+            MomentSection(model: model, kind: kind, moments: moments, sceneID: sceneID)
+        }
     }
 }
