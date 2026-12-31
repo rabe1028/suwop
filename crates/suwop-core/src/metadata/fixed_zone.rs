@@ -98,7 +98,7 @@ mod tests {
             time_zone: Some("America/New_York".into()),
             latitude: None,
             longitude: None,
-            description: String::new(),
+            ..Default::default()
         };
         assert!(!edit.matches(&actual)?);
         assert!(edit.matches_provider(crate::domain::Provider::Immich, &actual)?);

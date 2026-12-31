@@ -853,14 +853,21 @@ fn duplicate_groups_follow_separate_writes_and_fingerprint_changes() -> Test {
     assert_eq!(groups()?, []);
     c.write(|tx| put(tx, &b))?;
     let signature = assets::signature(&a).ok_or(StoreError::Invalid)?;
-    assert_eq!(groups()?, [(signature.clone(), 2)]);
+    assert_eq!(
+        groups()?,
+        [organization::DuplicateGroup {
+            signature: signature.clone(),
+            copies: 2,
+            cover: Some(1)
+        }]
+    );
     c.read(|tx| {
         assert_eq!(tx.duplicates(u64::MAX, true, &signature, 10)?, []);
         assert_eq!(
             tx.records(
                 u64::MAX,
                 true,
-                organization::Group::Duplicate(signature),
+                &organization::Group::Duplicate(signature),
                 0,
                 10
             )?

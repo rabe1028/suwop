@@ -18,7 +18,7 @@ struct ContentAnalysisView: View {
                 progress
                 controls
             } footer: {
-                Text("解析はこの端末の Neural Engine だけで行い、写真を外部へ送りません。モデルはアプリに含まれています。")
+                Text("写真の解析はこの端末だけで行い、写真を外部へ送りません。モデルはアプリに含まれています。撮影地の名前を調べるときだけ、撮影場所の座標を Apple に送ります。")
             }
             Section {
                 Picker("精度と容量", selection: $semantic.dimensions) {
@@ -36,6 +36,10 @@ struct ContentAnalysisView: View {
                     }
             } header: { Text("設定") } footer: {
                 Text("予算を超えそうなときは、次の写真へ進まず停止します。")
+            }
+            if let findings = semantic.findings {
+                PhotoReadingSection(reading: findings.reading)
+                PhotoPlacesSection(places: findings.places)
             }
             if semantic.status != nil, !semantic.busy {
                 Section {

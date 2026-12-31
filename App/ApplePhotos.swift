@@ -212,17 +212,32 @@ extension ApplePhotosStore {
 
     func thumbnail(_ key: AssetKey, edge: CGFloat = 360, preview: Bool = false) async throws -> PlatformImage {
         try validate(key)
-        let payload = try await Self.payload(key.assetID, edge: edge, preview: preview, manager: imageManager)
+        return try await Self.image(Self.payload(
+            key.assetID, mode: preview ? .aspectFit : .aspectFill, manager: imageManager
+        ) { _ in CGSize(width: edge, height: edge) })
+    }
+
+    func detail(_ key: AssetKey) async throws -> PlatformImage {
+        try validate(key)
+        return try await Self.image(Self.payload(key.assetID, mode: .aspectFit, manager: imageManager) {
+            DetailRaster.size(of: CGSize(width: $0.pixelWidth, height: $0.pixelHeight))
+        })
+    }
+
+    private static func image(_ payload: ThumbnailPayload) -> PlatformImage {
         #if os(iOS)
-            return payload
+            payload
         #else
-            return NSImage(cgImage: payload, size: .zero)
+            NSImage(cgImage: payload, size: .zero)
         #endif
     }
 
     /// Asset lookups read the photo database, so a scrolling grid keeps them off the main thread.
     @concurrent private nonisolated static func payload(
-        _ identifier: String, edge: CGFloat, preview: Bool, manager imageManager: PHImageManager
+        _ identifier: String,
+        mode: PHImageContentMode,
+        manager imageManager: PHImageManager,
+        size: @escaping @Sendable (PHAsset) -> CGSize
     ) async throws -> ThumbnailPayload {
         let asset = try fetch(identifier)
         let options = PHImageRequestOptions()
@@ -240,8 +255,8 @@ extension ApplePhotosStore {
                 gate.install(continuation)
                 let id = imageManager.requestImage(
                     for: asset,
-                    targetSize: CGSize(width: edge, height: edge),
-                    contentMode: preview ? .aspectFit : .aspectFill,
+                    targetSize: size(asset),
+                    contentMode: mode,
                     options: options
                 ) { @Sendable image, info in
                     if (info?[PHImageResultIsDegradedKey] as? Bool) == true {

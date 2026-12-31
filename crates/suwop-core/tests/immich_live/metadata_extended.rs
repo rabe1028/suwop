@@ -116,7 +116,7 @@ async fn prepare_metadata_fixture(
         time_zone: None,
         latitude: stored.latitude,
         longitude: stored.longitude,
-        description: String::new(),
+        ..Default::default()
     };
     if !edit.matches(&values)? {
         return Err("fixture initial GPS did not survive completed server queues".into());

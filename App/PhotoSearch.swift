@@ -5,7 +5,8 @@ import SuwopShell
 
 @Observable @MainActor final class PhotoSearch {
     struct Request: Hashable {
-        let text: String
+        let phrase: SearchPhrase
+        let sort: PhotoSort
         let day: LocalDay
         let catalog: ObjectIdentifier?
         let attempt: Int
@@ -19,6 +20,8 @@ import SuwopShell
     }
 
     var typed = ""
+    var tokens: [SearchToken] = []
+    var sort = PhotoSort.newest
     private var attempt = 0
     private var day = LocalDay()
     private(set) var answer: Answer?
@@ -34,13 +37,23 @@ import SuwopShell
         typed.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    var phrase: SearchPhrase {
+        SearchPhrase(text: text, tokens: tokens)
+    }
+
     /// Photos close to an earlier search stay in sight until the next ones are found.
     var relatedIsCurrent: Bool {
         relatedRequest == answer?.request
     }
 
     func request(for library: LibraryModel) -> Request {
-        Request(text: text, day: day, catalog: library.query.map(ObjectIdentifier.init), attempt: attempt)
+        Request(
+            phrase: phrase,
+            sort: phrase.sorts.contains(sort) ? sort : .newest,
+            day: day,
+            catalog: library.query.map(ObjectIdentifier.init),
+            attempt: attempt
+        )
     }
 
     /// "昨日" is another day after midnight, and in another time zone.
@@ -64,11 +77,12 @@ import SuwopShell
             failure = answer?.window?.failure
             return
         }
-        if !request.text.isEmpty, await !paused(for: .milliseconds(80)) {
+        if !request.phrase.isEmpty, await !paused(for: .milliseconds(80)) {
             return
         }
         let spec = Self.options(request)
-        let window = request.text.isEmpty ? nil : library.makeWindow(.init(grouping: .all, spec: spec), reader: query)
+        let window = request.phrase.isEmpty
+            ? nil : library.makeWindow(.init(grouping: .all, spec: spec), reader: query)
         do {
             async let outline = query.searchOutline(.init(spec: spec))
             await window?.open()
@@ -105,7 +119,7 @@ import SuwopShell
 
     func refreshRelated(library: LibraryModel) async {
         guard let query = library.query, !related.isEmpty, let request = relatedRequest else { return }
-        let listed = try? await Self.listed(related, for: Self.options(request), in: query)
+        let listed = try? await Self.listed(related, for: Self.relatedOptions(request), in: query)
         if !Task.isCancelled, relatedRequest == request {
             related = listed ?? []
             relatedRequest = listed == nil ? nil : request
@@ -128,8 +142,9 @@ import SuwopShell
         guard await paused(for: .milliseconds(250)) else { return }
         do {
             guard let library = semantic.library else { throw CancellationError() }
-            let found = try await Self.photos(in: library, matching: answer.spec) {
-                try await semantic.similar(to: answer.outline.content, within: answer.spec)
+            let spec = Self.relatedOptions(answer.request)
+            let found = try await Self.photos(in: library, matching: spec) {
+                try await semantic.similar(to: answer.outline.content, within: spec)
             }
             try Task.checkCancellation()
             related = found
@@ -181,7 +196,7 @@ import SuwopShell
     }
 
     func remember() {
-        recent.add(text)
+        recent.add(phrase)
     }
 
     func forgetRecent() {
@@ -192,14 +207,24 @@ import SuwopShell
         typed = text.isEmpty ? phrase : "\(text) \(phrase)"
     }
 
+    func narrow(by token: SearchToken) {
+        var next = phrase
+        next.add(token)
+        tokens = next.tokens
+    }
+
+    func ask(_ phrase: SearchPhrase) {
+        typed = phrase.text
+        tokens = phrase.tokens
+    }
+
     private static func options(_ request: Request) -> BrowserOptions {
-        BrowserOptions(
-            filter: .all,
-            query: request.text,
-            referenceDay: request.day.number,
-            sort: .newest,
-            timeZone: request.day.zone
-        )
+        request.phrase.options(on: request.day, sort: request.sort)
+    }
+
+    /// Similar photos come from the closest, whatever the order of the other results.
+    private static func relatedOptions(_ request: Request) -> BrowserOptions {
+        request.phrase.options(on: request.day, sort: .newest)
     }
 
     /// The copies of one photo are compared separately but shown once.
@@ -234,24 +259,4 @@ struct LocalDay: Hashable {
     @MainActor static let changes = NotificationCenter.default.publisher(for: .NSCalendarDayChanged)
         .merge(with: NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange))
         .receive(on: DispatchQueue.main)
-}
-
-struct RecentSearches {
-    private static let key = "recentPhotoSearches"
-    private static let most = 8
-    private(set) var texts = UserDefaults.standard.stringArray(forKey: Self.key) ?? []
-
-    mutating func add(_ text: String) {
-        guard !text.isEmpty else { return }
-        save([text] + texts.filter { $0 != text })
-    }
-
-    mutating func removeAll() {
-        save([])
-    }
-
-    private mutating func save(_ next: [String]) {
-        texts = Array(next.prefix(Self.most))
-        UserDefaults.standard.set(texts, forKey: Self.key)
-    }
 }

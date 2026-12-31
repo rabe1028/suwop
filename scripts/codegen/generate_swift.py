@@ -8,7 +8,7 @@ from pathlib import Path
 
 DATES = {"addedAt", "createdAt", "capturedAt", "modifiedAt", "scannedAt"}
 # An omitted list of these must not claim that it is known to be empty.
-UNKNOWN_LISTS = {"AssetMetadata", "PhotoCopy", "SearchOutlineReply"}
+UNKNOWN_LISTS = {"AssetMetadata", "MetadataValues", "PhotoCopy", "SearchOutlineReply"}
 ORDER = {
     "AssetKey": ["provider", "scope", "assetID"],
     "AlbumKey": ["provider", "scope", "albumID"],

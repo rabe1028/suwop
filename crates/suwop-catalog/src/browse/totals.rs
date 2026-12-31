@@ -21,6 +21,27 @@ impl Browse<'_> {
         if criteria.unfiltered() {
             return Ok(Some(self.counts()?[0]));
         }
+        if let Some(predicate) = &self.joined_text_predicate
+            && criteria.unfiltered_except_terms()
+            && criteria.terms.iter().all(|term| {
+                term.has_text()
+                    && term.days.is_empty()
+                    && term.yearly.is_empty()
+                    && term.flags == 0
+                    && term.provider.is_none()
+                    && term.albums.is_empty()
+            })
+        {
+            // A flat text total can scan the text table and fetch only matching photos.
+            let sql = format!(
+                "SELECT count(*) FROM photo_text words
+                 CROSS JOIN photo ON photo.id=words.photo_id WHERE {predicate}"
+            );
+            let mut stmt = self.tx.db.prepare_cached(&sql)?;
+            return Ok(Some(
+                stmt.query_row(params_from_iter(&self.args), |row| row.get(0))?,
+            ));
+        }
         let source = match criteria.album {
             None => "photo NOT INDEXED WHERE 1".to_owned(),
             Some(AlbumWindow::Candidates { album, scope }) => format!(
@@ -104,25 +125,35 @@ impl Browse<'_> {
         let words = self.criteria.terms.iter().filter(|term| term.has_text());
         let words = words.collect::<Vec<_>>();
         let (text, texts) = if words.is_empty() {
-            ("NULL,NULL", "")
+            ("", "")
         } else if self.criteria.apple_ok {
-            ("words.text,words.contents", TEXTS)
+            (",words.text,words.contents", TEXTS)
         } else {
             (
-                "coalesce(words.ungated_text,words.text),
+                ",coalesce(words.ungated_text,words.text),
                  coalesce(words.ungated_contents,words.contents)",
                 TEXTS,
             )
         };
-        let (population, args) = self.population()?;
+        let (population, args) = if let Some(joined) = self
+            .joined_text_predicate
+            .as_ref()
+            .filter(|_| self.settled.is_none())
+        {
+            (joined.clone(), self.args.clone())
+        } else {
+            self.population()?
+        };
         let mut flags = BTreeMap::new();
         let mut fields = [0; FIELDS];
+        let mut last_flags = 0;
+        let mut run = 0;
         for part in [
             "sort_instant IS NOT NULL ORDER BY sort_instant DESC,id DESC",
             "sort_instant IS NULL",
         ] {
             let mut stmt = self.tx.db.prepare_cached(&format!(
-                "SELECT local_day,id,{},{text} FROM photo{texts} WHERE {population} AND {part}",
+                "SELECT local_day,id,{}{text} FROM photo{texts} WHERE {population} AND {part}",
                 self.flags_column()
             ))?;
             let mut rows = stmt.query(params_from_iter(&args))?;
@@ -130,12 +161,25 @@ impl Browse<'_> {
                 if let Some(day) = row.get(0)? {
                     dated(day, row.get(1)?);
                 }
-                *flags.entry(row.get(2)?).or_default() += 1;
-                let found = fields_with(&words, line(row, 3)?, line(row, 4)?);
-                for (count, found) in fields.iter_mut().zip(found) {
-                    *count += u32::from(found);
+                let current = row.get(2)?;
+                if current != last_flags {
+                    if run != 0 {
+                        *flags.entry(last_flags).or_default() += run;
+                    }
+                    last_flags = current;
+                    run = 0;
+                }
+                run += 1;
+                if !words.is_empty() {
+                    let found = fields_with(&words, line(row, 3)?, line(row, 4)?);
+                    for (count, found) in fields.iter_mut().zip(found) {
+                        *count += u32::from(found);
+                    }
                 }
             }
+        }
+        if run != 0 {
+            *flags.entry(last_flags).or_default() += run;
         }
         Ok(Some(Survey {
             flags: flags.into_iter().collect(),

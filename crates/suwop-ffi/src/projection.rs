@@ -14,6 +14,7 @@ pub enum Selection {
     Publish,
     Locked(suwop_core::immich_locked::LockedPageRequest),
     Ordinary(Vec<AssetKey>),
+    Trash(Vec<AssetKey>),
     /// Exact private paired raster ticket. Answers only issued/not issued.
     PairImage(Box<PairImageTicket>, PairImagePhase),
     Progress,
@@ -98,6 +99,12 @@ impl App for ProjectionApp {
             },
             Some(Selection::Ordinary(keys)) => {
                 let Some((keys, revision)) = Suwop::ordinary_content_membership(model, keys) else {
+                    return Projection::Unavailable;
+                };
+                Projection::Ordinary { keys, revision }
+            }
+            Some(Selection::Trash(keys)) => {
+                let Some((keys, revision)) = Suwop::trash_content_membership(model, keys) else {
                     return Projection::Unavailable;
                 };
                 Projection::Ordinary { keys, revision }

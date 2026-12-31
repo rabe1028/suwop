@@ -303,6 +303,7 @@ impl Event {
             | Self::UnhideApple { .. }
             | Self::InspectAppleVisibility { .. }
             | Self::InspectMetadata { .. }
+            | Self::ReadMetadata { .. }
             | Self::InspectImport { .. }
             | Self::ImportStaged { .. }
             | Self::RefreshAlbums
@@ -314,8 +315,6 @@ impl Event {
             | Self::ApplySelection { .. }
             | Self::ChangeSelection { .. }
             | Self::ClearGallerySelection
-            | Self::BrowseOrganizationPeople
-            | Self::OrganizationPeopleFinished { .. }
             | Self::SharedIndex { .. }
             | Self::AppleHints { .. }
             | Self::AppleHinted { .. }

@@ -12,6 +12,8 @@ pub struct LibraryInfo {
     #[serde(default)]
     pub auto_copies: Vec<super::CopyStatus>,
     pub apple_access: ScanAccess,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub immich_access: Option<ScanAccess>,
     pub destinations: Vec<crate::browser::GalleryDestination>,
     pub pending_apple_count: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -89,11 +91,18 @@ pub(super) fn roster(tx: &ReadTx<'_>, s: &SessionSnapshot) -> Result<PublishedLi
 impl LibrarySummary {
     pub fn read(&self, tx: &ReadTx<'_>, s: &SessionSnapshot, _seq: u64) -> Result<LibraryInfo> {
         let mut library = roster(tx, s)?;
-        let apple_access = library
-            .snapshots
-            .iter()
-            .find(|r| r.provider == Provider::Apple && r.scope == library.apple_scope)
-            .map_or(ScanAccess::Unavailable, |r| r.access);
+        let access = |provider, scope: &str| {
+            library
+                .snapshots
+                .iter()
+                .find(|r| r.provider == provider && r.scope == scope)
+                .map_or(ScanAccess::Unavailable, |r| r.access)
+        };
+        let apple_access = access(Provider::Apple, &library.apple_scope);
+        let immich_access = s
+            .immich
+            .as_ref()
+            .map(|(scope, _)| access(Provider::Immich, scope));
         let mut pending_apple_count = 0;
         let scopes = tx
             .scope_rows(s.apple_ok)?
@@ -128,6 +137,7 @@ impl LibrarySummary {
                 None
             },
             apple_access,
+            immich_access,
             destinations: crate::browser::gallery_destinations(&library),
             pending_apple_count,
             scopes,

@@ -38,7 +38,7 @@ import SwiftUI
     var body: some View {
         Group {
             if let model, let reference {
-                PhotoInfo(photo: reference, model: model)
+                PhotoInfo(photo: reference, model: model).fixedPlaces()
             } else {
                 ProgressView("Fixture loading")
             }

@@ -52,9 +52,16 @@ import SwiftUI
     }
 
     static func forgetSettings() {
-        for key in ["galleryDensity", PhotoFraming.setting, "recentPhotoSearches", AlbumsScreen.orderSetting] {
+        for key in [
+            "galleryDensity",
+            RecentSearches.setting,
+            RecentSearches.formerSetting,
+            PhotoFraming.setting,
+            AlbumsScreen.orderSetting,
+        ] {
             UserDefaults.standard.removeObject(forKey: key)
         }
+        SavedSearches.shared.searches.map(\.id).forEach(SavedSearches.shared.remove)
     }
 
     private func resetProcessState() {

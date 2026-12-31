@@ -83,12 +83,14 @@ impl Term {
 
     fn is_in(&self, text: &str) -> bool {
         self.text.as_ref().is_some_and(|word| {
+            if !self.whole_numbers {
+                return text.contains(word.as_str());
+            }
             text.match_indices(word.as_str()).any(|(at, found)| {
                 let continues = |inside: Option<char>, outside: Option<char>| {
-                    self.whole_numbers
-                        && [inside, outside]
-                            .into_iter()
-                            .all(|end| end.is_some_and(|end| end.is_ascii_digit()))
+                    [inside, outside]
+                        .into_iter()
+                        .all(|end| end.is_some_and(|end| end.is_ascii_digit()))
                 };
                 !continues(found.chars().next(), text[..at].chars().next_back())
                     && !continues(
@@ -123,7 +125,10 @@ pub(crate) fn fields_with(words: &[&Term], text: &str, contents: &str) -> [bool;
     for (line, printed) in lines.chain(contents.lines().map(|line| (line, true))) {
         let mark = line.bytes().next().map_or(0, usize::from);
         let field = if mark < FIELDS { mark } else { 0 };
-        found[field] |= words
+        if found[field] {
+            continue;
+        }
+        found[field] = words
             .iter()
             .any(|word| (word.contents || !printed) && word.is_in(line));
     }
@@ -186,7 +191,11 @@ pub(crate) fn alternatives(
 }
 
 /// Photo columns come first: rows they accept or reject never load their text.
-pub(crate) fn predicate(terms: &[Term], columns: &Columns<'_>, args: &mut Vec<Value>) -> String {
+pub(crate) fn predicates(
+    terms: &[Term],
+    columns: &Columns<'_>,
+    args: &mut Vec<Value>,
+) -> (String, String) {
     let mut photo = String::new();
     let mut texts = String::new();
     for term in terms {
@@ -198,13 +207,7 @@ pub(crate) fn predicate(terms: &[Term], columns: &Columns<'_>, args: &mut Vec<Va
         let any = alternatives(term, columns, "", args).join(" OR ");
         let _ = write!(clauses, " AND ({any})");
     }
-    if !texts.is_empty() {
-        let _ = write!(
-            photo,
-            " AND EXISTS(SELECT 1 FROM photo_text WHERE photo_id=photo.id{texts})"
-        );
-    }
-    photo
+    (photo, texts)
 }
 
 impl ReadTx<'_> {
