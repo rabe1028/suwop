@@ -104,6 +104,45 @@ import XCTest
         XCTAssertNil(show.failure)
     }
 
+    func testAFewPhotosThatCannotBeReadLeaveTheReasonOnScreen() async throws {
+        let library = try await library([0, 1, 2])
+        unreadable = [0, 1, 2]
+        let show = Slideshow(.matching(Self.everything), at: nil, model: library.model)
+        show.begin()
+        try await eventually { show.failure != nil || show.isOver }
+        XCTAssertEqual(show.failure, "Unreadable")
+        XCTAssertFalse(show.isOver, "The screen would close without a word")
+        XCTAssertFalse(show.isPlaying)
+        unreadable = []
+        show.retry()
+        try await expect(0, in: show)
+        XCTAssertNil(show.failure)
+    }
+
+    func testAnUnreadablePhotoAtTheEndEndsTheSlideshow() async throws {
+        let library = try await library([0, 1])
+        unreadable = [1]
+        let show = Slideshow(.matching(Self.everything), at: nil, model: library.model)
+        show.begin()
+        try await expect(0, in: show)
+        show.move(by: 1)
+        try await eventually { show.failure != nil || show.isOver }
+        XCTAssertTrue(show.isOver)
+        XCTAssertNil(show.failure)
+    }
+
+    func testAReadOnlyPhotoAloneEndsTheSlideshow() async throws {
+        let library = try await library([0])
+        try library.makeReadOnly(0)
+        let show = Slideshow(.matching(Self.everything), at: nil, model: library.model)
+        show.begin()
+        try await eventually { show.failure != nil || show.isOver }
+        XCTAssertTrue(show.isOver)
+        XCTAssertNil(show.slide)
+        XCTAssertNil(show.failure)
+        XCTAssertEqual(fetched, [])
+    }
+
     func testRemovedPhotoGivesWay() async throws {
         let library = try await library([0, 1, 2])
         let show = try await Slideshow(.matching(Self.everything), at: library.tile(1), model: library.model)

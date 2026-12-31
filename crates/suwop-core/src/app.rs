@@ -17,6 +17,7 @@ pub use inspection::{Inspection, TestApp, TestLibrary};
 pub(crate) mod apple_hints;
 pub(crate) mod auto_index;
 mod event_policy;
+mod trash_content;
 mod write_gate;
 pub(crate) use event_policy::{MetadataWriteTargets, WorkflowKind};
 use event_policy::{OrdinaryAdmission, OrdinaryGeneration};

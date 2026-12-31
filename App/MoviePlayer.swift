@@ -10,7 +10,12 @@ import Observation
     private(set) var duration = 0.0
     var repeats: Bool
     var isMuted: Bool {
-        didSet { follow() }
+        didSet {
+            player.isMuted = isMuted
+            if isPlaying {
+                sound.hold(holder, muted: isMuted) {}
+            }
+        }
     }
 
     @ObservationIgnored let player = AVPlayer()
@@ -20,6 +25,7 @@ import Observation
     @ObservationIgnored private var clock: Any?
     @ObservationIgnored private var isScrubbing = false
     @ObservationIgnored private var resumes = false
+    @ObservationIgnored private var isStarting = false
 
     init(
         _ item: AVPlayerItem, repeats: Bool = false, sound: PlaybackSound, failed: @escaping @MainActor () -> Void
@@ -27,6 +33,7 @@ import Observation
         self.repeats = repeats
         self.sound = sound
         isMuted = sound.othersArePlaying()
+        player.isMuted = isMuted
         player.actionAtItemEnd = .none
         player.replaceCurrentItem(with: item)
         observe(item, failed: failed)
@@ -41,14 +48,15 @@ import Observation
             seek(to: 0)
         }
         isPlaying = true
-        follow()
-        player.play()
+        isStarting = true
+        sound.hold(holder, muted: isMuted) { [weak self] in self?.start() }
     }
 
     func pause() {
         isPlaying = false
+        isStarting = false
         player.pause()
-        follow()
+        sound.release(holder)
     }
 
     func togglePlaying() {
@@ -64,6 +72,7 @@ import Observation
         isScrubbing = scrubs
         if scrubs {
             resumes = isPlaying
+            isStarting = false
             player.pause()
         } else if resumes, !isAtEnd {
             play()
@@ -90,9 +99,10 @@ import Observation
         player.replaceCurrentItem(with: nil)
     }
 
-    private func follow() {
-        player.isMuted = isMuted
-        sound.hold(holder, isPlaying && !isMuted)
+    private func start() {
+        guard isStarting else { return }
+        isStarting = false
+        player.play()
     }
 
     private func observe(_ item: AVPlayerItem, failed: @escaping @MainActor () -> Void) {
@@ -126,7 +136,7 @@ import Observation
     }
 
     private func notePause() {
-        if isPlaying, !isScrubbing, player.timeControlStatus == .paused {
+        if isPlaying, !isStarting, !isScrubbing, player.timeControlStatus == .paused {
             pause()
         }
     }

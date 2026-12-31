@@ -5,7 +5,9 @@ import SuwopShell
 import XCTest
 
 @MainActor final class PageMotionTests: XCTestCase {
-    private var soundChanges: [Bool] = []
+    private var soundChanges: [PlaybackSound.Use] = []
+    private var isSlow = false
+    private var pending: [@MainActor () -> Void] = []
 
     func testPhotosMoveTheWayThatApplePhotosShowsThem() {
         XCTAssertEqual(PageMotion(.video, .none), .video)
@@ -57,10 +59,26 @@ import XCTest
         XCTAssertNil(playback.live(on: 2))
         playback.press(false)
         XCTAssertFalse(live.isPlaying)
-        XCTAssertEqual(soundChanges, [true, false])
+        XCTAssertEqual(soundChanges, [.audible, .none])
         playback.press(true)
         XCTAssertTrue(playback.live(on: 1) === live, "The Live Photo is read only once")
         XCTAssertTrue(live.isPlaying)
+    }
+
+    func testLivePhotoMovesOnlyWhenItMixesWithOtherSounds() async throws {
+        isSlow = true
+        let playback = try await following()
+        playback.press(true)
+        try await eventually { playback.phase == .ready }
+        let live = try XCTUnwrap(playback.live(on: 1))
+        XCTAssertFalse(live.isPlaying)
+        pending.removeFirst()()
+        XCTAssertTrue(live.isPlaying)
+        playback.press(false)
+        playback.press(true)
+        playback.press(false)
+        pending.forEach { $0() }
+        XCTAssertFalse(live.isPlaying, "It was released before it could start")
     }
 
     func testLivePhotoThatArrivesAfterTheReleaseStaysStill() async throws {
@@ -84,7 +102,7 @@ import XCTest
         XCTAssertFalse(live.isPlaying)
         XCTAssertNil(playback.live(on: 1))
         XCTAssertNil(playback.motion)
-        XCTAssertEqual(soundChanges, [true, false])
+        XCTAssertEqual(soundChanges, [.audible, .none])
     }
 
     func testGoingToTheBackgroundEndsTheLivePhoto() async throws {
@@ -153,7 +171,14 @@ import XCTest
     }
 
     private func sound() -> PlaybackSound {
-        PlaybackSound(othersArePlaying: { false }, activate: { self.soundChanges.append($0) })
+        PlaybackSound(othersArePlaying: { false }, apply: { use, mixes in
+            self.soundChanges.append(use)
+            if self.isSlow {
+                self.pending.append(mixes)
+            } else {
+                mixes()
+            }
+        })
     }
 
     private func media(_ provider: Provider, _ kind: PlaybackKind, photo: Int64 = 1) -> PageMedia {
