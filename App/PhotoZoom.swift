@@ -47,7 +47,7 @@ private struct PhotoViewerPresentation: ViewModifier {
         #if os(iOS)
             content.environment(\.photoZoom, zoom)
                 .fullScreenCover(item: $request) { request in
-                    PhotoViewer(model: model, request: request, sceneID: sceneID).environment(\.photoZoom, zoom)
+                    screen(request).environment(\.photoZoom, zoom)
                 }
         #else
             content
@@ -59,11 +59,19 @@ private struct PhotoViewerPresentation: ViewModifier {
                     )
                 } action: { window = $0 }
                 .sheet(item: $request) { request in
-                    PhotoViewer(model: model, request: request, sceneID: sceneID)
+                    screen(request)
                         .frame(idealWidth: window.width, idealHeight: window.height)
                         .presentationSizing(.fitted)
                 }
         #endif
+    }
+
+    @ViewBuilder private func screen(_ opened: ViewerRequest) -> some View {
+        if let slideshow = opened.slideshow {
+            SlideshowView(model: model, photos: slideshow, at: opened.tile) { _ in request = nil }
+        } else {
+            PhotoViewer(model: model, request: opened, sceneID: sceneID)
+        }
     }
 }
 

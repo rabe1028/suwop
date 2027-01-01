@@ -11,10 +11,42 @@ struct ScreenSection<Trailing: View, Content: View>: View {
             HStack {
                 Text(title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
                 Spacer()
-                trailing().font(.subheadline)
+                trailing().font(.subheadline).modifier(SectionActions())
             }
             content()
         }
+    }
+}
+
+/// The heading keeps its height while its actions are as large as a finger needs.
+private struct SectionActions: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+            content.buttonStyle(SectionActionStyle()).padding(.vertical, -12)
+        #else
+            content
+        #endif
+    }
+}
+
+#if os(iOS)
+    private struct SectionActionStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .foregroundStyle(.tint)
+                .sectionActionArea()
+                .opacity(configuration.isPressed ? 0.3 : 1)
+        }
+    }
+#endif
+
+extension View {
+    func sectionActionArea() -> some View {
+        #if os(iOS)
+            frame(minWidth: 44, minHeight: 44, alignment: .trailing).contentShape(.rect)
+        #else
+            self
+        #endif
     }
 }
 

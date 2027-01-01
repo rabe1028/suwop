@@ -15,6 +15,7 @@ import SwiftUI
 
     @Published var budgetMiB = 1536
     weak var library: LibraryModel?
+    var findings: PhotoFindings?
     @Published private(set) var status: AnalysisStatus?
     @Published private(set) var inference: InferenceStatus?
     @Published private(set) var busy = false
@@ -186,10 +187,11 @@ import SwiftUI
             activeScenes.remove(id)
             presentContentSearch(sceneID: id, presented: false)
         }
-        if activeScenes.isEmpty, inference?.state == "running" {
+        if activeScenes.isEmpty, inference?.state == "running" || findings?.wantsBackgroundTime == true {
             requestBackgroundTime?()
         }
         suspended = activeScenes.isEmpty && !background
+        findings?.follow(foreground: !activeScenes.isEmpty, background: background)
         if suspended {
             task?.cancel()
         } else {
@@ -207,6 +209,7 @@ import SwiftUI
         defer {
             background = false
             suspended = activeScenes.isEmpty
+            findings?.follow(foreground: !activeScenes.isEmpty, background: false)
             if suspended {
                 task?.cancel()
             }
@@ -215,15 +218,20 @@ import SwiftUI
             await restore()
         }
         wake()
+        findings?.follow(foreground: !activeScenes.isEmpty, background: true)
         await withTaskCancellationHandler {
             while let current = task, !Task.isCancelled {
                 await current.value
             }
+            await findings?.reading.untilIdle()
         } onCancel: {
-            Task { @MainActor in self.task?.cancel() }
+            Task { @MainActor in
+                self.task?.cancel()
+                self.findings?.reading.interrupt()
+            }
         }
         guard !Task.isCancelled else {
-            if inference?.state == "running" {
+            if inference?.state == "running" || findings?.wantsBackgroundTime == true {
                 requestBackgroundTime?()
             }
             return false

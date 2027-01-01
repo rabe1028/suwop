@@ -229,6 +229,7 @@ final class VisualRegressionTests: XCTestCase {
             .environment(\.vrtThumbnailObservation) { event in
                 mount.observeThumbnail(event)
             }
+            .fixedPlaces()
             .environment(\.colorScheme, dark ? .dark : .light)
             .preferredColorScheme(dark ? .dark : .light)
             .environment(\.locale, Locale(identifier: "ja_JP"))

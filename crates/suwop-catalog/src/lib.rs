@@ -4,8 +4,10 @@ pub mod search;
 pub use suwop_domain::{folding, insight, metadata, model, unify};
 
 mod assets;
+mod bursts;
 mod changes;
 pub mod choice;
+mod confirmed;
 mod copy;
 mod epoch;
 pub mod facets;
@@ -21,6 +23,7 @@ mod scan;
 mod selection;
 mod tx;
 pub use assets::{AssetPk, ScopeId, Upsert, UpsertReport};
+pub use bursts::BurstPhoto;
 pub use changes::{ChangeSeq, ChangeSet, Changes, ExistingAssets, PhotoId};
 pub use epoch::CATALOG_EPOCH;
 pub use pool::Catalog;

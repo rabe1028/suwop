@@ -98,6 +98,33 @@ struct BoundedHTTPDataTests {
         }
     }
 
+    @Test func downloadsReportTheirProgressOnlyToTheOperationThatStartedThem() async throws {
+        let session = responseSession()
+        defer { session.invalidateAndCancel() }
+        let request = try URLRequest(url: #require(URL(string: "https://example.invalid/exact")))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let reports = OSAllocatedUnfairLock(initialState: [Int64]())
+        let observer: BoundedHTTPData.DownloadObserver = { _, received, _ in
+            reports.withLock { $0.append(received) }
+        }
+        try await BoundedHTTPData.$downloadObserver.withValue(observer) {
+            _ = try await BoundedHTTPData.load(request, session: session, limit: 2)
+            #expect(reports.withLock { $0 }.isEmpty)
+            _ = try await Task {
+                try await BoundedHTTPData.download(
+                    request, session: session, to: directory.appendingPathComponent("first"), limit: 2
+                )
+            }.value
+        }
+        #expect(reports.withLock { $0 }.last == 2)
+        let count = reports.withLock { $0.count }
+        _ = try await BoundedHTTPData.download(
+            request, session: session, to: directory.appendingPathComponent("second"), limit: 2
+        )
+        #expect(reports.withLock { $0.count } == count)
+    }
+
     @Test func oversizedDeclaredLengthFailsWithoutBodyBytes() async throws {
         let session = responseSession()
         defer { session.invalidateAndCancel() }

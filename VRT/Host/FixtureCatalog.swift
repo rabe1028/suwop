@@ -167,6 +167,7 @@ struct FixtureCatalog {
         guard sqlite3_open_v2(root.appendingPathComponent("catalog.sqlite3").path, &db, SQLITE_OPEN_READWRITE, nil) ==
             SQLITE_OK,
             let db else { throw SuwopError("Fixture catalog unavailable") }
+        sqlite3_busy_timeout(db, 5000)
         return try body(db)
     }
 

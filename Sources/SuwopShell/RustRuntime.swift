@@ -197,7 +197,23 @@ public actor RustRuntime {
         expectedRevision: String?,
         requiresPublishedKey: Bool
     ) throws -> String {
-        let projection = try withBridge { try $0.call(16, input: .from(keys)) }
+        try contentRevision(
+            16, keys: keys, expectedRevision: expectedRevision, requiresPublishedKey: requiresPublishedKey
+        )
+    }
+
+    /// Covers only photos in the trash. Nothing else accepts them as content of the library.
+    public func trashContentRevision(key: AssetKey, expectedRevision: String?) throws -> String {
+        try contentRevision(32, keys: [key], expectedRevision: expectedRevision, requiresPublishedKey: true)
+    }
+
+    private func contentRevision(
+        _ action: UInt32,
+        keys: [AssetKey],
+        expectedRevision: String?,
+        requiresPublishedKey: Bool
+    ) throws -> String {
+        let projection = try withBridge { try $0.call(action, input: .from(keys)) }
         let allowed = try projection["keys"].decode([AssetKey].self)
         guard let current = projection["revision"].string,
               !keys.isEmpty,

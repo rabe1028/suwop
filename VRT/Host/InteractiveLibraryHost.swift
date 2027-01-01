@@ -10,7 +10,7 @@ import UIKit
     var body: some View {
         Group {
             if let model {
-                GalleryView(model: model)
+                GalleryView(model: model).fixedPlaces()
             } else if let failure {
                 Text(failure)
             } else {
@@ -38,6 +38,12 @@ import UIKit
     init(count: Int?) {
         assets = (0 ..< (count ?? 600)).map(Self.asset)
         albums = Self.albums(of: assets)
+        if VRTLaunch.arguments.contains("--places") {
+            for (index, latitude) in [35.681, 35.682, 34.702, 35.683].enumerated() {
+                assets[index].latitude = latitude
+                assets[index].longitude = latitude > 35 ? 139.767 : 135.495
+            }
+        }
     }
 
     func start() async throws -> LibraryModel {

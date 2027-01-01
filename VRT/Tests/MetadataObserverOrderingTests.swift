@@ -79,7 +79,7 @@ import XCTest
             }
             let keys = try (operation.data ?? .null)["keys"].decode([AssetKey].self)
             _ = try await shell.ordinaryContent.validate(keys: keys, context: context)
-            return try .from(assets.filter { keys.contains($0.key) })
+            return try .from(assets.filter { keys.contains($0.key) }.map { AppleDescription(asset: $0) })
         case "appleMetadataBatchVerified": return try await submit(operation, context: context)
         default: return try await shell.execute(operation, context: context)
         }
@@ -109,7 +109,7 @@ import XCTest
         for _ in 0 ..< 200 {
             if try await runtime.query.librarySummary().appleAccess == .unavailable {
                 try context.requireProtectionCurrent()
-                return try .from(assets)
+                return try .from(assets.map { AppleDescription(asset: $0) })
             }
             await Task.yield()
         }

@@ -1,3 +1,4 @@
+use super::annotations;
 use crate::domain::{AssetKey, StoredAsset};
 use serde::{Deserialize, Serialize};
 
@@ -20,11 +21,26 @@ pub enum MetadataEdit {
         longitude: String,
     },
     RemoveLocation,
+    /// Immich keeps this text. For Apple it stays in this application.
     Description {
         text: String,
     },
+    /// The caption that Apple Photos keeps.
+    Caption {
+        text: String,
+    },
+    /// 1 to 5, or 0 for no rating.
+    Rating {
+        stars: u8,
+    },
+    /// Names only the words to change, so words added elsewhere survive.
+    Keywords {
+        add: Vec<String>,
+        remove: Vec<String>,
+    },
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Older records lack the optional fields. Absent there means "not observed", never "empty".
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct MetadataValues {
@@ -34,6 +50,24 @@ pub struct MetadataValues {
     pub longitude: Option<f64>,
     /// Apple values live only in this application's durable journal.
     pub description: String,
+    /// The caption in Apple Photos. Absent for Immich, whose caption is `description`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keywords: Option<Vec<String>>,
+}
+
+impl MetadataValues {
+    /// Leaves out what `witnessed` never observed, so that it takes no part in a comparison.
+    #[must_use]
+    pub fn observed_like(mut self, witnessed: &Self) -> Self {
+        self.caption = self.caption.filter(|_| witnessed.caption.is_some());
+        self.rating = self.rating.filter(|_| witnessed.rating.is_some());
+        self.keywords = self.keywords.filter(|_| witnessed.keywords.is_some());
+        self
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
@@ -41,6 +75,9 @@ pub struct MetadataValues {
 pub struct MetadataWitness {
     pub asset: StoredAsset,
     pub values: MetadataValues,
+    /// What this reading replaces in the catalog. It is display-only, so it never enters the record.
+    #[serde(skip)]
+    pub metadata: Option<super::AssetMetadata>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
@@ -82,7 +119,16 @@ impl MetadataEdit {
             Self::CapturedAt { .. } => "date",
             Self::Location { .. } | Self::RemoveLocation => "location",
             Self::Description { .. } => "description",
+            Self::Caption { .. } => "caption",
+            Self::Rating { .. } => "rating",
+            Self::Keywords { .. } => "keywords",
         }
+    }
+
+    /// A restore of several copies may have nothing to do for some of them.
+    #[must_use]
+    pub fn changes_nothing(&self) -> bool {
+        matches!(self, Self::Keywords { add, remove } if add.is_empty() && remove.is_empty())
     }
 
     pub fn change(&self) -> Result<Option<super::MetadataChange>, String> {
@@ -116,10 +162,29 @@ impl MetadataEdit {
                 longitude: None,
             },
             Self::Description { text } => {
-                if text.len() > 65_536 || text.contains('\0') {
-                    return Err("説明は65536バイト以内で、NULを含めず入力してください。".into());
-                }
+                annotations::text(text, "説明")?;
                 return Ok(None);
+            }
+            Self::Caption { text } => {
+                annotations::text(text, "キャプション")?;
+                return Ok(Some(super::MetadataChange {
+                    caption: Some(text.trim().into()),
+                    ..super::MetadataChange::new(super::MetadataAction::SetCaption)
+                }));
+            }
+            Self::Rating { stars } => {
+                return Ok(Some(super::MetadataChange {
+                    rating: Some(annotations::stars(*stars)?),
+                    ..super::MetadataChange::new(super::MetadataAction::SetRating)
+                }));
+            }
+            Self::Keywords { add, remove } => {
+                let (added_keywords, removed_keywords) = annotations::keywords(add, remove)?;
+                return Ok(Some(super::MetadataChange {
+                    added_keywords,
+                    removed_keywords,
+                    ..super::MetadataChange::new(super::MetadataAction::EditKeywords)
+                }));
             }
         };
         super::normalize(&input).map(Some)
@@ -171,6 +236,21 @@ impl MetadataEdit {
             super::MetadataAction::RemoveLocation => {
                 actual.latitude.is_none() && actual.longitude.is_none()
             }
+            super::MetadataAction::SetRating => {
+                actual.rating.is_some() && actual.rating == desired.rating
+            }
+            super::MetadataAction::EditKeywords => actual.keywords.as_ref().is_some_and(|words| {
+                annotations::keywords_applied(
+                    &desired.added_keywords,
+                    &desired.removed_keywords,
+                    words,
+                )
+            }),
+            super::MetadataAction::SetCaption => actual
+                .caption
+                .as_deref()
+                .zip(desired.caption.as_deref())
+                .is_some_and(|(actual, desired)| actual.trim() == desired),
         })
     }
     pub fn restoring(&self, value: &MetadataValues) -> Result<Self, String> {
@@ -178,6 +258,16 @@ impl MetadataEdit {
             Self::Description { .. } => Ok(Self::Description {
                 text: value.description.clone(),
             }),
+            Self::Caption { .. } => Ok(Self::Caption {
+                text: value
+                    .caption
+                    .clone()
+                    .ok_or("元のキャプションが不明なため復元できません。")?,
+            }),
+            Self::Rating { .. } => Ok(Self::Rating {
+                stars: value.rating.ok_or("元の評価が不明なため復元できません。")?,
+            }),
+            Self::Keywords { .. } => Err("キーワードは変更した語ごとに復元してください。".into()),
             Self::Location { .. } | Self::RemoveLocation => {
                 match value.latitude.zip(value.longitude) {
                     Some((latitude, longitude)) => Ok(Self::Location {

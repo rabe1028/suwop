@@ -2,10 +2,6 @@ import Foundation
 import SuwopShell
 
 extension LibraryModel {
-    func browseOrganizationPeople() {
-        send(["type": .string("browseOrganizationPeople")])
-    }
-
     func endOrganizationBrowse() {
         queueOrganizationNavigation(["type": .string("endOrganizationBrowse")])
     }
@@ -30,13 +26,9 @@ extension LibraryModel {
     }
 }
 
-enum OrganizationGroupReference {
-    case group(RecordGroupSummary, String)
-    case person(String)
-
-    func person(in people: OrganizationPeopleView?) -> OrganizationPersonGroup? {
-        guard case let .person(id) = self else { return nil }
-        return people?.groups.first { $0.id == id }
+extension BrowserOptions {
+    static func records(_ group: RecordGroup) -> Self {
+        .init(filter: .all, query: "", sort: .newest, source: .records(group))
     }
 }
 
@@ -46,6 +38,10 @@ extension RecordGroupSummary {
         case let .duplicate(value): value.signature
         case let .recollection(date): String(date.year)
         case let .place(value): String(value.cell)
+        case let .mapCell(value): "\(value.level)-\(value.row)-\(value.column)"
+        case let .nearby(value): "\(value.latitude),\(value.longitude)"
+        case let .days(value): "\(value.first)-\(value.last)"
+        case let .assets(value): value.ids.map(String.init).joined(separator: "-")
         }
     }
 }
