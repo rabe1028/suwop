@@ -1,5 +1,6 @@
 use crate::{Catalog, CommitError, ReadTx, Result, StoreError};
 use rusqlite::{OptionalExtension, params};
+use suwop_domain::transfer_lifecycle::{ReceiptChange, receipt_change};
 
 pub type RowRev = i64;
 type Attempt = [u8; 16];
@@ -393,8 +394,8 @@ impl Catalog {
         r: &TransferReceipt,
         expected: RowRev,
     ) -> std::result::Result<RowRev, CommitError> {
-        use crate::model::TransferPhase::{Copied, DeletionUncertain, Moved};
-        if !matches!(r.phase, Copied | Moved | DeletionUncertain) {
+        use crate::model::TransferPhase::Copied;
+        if r.phase.announces_native_write() {
             return Err(StoreError::Invalid.into());
         }
         self.persist(
@@ -437,6 +438,10 @@ impl Catalog {
                     return Err(StoreError::Stale);
                 }
                 let rev = stage.revision().checked_add(1).ok_or(StoreError::Invalid)?;
+                let prior = tx.read().receipt(&r.id)?.ok_or(StoreError::Stale)?;
+                if receipt_change(Some(&prior.value), r) != Some(ReceiptChange::DeletionCancelled) {
+                    return Err(StoreError::Invalid);
+                }
                 stage.authorize_receipt(&deleting)?;
                 tx.store_receipt(r, rev, a)?;
                 Ok(rev)
@@ -449,8 +454,7 @@ impl Catalog {
         r: &TransferReceipt,
         expected: Option<RowRev>,
     ) -> std::result::Result<DurableStage, CommitError> {
-        use crate::model::TransferPhase::{Copying, DeletingSource};
-        if !matches!(r.phase, Copying | DeletingSource) {
+        if !r.phase.announces_native_write() {
             return Err(StoreError::Invalid.into());
         }
         self.persist(

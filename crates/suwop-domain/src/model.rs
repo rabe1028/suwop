@@ -348,6 +348,13 @@ pub enum TransferPhase {
     Moved,
     DeletionUncertain,
 }
+impl TransferPhase {
+    /// These phases must be durable before the native write they announce.
+    #[must_use]
+    pub fn announces_native_write(self) -> bool {
+        matches!(self, Self::Copying | Self::DeletingSource)
+    }
+}
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]

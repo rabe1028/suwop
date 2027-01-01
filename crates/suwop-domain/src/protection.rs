@@ -1,4 +1,7 @@
-use crate::model::{AssetKey, ImmichStackState, ResourceRole, StoredAsset, hex, normalize_sha1};
+use crate::model::{
+    AssetKey, ImmichStackState, Provider, ResourceRole, StoredAsset, TransferIntent, TransferPhase,
+    hex, normalize_sha1,
+};
 use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,6 +18,23 @@ pub enum FenceKind {
     MetadataInFlight,
 }
 impl FenceKind {
+    /// Copying never deletes, so a source whose own deletion is unsettled may
+    /// still be copied. A Move could issue that deletion again.
+    #[must_use]
+    pub fn blocks_transfer_from(self, intent: TransferIntent) -> bool {
+        intent != TransferIntent::Copy
+            || !matches!(self, Self::UncertainSource | Self::DeletingSource)
+    }
+
+    #[must_use]
+    pub fn on_transfer_source(phase: TransferPhase) -> Option<Self> {
+        match phase {
+            TransferPhase::DeletingSource => Some(Self::DeletingSource),
+            TransferPhase::DeletionUncertain => Some(Self::UncertainSource),
+            TransferPhase::Copying | TransferPhase::Copied | TransferPhase::Moved => None,
+        }
+    }
+
     #[must_use]
     pub fn effects(self) -> (i64, i64, i64) {
         match self {
@@ -101,4 +121,29 @@ pub fn witness(asset: &StoredAsset) -> Option<String> {
         .ok()?
     };
     Some(hex(&Sha256::digest(bytes)))
+}
+
+/// Originals of a trash operation whose result is not settled.
+#[derive(Debug)]
+pub struct PendingTrash<'a> {
+    pub provider: Provider,
+    pub scope: &'a str,
+    pub checksums: &'a str,
+}
+impl PendingTrash<'_> {
+    #[must_use]
+    pub fn blocks_transfer_of(
+        &self,
+        asset: &StoredAsset,
+        destination: Option<(Provider, &str)>,
+    ) -> bool {
+        let same_library = asset.key.provider == self.provider && asset.key.scope == self.scope;
+        let involved = self.provider == Provider::Apple
+            || destination == Some((self.provider, self.scope))
+            || same_library;
+        involved && {
+            let hashes = asset.checksums();
+            self.checksums.split(',').any(|hash| hashes.contains(hash))
+        }
+    }
 }

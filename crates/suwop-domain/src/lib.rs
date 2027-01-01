@@ -1,3 +1,4 @@
+pub mod apple;
 pub mod fingerprint;
 pub mod folding;
 pub mod insight;
@@ -6,4 +7,6 @@ pub mod model;
 pub mod presence;
 pub mod protection;
 pub mod timeline;
+pub mod transfer;
+pub mod transfer_lifecycle;
 pub mod unify;
