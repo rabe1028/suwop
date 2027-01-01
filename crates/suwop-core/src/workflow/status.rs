@@ -143,6 +143,7 @@ pub(crate) fn initial_status(event: &Event) -> &'static str {
         | Event::ChoosePreview { .. }
         | Event::EditMetadata { .. }
         | Event::InspectMetadata { .. }
+        | Event::ReadMetadata { .. }
         | Event::RestoreMetadata { .. }
         | Event::EditCollection { .. }
         | Event::InspectImport { .. }
@@ -154,8 +155,6 @@ pub(crate) fn initial_status(event: &Event) -> &'static str {
         | Event::ApplySelection { .. }
         | Event::ChangeSelection { .. }
         | Event::ClearGallerySelection
-        | Event::BrowseOrganizationPeople
-        | Event::OrganizationPeopleFinished { .. }
         | Event::EndOrganizationBrowse
         | Event::BrowseHistory { .. }
         | Event::BrowseOrganization { .. }

@@ -22,6 +22,14 @@ import XCTest
         XCTAssertEqual(chosen, [DatedLibrary.key(1)])
     }
 
+    func testALargeChoiceLosesOnlyTheRemovedPhotos() async throws {
+        let library = try await DatedLibrary(Array(0 ..< 120))
+        chosen = Set((0 ..< 120).map(DatedLibrary.key))
+        try await library.contain(Array(1 ..< 119))
+        await library.model.forgetStale(from: selection, adding: true, album: DatedLibrary.album)
+        XCTAssertEqual(chosen, Set((1 ..< 119).map(DatedLibrary.key)))
+    }
+
     func testOnlyPhotosTheAlbumCanTakeOrGiveStayChosen() async throws {
         let library = try await DatedLibrary([1, 2, 3])
         try await library.collect([2, 3])

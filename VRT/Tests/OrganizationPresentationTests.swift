@@ -78,33 +78,6 @@ final class OrganizationPresentationTests: XCTestCase {
         XCTAssertTrue(labels.isEmpty)
     }
 
-    func testPersonNavigationNeverRetainsARevokedServerName() {
-        let member = OrganizationMember(
-            key: AssetKey(provider: .immich, scope: "server", assetID: "copy"),
-            name: "copy.jpg",
-            revision: "one"
-        )
-        var people = OrganizationPeopleView(
-            groups: [
-                OrganizationPersonGroup(
-                    id: "server-person",
-                    members: [member],
-                    name: "SERVER-NAME",
-                    personID: "person",
-                    scope: "server"
-                ),
-            ],
-            loaded: true,
-            loading: false,
-            partialCoverage: true,
-            truncated: false
-        )
-        let route = OrganizationGroupReference.person("server-person")
-        XCTAssertEqual(route.person(in: people)?.name, "SERVER-NAME")
-        people.groups = []
-        XCTAssertNil(route.person(in: people))
-    }
-
     @MainActor func testLeaveAndReopenNavigationOvertakesHeldNativeWorkflow() async throws {
         let native = OrganizationHeldNativeEffects()
         let model = try LibraryModel(runtime: RustRuntime(root: FixtureCatalog.directory())) {

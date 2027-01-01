@@ -7,14 +7,16 @@ extension SemanticSearchModel {
         library: LibraryModel
     ) -> SemanticSearchModel {
         let search = SemanticSearchModel(store: shell.localStore) { [weak library] job in
-            // Immich photos need the stored connection and the session refresh establishes.
-            await library?.untilSettled()
+            let immich = await library?.connection(for: job.asset)
             try Task.checkCancellation()
-            let immich = library?.view?.immichConnections.first { $0.scope == job.asset.key.scope }
             return try await shell.embeddingImage(job, immich: immich)
         }
         search.library = library
-        shell.catalogChanged = { [weak search] in search?.wake() }
+        search.findings = .connected(to: shell, library: library, search: search)
+        shell.catalogChanged = { [weak search] in
+            search?.wake()
+            search?.findings?.wake()
+        }
         #if os(iOS)
             search.requestBackgroundTime = { BackgroundAnalysis.schedule() }
         #endif

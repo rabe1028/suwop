@@ -359,10 +359,10 @@ fn one_millisecond_offsets_do_not_request_exif_writes_but_larger_offsets_do() ->
 #[test]
 fn metadata_readback_uses_the_same_inclusive_capture_tolerance() {
     let change = suwop_core::metadata::MetadataChange {
-        action: suwop_core::metadata::MetadataAction::SetCapturedAt,
         captured_at: Some(0.0),
-        time_zone: None,
-        location: None,
+        ..suwop_core::metadata::MetadataChange::new(
+            suwop_core::metadata::MetadataAction::SetCapturedAt,
+        )
     };
     for (offset, matching) in [
         (0.0, true),

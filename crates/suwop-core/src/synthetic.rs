@@ -304,8 +304,9 @@ fn pending_changes(state: &mut CatalogFixture) -> Result<(), String> {
                 time_zone: None,
                 latitude: None,
                 longitude: None,
-                description: String::new(),
+                ..Default::default()
             },
+            metadata: None,
         }],
         after: vec![],
         outcome: metadata::MetadataOutcome::SubmittedUnknown,

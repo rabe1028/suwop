@@ -1,5 +1,10 @@
 import SuwopShell
 
+enum ImagePlace {
+    case library
+    case trash
+}
+
 /// Compares exact native requests with Rust's current ordinary-content projection.
 @MainActor final class OrdinaryContentAccess {
     private var runtime: RustRuntime?
@@ -26,5 +31,23 @@ import SuwopShell
         )
         try context.requireCurrent(sourceKeys: keys)
         return revision
+    }
+
+    func validate(
+        _ key: AssetKey,
+        in place: ImagePlace,
+        context: ContentPresentationContext,
+        expectedRevision: String? = nil
+    ) async throws -> String? {
+        switch place {
+        case .library:
+            return try await validate(keys: [key], context: context, expectedRevision: expectedRevision)
+        case .trash:
+            try context.requireCurrent(sourceKeys: [key])
+            guard let runtime else { throw CancellationError() }
+            let revision = try await runtime.trashContentRevision(key: key, expectedRevision: expectedRevision)
+            try context.requireCurrent(sourceKeys: [key])
+            return revision
+        }
     }
 }

@@ -1,6 +1,7 @@
 mod embedded;
 pub(crate) mod facts;
 mod full_sync;
+mod keywords;
 mod metadata_edit;
 mod search;
 pub mod stack;

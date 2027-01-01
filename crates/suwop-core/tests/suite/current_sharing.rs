@@ -120,6 +120,7 @@ enum Fault {
     WrongMetadata,
     OversizedRender,
     HdrRender,
+    RedirectedCompanion,
 }
 struct Shell {
     asset: StoredAsset,
@@ -305,6 +306,9 @@ impl Shell {
                 asset["isEdited"] = Value::Null;
             } else if matches!(self.fault, Fault::Unedited | Fault::WrongOriginal) {
                 asset["isEdited"] = json!(false);
+            } else if matches!(self.fault, Fault::RedirectedCompanion) {
+                asset["isEdited"] = json!(false);
+                asset["livePhotoVideoId"] = json!("../users/me");
             }
             asset
         };
@@ -510,6 +514,35 @@ fn unedited_remote_current_sharing_explicitly_reads_the_original() -> Result<(),
             matches!(fault, Fault::Unedited)
         );
     }
+    Ok(())
+}
+
+#[test]
+fn a_live_video_id_that_would_redirect_the_request_is_refused_before_it_is_sent()
+-> Result<(), String> {
+    let remote: Asset = serde_json::from_value(native_remote()).map_err(|e| e.to_string())?;
+    let mut live = remote.record("remote", None, None);
+    live.resources.push(PhotoResource {
+        id: FILE.into(),
+        name: "original.mov".into(),
+        role: ResourceRole::LiveVideo,
+        sha1: Some("2".repeat(40)),
+        bytes: Some(12),
+    });
+    let mut shell = shell(live, Fault::RedirectedCompanion);
+    let core = shell.run(true)?;
+    assert!(core.view().error.is_some());
+    assert!(
+        shell
+            .trace
+            .contains(&format!("GET https://photos.example/api/assets/{ID}"))
+    );
+    assert!(
+        !shell.trace.iter().any(|r| r.contains("..")),
+        "{:?}",
+        shell.trace
+    );
+    assert!(!shell.trace.contains(&"share".into()));
     Ok(())
 }
 

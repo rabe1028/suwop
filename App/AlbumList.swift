@@ -10,7 +10,9 @@ struct AlbumCard: View {
             AlbumDetailView(model: model, key: album.key)
         } label: {
             CoverCard(model: model, cover: album.cover, title: album.title, detail: detail)
-        }.buttonStyle(.plain)
+        }
+        .buttonStyle(.plain)
+        .pinnable(.album(album.key), isEmpty: album.visibleCount == 0)
     }
 
     private var detail: String {

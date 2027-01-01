@@ -162,8 +162,8 @@ PP-02A-1 の P2 重複指紋・move理由匿名化と metadata UI の有限時�
   permanentなAPI不能ではない。bulkでlockedへ変更すると
   [全アルバムから所属を解除](https://github.com/immich-app/immich/blob/v3.2.4/server/src/services/asset.service.ts#L176-L178)するため、
   確認と実際の所属結果を必要とする。再表示時に元所属へ自動復元できるとは保証しない。
-- 監査したApple SDKの`PHAsset` / `PHAssetChangeRequest`にはcaptionの読書きがない。
-  Photos側への同期を主張せず、アプリ独自の説明などの代替を区別する。
+- iOS / macOS 27のSDKでは`PHAsset`のcaptionを読み、`PHAssetChangeRequest`のcaptionで書ける。26以前のSDKにはない。
+  アプリ内に保存した以前の説明とは区別する。
   Appleの人物/思い出の内部データ、専用調整/フィルターの同一画素再現も確認済み公開能力ではない。
   独自検索/分類/調整は実装可能だが、その代替をPhotos内部への同期と同じ到達条件にしない。
 - 正確なPhotos内部との同期・同じアルゴリズムを必須とする場合は、API制約と代替を提示して

@@ -44,21 +44,29 @@ struct SuggestionQuestion: Equatable {
         return answered.suggestions
     }
 
-    /// Reads once typing pauses, and again after the catalog has changed.
+    /// Reads once typing pauses, and again when the catalog changes, but not more often than the interval.
+    /// Out of sight nothing is kept, because a name may belong only to photos that are hidden by then.
     func follow(_ question: SuggestionQuestion?, in library: LibraryModel) async {
-        guard let question, let reader = library.query else { return }
+        guard let question, let reader = library.query else {
+            answered = nil
+            return
+        }
+        var typing = true
         while !Task.isCancelled {
             let seq = library.catalogSeq
-            await answer(question) { try await reader.suggestions($0) }
+            await answer(question, afterTyping: typing) { try await reader.suggestions($0) }
+            typing = false
+            try? await Task.sleep(for: interval)
             for await next in library.$catalogSeq.values where next != seq {
                 break
             }
-            try? await Task.sleep(for: interval)
         }
     }
 
-    func answer(_ question: SuggestionQuestion, read: @escaping Read) async {
-        try? await Task.sleep(for: pause)
+    func answer(_ question: SuggestionQuestion, afterTyping: Bool = true, read: @escaping Read) async {
+        if afterTyping {
+            try? await Task.sleep(for: pause)
+        }
         guard !Task.isCancelled else { return }
         _ = await reading?.value
         guard !Task.isCancelled else { return }

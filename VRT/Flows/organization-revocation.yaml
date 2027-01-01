@@ -3,7 +3,7 @@ title: Open review rejects a revoked raster
 language: ja
 isolated: true
 entries:
-  browser: {launch: [--organization-fixture, --revoke-on-preview, --start-at-organization-browser]}
+  browser: {launch: [--organization-fixture, --organization-merged, --revoke-on-preview, --start-at-organization-browser]}
 states:
   browser:
     title: Organization browser
@@ -17,7 +17,7 @@ states:
       - {role: staticText, id: fixtureNativeContentSize, label: large}
       - {role: button, id: {prefix: organizationPlace-}}
   members:
-    title: Members of one place
+    title: Copies with the same original
     only: {language: en, text_size: L}
     identify:
       all:
@@ -35,8 +35,10 @@ states:
 transitions:
   - from: browser
     to: members
-    name: Open a place
-    do: [{tap: {role: button, id: {prefix: organizationPlace-}}}]
+    name: Open a duplicate
+    do:
+      - swipe: up
+      - {tap: {role: button, id: {prefix: organizationDuplicate-}}}
   - from: members
     to: revoked
     name: Open a member for review

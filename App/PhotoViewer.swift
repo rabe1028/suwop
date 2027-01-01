@@ -16,6 +16,11 @@ struct PhotoViewer: View {
     @State private var chrome = true
     @State private var enlarged = false
     @State private var confirmingShare = false
+    @State private var slideshow: SlideshowPhotos?
+    @State private var liveText = LiveText()
+    @State private var playback: PagePlayback
+    @State private var burst: Burst?
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
     @Environment(\.protectionSceneID) private var inheritedSceneID
     private let navigation: GalleryNavigation?
@@ -28,6 +33,7 @@ struct PhotoViewer: View {
         related = request.source.list != nil
         self.sceneID = sceneID
         _photos = State(initialValue: ViewerPhotos(request))
+        _playback = State(initialValue: PagePlayback(model))
     }
 
     init(
@@ -47,10 +53,18 @@ struct PhotoViewer: View {
         photos.photo(in: model)
     }
 
+    private var playable: PageMedia? {
+        guard slideshow == nil, !photos.source.isReview, let shown = photos.shown, let photo else { return nil }
+        return model.pageMedia(photo, id: shown.id)
+    }
+
     var body: some View {
         presentation
+            .plays(playback, playable, in: model, isActive: scenePhase != .background)
             .task(id: model.query.map(ObjectIdentifier.init)) { await photos.open(model) }
             .keepsUp(photos, with: model)
+            .remembersViewed(photos, in: model)
+            .task(id: photos.subject(in: model)) { await findBurst() }
             .onChange(of: photos.neighbours, initial: true) { _, neighbours in
                 model.preparePreviews([neighbours.next, neighbours.previous].compactMap(\.self))
             }
@@ -72,7 +86,7 @@ struct PhotoViewer: View {
     }
 
     private var presentation: some View {
-        screen
+        content
             .foregroundStyle(.white)
             .environment(\.colorScheme, .dark)
             .preferredColorScheme(.dark)
@@ -100,6 +114,25 @@ struct PhotoViewer: View {
                 """)
             }
             .libraryErrorAlert(model)
+    }
+
+    /// The photo that a slideshow ends on stays on screen.
+    @ViewBuilder private var content: some View {
+        if let slideshow {
+            SlideshowView(model: model, photos: slideshow, at: photos.shown) { last in
+                self.slideshow = nil
+                if let last {
+                    photos.turned(to: last, at: photos.index ?? 0)
+                }
+            }
+        } else {
+            screen
+        }
+    }
+
+    /// The next photo is on screen before its playback follows.
+    private var shownMotion: PageMotion? {
+        playback.media?.photo == photos.shown?.id ? playback.motion : nil
     }
 
     private func showChrome(_ shown: Bool) {
@@ -131,7 +164,10 @@ struct PhotoViewer: View {
                         tile: tile,
                         sceneID: protectionOwner,
                         tapped: { showChrome(!chrome) },
-                        zoomed: enlarge
+                        zoomed: enlarge,
+                        liveText: liveText,
+                        playback: playback,
+                        showsControls: chrome
                     )
                 }
                 .ignoresSafeArea()
@@ -143,6 +179,9 @@ struct PhotoViewer: View {
             VStack(spacing: 8) {
                 if chrome || photos.missing {
                     header.transition(.opacity)
+                }
+                if chrome {
+                    badges.transition(.opacity)
                 }
                 Spacer(minLength: 0)
                 footer
@@ -169,6 +208,36 @@ struct PhotoViewer: View {
 }
 
 private extension PhotoViewer {
+    var badges: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { badgeContents }
+            VStack(alignment: .leading, spacing: 8) { badgeContents }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+    }
+
+    @ViewBuilder var badgeContents: some View {
+        if let badge = shownMotion?.badge {
+            PageMotionBadge(playback: playback, title: badge.title, symbol: badge.symbol)
+        }
+        if let burst, let shown = photos.shown, burst.photos.contains(where: { $0.id == shown.id }) {
+            BurstBadge(count: burst.photos.count) { sheet = .burst(shown.id) }
+        }
+    }
+
+    func findBurst() async {
+        let found = photos.source.isReview ? nil : photos.shown?.id
+        let known = if let found {
+            try? await model.burst(of: found)
+        } else {
+            Burst?.none
+        }
+        if !Task.isCancelled {
+            burst = known
+        }
+    }
+
     var header: some View {
         HStack {
             Button { dismiss() } label: { ViewerSymbol("xmark") }
@@ -220,11 +289,19 @@ private extension PhotoViewer {
 
     var footer: some View {
         VStack(spacing: 12) {
-            if model.isBusy {
+            if liveText.isAvailable, chrome || enlarged || liveText.isHighlighted {
+                LiveTextButton(liveText: liveText)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.horizontal, 16)
+            }
+            if model.isBusy, !playback.readsOriginals {
                 PhotoOperationStatus(model: model).padding(.horizontal, 12)
             }
             if chrome, !photos.missing, !photos.source.isReview {
                 VStack(spacing: 12) {
+                    if let shown = photos.shown, let player = playback.player(on: shown.id) {
+                        MovieControls(player: player).padding(.horizontal, 12)
+                    }
                     if let photo {
                         VStack(spacing: 6) {
                             ViewerNotices(model: model, photo: photo, record: photos.record)
@@ -237,8 +314,10 @@ private extension PhotoViewer {
                         photo: photo,
                         record: photos.record,
                         sceneID: protectionOwner,
+                        willPlayOriginal: playback.stop,
                         share: { confirmingShare = true },
-                        present: { sheet = $0 }
+                        present: { sheet = $0 },
+                        startSlideshow: { slideshow = .init(photos.source, library: model.view?.browser) }
                     )
                     .buttonStyle(.plain)
                     .padding(.horizontal, 8).padding(.vertical, 2)
