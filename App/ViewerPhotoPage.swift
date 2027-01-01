@@ -8,10 +8,15 @@ struct ViewerPhotoPage: View {
     let sceneID: String
     let tapped: @MainActor () -> Void
     let zoomed: @MainActor (Bool) -> Void
+    let liveText: LiveText
+    let playback: PagePlayback
+    let showsControls: Bool
     @State private var image: PlatformImage?
     @State private var imageIdentifier = ""
     @State private var failure: String?
     @State private var retry = UUID()
+    @State private var detail: PlatformImage?
+    @State private var wantsDetail = false
 
     private var isShown: Bool {
         photos.shown?.id == tile.id
@@ -49,20 +54,20 @@ struct ViewerPhotoPage: View {
                 if isShown {
                     OrdinarySelectedRasterView(
                         session: model.ordinarySelected, key: proof.key, sceneID: sceneID, kind: .preview
-                    ) { picture($0, identifier: "ordinarySelectedPreview") }
+                    ) { enlargeable(picture($0, identifier: "ordinarySelectedPreview")) }
                 }
             } else if let proof = model.ordinaryLivePairImages.descriptor(for: key) {
                 if isShown {
                     OrdinaryLivePairRasterView(
                         session: model.ordinaryLivePairImages, key: proof.parentKey, sceneID: sceneID, kind: .preview
-                    ) { picture($0, identifier: "ordinaryLivePairPreview") }
+                    ) { enlargeable(picture($0, identifier: "ordinaryLivePairPreview")) }
                 }
             } else if let failure {
                 ContentUnavailableView {
                     Label("写真を読み込めません", systemImage: "exclamationmark.triangle")
                 } description: { Text(failure) } actions: { Button("再試行") { retry = UUID() } }
             } else if let image, imageIdentifier == identifier {
-                picture(image, identifier: isShown ? "photoPreview" : "")
+                enlargeable(playable(image))
             } else if let placeholder {
                 platformImage(placeholder).resizable().scaledToFit()
                     .accessibilityLabel("写真を読み込み中…").allowsHitTesting(false)
@@ -71,13 +76,28 @@ struct ViewerPhotoPage: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay {
+            if isShown, playback.media?.photo == tile.id {
+                PagePlaybackStatus(playback: playback, showsControls: showsControls)
+            }
+        }
         .foregroundStyle(.white)
         .task(id: "\(identifier)|\(isReadOnly)|\(retry)") { await load() }
+        .task(id: "\(identifier)|\(wantsDetail)") { await loadDetail() }
+        .onChange(of: isShown) { _, _ in releaseDetail() }
+        .onChange(of: identifier) { _, _ in releaseDetail() }
+        .onChange(of: isReadOnly) { _, _ in releaseDetail() }
         .onChange(of: source?.cacheId) { previous, _ in
             if previous != nil {
+                releaseDetail()
                 retry = UUID()
             }
         }
+        #if os(iOS)
+        .onReceive(NotificationCenter.default.publisher(
+            for: UIApplication.didReceiveMemoryWarningNotification
+        )) { _ in releaseDetail() }
+        #endif
     }
 
     private var placeholder: PlatformImage? {
@@ -85,7 +105,32 @@ struct ViewerPhotoPage: View {
         return model.cachedImage(key, model.tileID(tile.preview) as NSString, model.thumbnails)
     }
 
-    private func picture(_ image: PlatformImage, identifier: String) -> some View {
+    private func enlargeable(_ picture: ZoomableImage) -> some View {
+        picture.onDisappear { report(false) }
+    }
+
+    private func playable(_ image: PlatformImage) -> ZoomableImage {
+        var picture = picture(detail ?? image, identifier: isShown ? "photoPreview" : "")
+        picture.magnified = { edge in
+            if isShown, key.provider == .apple, DetailRaster.isNeeded(toShow: edge, insteadOf: image) {
+                wantsDetail = true
+            }
+        }
+        if isShown, playback.media?.photo == tile.id, playback.motion == .live {
+            picture.pressed = playback.press
+        }
+        if isShown, let movie = playback.player(on: tile.id) {
+            picture.movie = movie.player
+        } else if isShown {
+            picture.live = playback.live(on: tile.id)
+            picture.isLivePlaying = picture.live?.isPlaying == true
+            picture.liveText = liveText
+            picture.isTextHighlighted = liveText.isHighlighted
+        }
+        return picture
+    }
+
+    private func picture(_ image: PlatformImage, identifier: String) -> ZoomableImage {
         ZoomableImage(
             image: image,
             label: source?.name ?? "写真",
@@ -93,12 +138,32 @@ struct ViewerPhotoPage: View {
             tapped: tapped,
             zoomed: report
         )
-        .onDisappear { report(false) }
     }
 
     private func report(_ enlarged: Bool) {
         if isShown {
             zoomed(enlarged)
+        }
+    }
+
+    private func releaseDetail() {
+        detail = nil
+        wantsDetail = false
+    }
+
+    private func loadDetail() async {
+        guard wantsDetail, isShown, !isReadOnly, let image, imageIdentifier == identifier else { return }
+        let identifier = identifier
+        do {
+            let loaded = try await model.detail(key)
+            guard !Task.isCancelled, isShown, identifier == self.identifier else { return }
+            if DetailRaster.isSharper(loaded, than: image) {
+                detail = loaded
+            }
+        } catch {
+            if !Task.isCancelled {
+                wantsDetail = false
+            }
         }
     }
 

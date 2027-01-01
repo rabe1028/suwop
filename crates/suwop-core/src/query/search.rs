@@ -174,7 +174,7 @@ impl SearchOutline {
         let narrowed = search::can_be_narrowed(&phrases);
         let terms = phrases.iter().cloned().map(Phrase::into_term).collect();
         let matches = gallery::browse_terms(tx, s, &self.spec, Grouping::All, terms)?;
-        let (months, survey) = Months::of(&matches)?;
+        let (months, survey) = Months::of(&matches, narrowed)?;
         let media = survey.as_ref().map(|survey| self.media(tx, s, survey));
         let (periods, kinds) = if narrowed {
             let kinds = survey.as_ref().map_or_default(kinds);
@@ -239,17 +239,34 @@ struct Months(std::collections::BTreeMap<i32, (u32, i64)>);
 impl Months {
     const MOST_PERIODS: usize = 60;
 
-    fn of(matches: &Browse<'_>) -> Result<(Self, Option<Survey>)> {
+    fn of(matches: &Browse<'_>, narrowed: bool) -> Result<(Self, Option<Survey>)> {
         let mut months = std::collections::BTreeMap::new();
-        let mut add = |day: i32, id: i64| months.entry(day / 100).or_insert((0, id)).0 += 1;
+        let mut last = None;
+        let mut add = |day: i32, id: i64| {
+            if !narrowed {
+                return;
+            }
+            let month = day / 100;
+            match &mut last {
+                Some((previous, count, _)) if *previous == month => *count += 1,
+                _ => {
+                    if let Some((previous, count, cover)) = last.replace((month, 1, id)) {
+                        months.entry(previous).or_insert((0, cover)).0 += count;
+                    }
+                }
+            }
+        };
         let survey = matches.survey(&mut add)?;
-        if survey.is_none() {
+        if narrowed && survey.is_none() {
             matches.visit(None, true, |day, seek| {
                 if let Some(day) = day {
                     add(day, seek.id);
                 }
                 true
             })?;
+        }
+        if let Some((month, count, cover)) = last {
+            months.entry(month).or_insert((0, cover)).0 += count;
         }
         Ok((Self(months), survey))
     }
@@ -270,9 +287,14 @@ impl Months {
         if periods.len() < 2 {
             return Ok(vec![]);
         }
+        let periods: Vec<_> = periods.into_iter().rev().take(Self::MOST_PERIODS).collect();
+        let covers: Vec<_> = periods.iter().map(|(_, (_, cover))| *cover).collect();
+        let mut tiles = matches.tiles(&covers)?.into_iter().peekable();
         let mut found = vec![];
-        for (period, (count, cover)) in periods.into_iter().rev().take(Self::MOST_PERIODS) {
-            if let Some(tile) = matches.tiles(&[cover])?.pop() {
+        for (period, (count, cover)) in periods {
+            if tiles.peek().is_some_and(|tile| tile.cursor.id == cover)
+                && let Some(tile) = tiles.next()
+            {
                 found.push(SearchPeriod {
                     phrase: if single_year {
                         format!("{}月", period % 100)

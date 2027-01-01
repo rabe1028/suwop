@@ -65,6 +65,7 @@ struct LibraryOptionsMenu: View {
     @Binding var sort: PhotoSort
     @Binding var sheet: GallerySheet?
     @Binding var confirmsIndexing: Bool
+    let startSlideshow: @MainActor () -> Void
     @AppStorage("galleryDensity") private var density = 3
     @AppStorage(PhotoFraming.setting) private var framing = PhotoFraming.square
     @AppStorage("autoIndexApple") private var indexes = true
@@ -101,6 +102,9 @@ struct LibraryOptionsMenu: View {
                     "写真の収め方",
                     symbol: "aspectratio",
                     PhotoFraming.allCases.map { .choice($0.title, $0, in: $framing) }
+                ),
+                .action(
+                    "スライドショー", symbol: "play.rectangle", id: "startSlideshow", isEnabled: !isAlone, startSlideshow
                 ),
             ]),
             .section([

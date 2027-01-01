@@ -17,6 +17,7 @@ pub use inspection::{Inspection, TestApp, TestLibrary};
 pub(crate) mod apple_hints;
 pub(crate) mod auto_index;
 mod event_policy;
+mod trash_content;
 mod write_gate;
 pub(crate) use event_policy::{MetadataWriteTargets, WorkflowKind};
 use event_policy::{OrdinaryAdmission, OrdinaryGeneration};
@@ -1160,6 +1161,10 @@ pub enum Event {
         edit: crate::metadata::MetadataEdit,
         id: String,
     },
+    /// Reads what the provider holds now, in full. A scan keeps only the start of a long text.
+    ReadMetadata {
+        keys: Vec<crate::domain::AssetKey>,
+    },
     InspectMetadata {
         #[serde(rename = "operationID")]
         operation_id: String,
@@ -1257,12 +1262,6 @@ pub enum Event {
     },
     ApplySelection {
         action: crate::gallery_selection::SelectionCommand,
-    },
-    BrowseOrganizationPeople,
-    #[serde(skip)]
-    OrganizationPeopleFinished {
-        request: u64,
-        result: Result<crate::organization_people::ResultData, String>,
     },
     BrowseHistory {
         family: String,
@@ -1445,7 +1444,6 @@ pub struct Model {
     pub apple_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// A provisional native scan is only used by read projections.
     pub album_candidate_key: Option<crate::albums::AlbumKey>,
-    pub organization_people: crate::organization_people::PeopleState,
     pub history_after: [Option<i64>; 3],
     pub organization_reference: Option<crate::organization::OrganizationDate>,
     pub organization_error: Option<String>,
@@ -1519,7 +1517,6 @@ impl Model {
             persistence_uncertainties: WriteGate::default(),
             apple_generation: std::sync::Arc::default(),
             album_candidate_key: None,
-            organization_people: crate::organization_people::PeopleState::default(),
             history_after: [None; 3],
             organization_reference: None,
             organization_error: None,
@@ -1583,7 +1580,6 @@ pub struct ShellView {
     pub ordinary_selected_images: Vec<crate::ordinary_selected::OrdinarySelectedImageAccess>,
     pub ordinary_selected_generation: u64,
     pub organization_reference: Option<crate::organization::OrganizationDate>,
-    pub people: crate::organization_people::OrganizationPeopleView,
     pub browser: crate::browser::BrowserOptions,
     pub library_readiness: LibraryReadiness,
     pub content_change_independent_providers: Vec<crate::domain::Provider>,
@@ -1655,7 +1651,6 @@ impl Suwop {
             ordinary_selected_images: crate::ordinary_selected::images(model),
             ordinary_selected_generation: crate::ordinary_selected::generation(model),
             organization_reference: model.organization_reference.clone(),
-            people: crate::organization_people::view(model),
             browser: model.browser.clone(),
             edit_clipboard,
             private_content_revision: ordinary_revision(
@@ -1707,7 +1702,6 @@ impl crux_core::App for Suwop {
         let command = Self::reduce(event, model)
             .and(crate::immich_live_writes::ordinary_images::reconcile(model));
         crate::immich_live_writes::ordinary_runtime::reconcile_gallery(model);
-        crate::organization_people::reconcile(model);
 
         if model.apple_observation.albums_pending
             && !model.busy
@@ -1781,9 +1775,6 @@ impl Suwop {
         };
         if crate::gallery_selection::update(&event, model) {
             return Command::done();
-        }
-        if let Some(command) = crate::organization_people::update(&event, model) {
-            return command;
         }
         if crate::workflow::metadata_event_blocked(&event, &model.catalog) {
             model.error = Some("この写真には結果不明の情報変更があります。変更履歴で保存先の状態を確認してください。".into());

@@ -13,7 +13,7 @@ struct PhotoMetadataEditor: View {
     @State private var occurrence = ""
     @State private var latitude: String
     @State private var longitude: String
-    @State private var descriptionText = ""
+    @State private var descriptions: DescriptionDrafts
     @State private var submitting = false
     @State private var showMap = false
     @Environment(\.colorScheme) private var colorScheme
@@ -34,6 +34,7 @@ struct PhotoMetadataEditor: View {
         _localDate = State(initialValue: formatter.string(from: target.capturedAt ?? Date()))
         _latitude = State(initialValue: target.location.map { String($0.latitude) } ?? "")
         _longitude = State(initialValue: target.location.map { String($0.longitude) } ?? "")
+        _descriptions = State(initialValue: model.descriptionDrafts(of: target))
     }
 
     var body: some View {
@@ -58,10 +59,14 @@ struct PhotoMetadataEditor: View {
                     } else if field == "location" {
                         locationFields
                     } else {
-                        descriptionFields
+                        DescriptionFields(provider: target.provider, drafts: $descriptions, read: readDescription)
                     }
                 }.disabled(submitting || model.isBusy || target.disabledReason != nil)
-                MetadataHistorySection(target: target, model: model)
+                MetadataHistorySection(target: target, model: model) {
+                    if $0.changesDescription {
+                        descriptions.discard()
+                    }
+                }
                 if let failure {
                     Text(failure).foregroundStyle(.red)
                 }
@@ -73,7 +78,7 @@ struct PhotoMetadataEditor: View {
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() }.disabled(submitting) }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("保存") { save() }.disabled(submitting || model.isBusy || target.disabledReason != nil)
+                        Button("保存") { save() }.disabled(!canSave)
                             .accessibilityIdentifier("saveMetadata")
                     }
                 }
@@ -86,7 +91,7 @@ struct PhotoMetadataEditor: View {
                 .onChange(of: model.thumbnailGeneration) {
                     let keys = Set(target.keys)
                     if model.details.first(where: { keys.isSubset(of: $0.members.map(\.key)) }) == nil {
-                        descriptionText = ""
+                        descriptions = DescriptionDrafts(DescriptionSource(target, in: []))
                         localDate = ""
                         latitude = ""
                         longitude = ""
@@ -94,6 +99,11 @@ struct PhotoMetadataEditor: View {
                         dismiss()
                     }
                 }
+        }
+        .onChange(of: model.descriptionSource(of: target)) { _, reported in
+            if let reported {
+                descriptions.follow(reported)
+            }
         }
         #if os(macOS)
         .frame(minWidth: 520, minHeight: 520)
@@ -136,12 +146,9 @@ struct PhotoMetadataEditor: View {
             .font(.caption)
     }
 
-    @ViewBuilder
-    private var descriptionFields: some View {
-        TextEditor(text: $descriptionText).frame(minHeight: 120).accessibilityIdentifier("metadataDescription")
-        Text(target
-            .provider == .apple ? "このアプリ内の説明です。Apple Photosのキャプションには同期しません。" : "Immichの説明を変更し、保存先から再取得して確認します。")
-            .font(.caption).accessibilityIdentifier("metadataDescriptionScope")
+    private var canSave: Bool {
+        !submitting && !model.isBusy && target.disabledReason == nil
+            && (field != "description" || descriptions.selected.change != nil)
     }
 
     private func save() {
@@ -157,24 +164,45 @@ struct PhotoMetadataEditor: View {
                 "latitude": .string(latitude),
                 "longitude": .string(longitude),
             ])
-        default: submit(["type": .string("description"), "text": .string(descriptionText)])
+        default:
+            if let edit = descriptions.edit(for: target) {
+                submit(edit) { [text = descriptions.selected.text] in descriptions.selected.saved(text) }
+            }
         }
     }
 
     private func submit(_ values: [String: JSONValue]) {
-        failure = nil
         do {
             var payload = values
             let type = payload.removeValue(forKey: "type") ?? .null
             let wire: JSONValue = .object(["type": type, "data": payload.isEmpty ? .null : .object(payload)])
-            let edit = try wire.decode(MetadataEdit.self)
-            submitting = true
-            model.editMetadata(target, edit: edit) { success in
-                submitting = false
-                if !success {
-                    failure = model.errorMessage ?? "保存結果を確認してください。再送は行いません。"
-                }
-            }
+            try submit(wire.decode(MetadataEdit.self))
         } catch { failure = error.userFacingMessage }
+    }
+
+    private func submit(_ edit: MetadataEdit, saved: @escaping @MainActor () -> Void = {}) {
+        failure = nil
+        submitting = true
+        model.editMetadata(target, edit: edit) { success in
+            submitting = false
+            if success {
+                saved()
+            } else {
+                failure = model.errorMessage ?? "保存結果を確認してください。再送は行いません。"
+            }
+        }
+    }
+
+    private func readDescription() {
+        failure = nil
+        submitting = true
+        model.readMetadata(target) { success in
+            submitting = false
+            if success {
+                descriptions.finishedReading()
+            } else {
+                failure = model.errorMessage ?? "保存先の説明を読み込めませんでした。"
+            }
+        }
     }
 }

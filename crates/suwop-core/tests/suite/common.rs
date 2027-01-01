@@ -44,6 +44,14 @@ pub(super) fn snapshot(asset: StoredAsset, access: ScanAccess) -> LibrarySnapsho
     }
 }
 
+/// What the shell answers when asked to observe Apple photos whose display facts are unknown.
+pub(super) fn described(assets: &[StoredAsset]) -> serde_json::Value {
+    assets
+        .iter()
+        .map(|asset| serde_json::json!({ "asset": asset }))
+        .collect()
+}
+
 use std::sync::Arc;
 use suwop_core::app::{CatalogFixture, TestApp, TestLibrary};
 use suwop_repository::Catalog;

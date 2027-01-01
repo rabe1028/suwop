@@ -192,7 +192,7 @@ async fn exercise(ctx: &Context, address: &str, key: &str, directory: &Path) -> 
             .any(|b| b.contains("sidecar"))
     );
     Box::pin(tags::exercise(ctx, &session, [&ids[0], &ids[3]])).await?;
-    Box::pin(exercise_trash(ctx, &session, &ids)).await
+    Box::pin(exercise_trash(ctx, &session, &ids, directory)).await
 }
 
 async fn exercise_legacy_trash(
@@ -245,10 +245,15 @@ async fn exercise_legacy_trash(
         Some("archive")
     );
     Box::pin(tags::exercise(ctx, session, [&ids[0], &ids[1]])).await?;
-    Box::pin(exercise_trash(ctx, session, &ids)).await
+    Box::pin(exercise_trash(ctx, session, &ids, directory)).await
 }
 
-async fn exercise_trash(ctx: &Context, session: &Session, ids: &[String]) -> Result<(), String> {
+async fn exercise_trash(
+    ctx: &Context,
+    session: &Session,
+    ids: &[String],
+    directory: &Path,
+) -> Result<(), String> {
     use suwop_core::trash::TrashAction;
     assert!(session.trash_retention(ctx).await? > 0);
     let now = std::time::SystemTime::now()
@@ -292,6 +297,8 @@ async fn exercise_trash(ctx: &Context, session: &Session, ids: &[String]) -> Res
             asset_id: id.clone(),
         })
         .collect();
+    let image = trash_content::read_before_deletion(ctx, session, &ids[0], directory).await?;
+    trash_content::assert_withheld(&model, &keys)?;
     let trashed = suwop_core::workflow::run(
         ctx,
         Event::ChangeTrash {
@@ -318,10 +325,11 @@ async fn exercise_trash(ctx: &Context, session: &Session, ids: &[String]) -> Res
             .map_err(|e| e.to_string())?;
         assert_eq!(item.identity.key, *key);
     }
+    trash_content::assert_shown(ctx, session, (&model, &keys), &image, directory).await?;
     let restored = suwop_core::workflow::run(
         ctx,
         Event::ChangeTrash {
-            keys,
+            keys: keys.clone(),
             action: TrashAction::Restore,
             id: "10000000-0000-4000-8000-000000000002".into(),
         },
@@ -333,6 +341,13 @@ async fn exercise_trash(ctx: &Context, session: &Session, ids: &[String]) -> Res
     }
     assert!(no_pending()?);
     wait_for(ctx, session, ids, true).await?;
+    trash_content::assert_withheld(&model, &keys)?;
+    let listed =
+        suwop_core::workflow::run(ctx, Event::RefreshTrash { now: now + 300.0 }, &model).await;
+    if let Some(error) = listed.error {
+        return Err(error);
+    }
+    trash_content::assert_withheld(&model, &keys)?;
     // Keep the fixture cleanup behavior, after proving the user-facing round trip.
     session.trash(ctx, ids).await?;
     wait_for(ctx, session, ids, false).await
@@ -828,7 +843,7 @@ async fn exercise_metadata(ctx: &Context, session: &Session, ids: &[String]) -> 
         assert_eq!(asset.is_favorite, before.is_favorite);
         assert_eq!(asset.is_trashed, before.is_trashed);
     }
-    Box::pin(organization_people::exercise(ctx, session, ids)).await?;
+    Box::pin(people::exercise(ctx, session, ids)).await?;
     Box::pin(metadata_extended::exercise(ctx, session, &ids[0])).await?;
     Ok(())
 }
@@ -1393,11 +1408,14 @@ mod metadata_extended;
 #[path = "immich_live/external_import.rs"]
 mod external_import;
 
+#[path = "immich_live/people.rs"]
+mod people;
+
 #[path = "immich_live/tags.rs"]
 mod tags;
 
-#[path = "immich_live/organization_people.rs"]
-mod organization_people;
+#[path = "immich_live/trash_content.rs"]
+mod trash_content;
 
 #[expect(clippy::expect_used, reason = "catalog fixture")]
 fn seeded_core(mut library: suwop_core::app::TestLibrary) -> LiveCore {

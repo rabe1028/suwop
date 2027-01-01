@@ -17,7 +17,7 @@ final class PhotoSearchUITests: XCTestCase, LibraryDriving {
         let field = app.searchFields.firstMatch
         field.typeTextWhenFocused("2026年")
         let month = monthChip("12月")
-        XCTAssertTrue(month.waitUntilReady(timeout: 15))
+        reach(month)
         app.buttons["selectPhotos"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["0 件を選択"].waitUntilPresent(timeout: 10))
 
@@ -29,6 +29,7 @@ final class PhotoSearchUITests: XCTestCase, LibraryDriving {
 
         photo(at: 1).tap()
         XCTAssertTrue(waitUntilUI(timeout: 10) { selectedCount == 1 })
+        reach(monthChip("9月"))
         monthChip("9月").tap()
         XCTAssertTrue(waitUntilUI(timeout: 10) { selectedCount == 0 })
     }
@@ -95,6 +96,18 @@ final class PhotoSearchUITests: XCTestCase, LibraryDriving {
         XCTAssertTrue(app.buttons["related-photo-\(last)"].isHittable, "Nothing pulls the photos back to the top")
     }
 
+    /// The choices are in one row that is wider than the screen.
+    @MainActor private func reach(_ chip: XCUIElement) {
+        XCTAssertTrue(chip.waitUntilPresent(timeout: 15))
+        for _ in 0 ..< 8 where !app.frame.contains(chip.frame) {
+            let distance: CGFloat = chip.frame.minX < 0 ? 160 : -160
+            let start = app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: app.frame.midX - distance / 2, dy: chip.frame.midY))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: distance, dy: 0)))
+        }
+        XCTAssertTrue(chip.waitUntilReady(timeout: 10))
+    }
+
     @MainActor private func monthChip(_ month: String) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", month)).firstMatch
     }
@@ -128,17 +141,64 @@ final class PhotoSearchUITests: XCTestCase, LibraryDriving {
         XCTAssertTrue(matches("40").waitUntilPresent(timeout: 10))
         let videos = app.buttons
             .matching(NSPredicate(format: "label BEGINSWITH %@ AND NOT label CONTAINS %@", "ビデオ", "、")).firstMatch
-        XCTAssertTrue(videos.waitUntilReady(timeout: 10))
+        reach(videos)
         videos.tap()
-        XCTAssertTrue(waitUntilUI(timeout: 10) { app.searchFields.firstMatch.value as? String == "京都 ビデオ" })
         XCTAssertTrue(matches("40").waitUntilAbsent(timeout: 10))
-        XCTAssertTrue(album.waitUntilReady(timeout: 10))
+        XCTAssertTrue(videos.waitUntilAbsent(timeout: 10), "A chosen kind moves into the search field")
+        reach(album)
         album.tap()
         XCTAssertTrue(app.navigationBars["京都旅行"].waitUntilPresent(timeout: 10))
         XCTAssertTrue(photo(at: 5).waitUntilReady(timeout: 10))
         app.navigationBars.buttons["BackButton"].firstMatch.tap()
         XCTAssertTrue(app.navigationBars["検索"].waitUntilPresent(timeout: 10))
-        XCTAssertEqual(app.searchFields.firstMatch.value as? String, "京都 ビデオ")
+        XCTAssertTrue(matches("40").waitUntilAbsent(timeout: 10), "The chosen kind still applies")
+    }
+
+    @MainActor func testASavedSearchOpensFromCollectionsUntilItIsDeleted() {
+        openLibrary()
+        let collections = app.tabBars.buttons["コレクション"]
+        collections.tap()
+        XCTAssertTrue(app.navigationBars["コレクション"].waitUntilPresent(timeout: 10))
+        openSearch(for: "京都")
+        XCTAssertTrue(matches("40").waitUntilPresent(timeout: 15))
+        app.typeText("\n")
+        XCTAssertTrue(app.keyboards.firstMatch.waitUntilAbsent(timeout: 10))
+        app.buttons["saveSearch"].firstMatch.tap()
+        let editor = app.navigationBars["検索を保存"]
+        XCTAssertTrue(editor.buttons["保存"].waitUntilReady(timeout: 10))
+        editor.buttons["保存"].tap()
+        XCTAssertTrue(editor.waitUntilAbsent(timeout: 10))
+
+        collections.tap()
+        XCTAssertTrue(app.navigationBars["コレクション"].waitUntilPresent(timeout: 10))
+        let saved = app.buttons["savedSearch"].firstMatch
+        for _ in 0 ..< 6 where !(saved.exists && saved.isHittable) {
+            app.swipeUp()
+        }
+        saved.tap()
+        XCTAssertTrue(app.navigationBars["京都"].waitUntilPresent(timeout: 10))
+        XCTAssertTrue(app.staticTexts["40 枚"].waitUntilPresent(timeout: 10))
+
+        app.buttons["savedSearchActions"].firstMatch.tap()
+        app.buttons["検索を削除"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["保存した検索を削除しますか？"].waitUntilPresent(timeout: 10))
+        app.buttons["検索を削除"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["コレクション"].waitUntilPresent(timeout: 10))
+        XCTAssertTrue(saved.waitUntilAbsent(timeout: 10))
+    }
+
+    @MainActor func testACandidateReplacesTheWordThatLedToIt() {
+        openLibrary()
+        openSearch(for: "京")
+        let candidate = app.buttons
+            .matching(NSPredicate(format: "label == %@", "候補：アルバム 京都旅行、40 枚")).firstMatch
+        XCTAssertTrue(candidate.waitUntilReady(timeout: 15))
+        candidate.tap()
+        XCTAssertTrue(matches("40").waitUntilPresent(timeout: 10))
+        XCTAssertTrue(candidate.waitUntilAbsent(timeout: 10), "A chosen album moves into the search field")
+        openPhoto(photo(at: 5))
+        XCTAssertEqual(position, "2 / 40")
+        closePhoto()
     }
 
     @MainActor private func matches(_ count: String) -> XCUIElement {

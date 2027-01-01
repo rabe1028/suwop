@@ -1,12 +1,18 @@
 use super::Runtime;
 use crate::{
     app::{ShellOperation, io},
-    domain::{AssetKey, Provider, StoredAsset},
-    metadata::{MetadataEdit, MetadataOutcome, MetadataRecord, MetadataValues, MetadataWitness},
+    domain::{AppleDescription, AssetKey, Provider, StoredAsset},
+    metadata::{
+        AssetMetadata, MetadataAction, MetadataEdit, MetadataOutcome, MetadataRecord,
+        MetadataValues, MetadataWitness,
+    },
 };
 
 #[path = "metadata_apple.rs"]
 mod apple;
+
+#[path = "metadata_facts.rs"]
+mod facts;
 
 #[path = "metadata_settle.rs"]
 mod settle;
@@ -19,7 +25,7 @@ impl Runtime<'_> {
             .first()
             .is_some_and(|key| key.provider == Provider::Apple)
         {
-            let assets: Vec<StoredAsset> = io(
+            let assets: Vec<AppleDescription> = io(
                 self.ctx,
                 ShellOperation::AppleMetadataObserve {
                     keys: keys.to_vec(),
@@ -30,14 +36,14 @@ impl Runtime<'_> {
         } else {
             let session = self.session()?;
             for key in keys {
-                let (asset, description, zone) = session
+                let reading = session
                     .metadata_observation(self.ctx, &key.asset_id)
                     .await?;
-                let stored = self.immich_record(&asset).await?;
+                let stored = self.immich_record(&reading.asset).await?;
                 if stored.key != *key {
                     return Err("写真のアカウントが変わりました。".into());
                 }
-                result.push(witness(stored, description, zone));
+                result.push(witness(stored, reading.values, None));
             }
         }
         Ok(result)
@@ -67,6 +73,9 @@ impl Runtime<'_> {
             return Err("変更する項目がありません。".into());
         }
         self.admit_metadata_target(keys, edit)?;
+        if restores.is_none() {
+            self.admit_seen_caption(&before, edit)?;
+        }
         let record = MetadataRecord {
             id: id.into(),
             keys: keys.to_vec(),
@@ -215,9 +224,7 @@ impl Runtime<'_> {
             .iter()
             .position(|item| item.id == id)
             .ok_or("変更記録がありません。")?;
-        let mut assets: Vec<_> = after.into_iter().map(|w| w.asset).collect();
-        self.preserve_original_fingerprints(&mut assets);
-        self.save_row(&record, false, &assets)?;
+        self.save_verified_metadata(&record, after)?;
         self.records.metadata_operations[index] = record;
         Ok(
             if provider == Provider::Apple && matches!(edit, MetadataEdit::Description { .. }) {
@@ -272,17 +279,24 @@ impl Runtime<'_> {
         }
         if provider == Provider::Immich {
             for member in &member_edits {
-                if let Some(change) = member.change()? {
+                if let Some(change) = member.change()?
+                    && change.action != MetadataAction::EditKeywords
+                {
                     change.immich_fields()?;
                 }
             }
+        }
+        if member_edits.iter().all(MetadataEdit::changes_nothing) {
+            return Err("変更する内容がありません。".into());
         }
         Ok((provider, member_edits))
     }
     fn admit_metadata_target(&self, keys: &[AssetKey], edit: &MetadataEdit) -> Result<(), String> {
         let snapshots = self.selected_snapshots(keys)?;
         // Reuse the canonical complete provider/scope grouping admission.
-        if let Some(change) = &edit.change()? {
+        if let Some(change) = &edit.change()?
+            && matches!(edit.field(), "date" | "location")
+        {
             let input = crate::metadata::MetadataInput {
                 action: change.action,
                 captured_at: change.captured_at,
@@ -332,6 +346,21 @@ impl Runtime<'_> {
                         .write_description(self.ctx, &key.asset_id, text)
                         .await?;
                 }
+            } else if let MetadataEdit::Keywords { .. } = member {
+                let change = member.change()?.ok_or("変更内容がありません。")?;
+                let session = self.session()?;
+                let plan = session
+                    .plan_keywords(
+                        self.ctx,
+                        &key.asset_id,
+                        &change.added_keywords,
+                        &change.removed_keywords,
+                    )
+                    .await?;
+                *submitted = true;
+                session
+                    .write_keywords(self.ctx, &key.asset_id, &plan)
+                    .await?;
             } else if let Some(change) = member.change()? {
                 let registry = self.registry();
                 let writer = registry.metadata(provider).ok_or_else(|| {
@@ -417,15 +446,22 @@ impl Runtime<'_> {
             .await
     }
 }
-fn witness(asset: StoredAsset, description: String, time_zone: Option<String>) -> MetadataWitness {
+fn witness(
+    asset: StoredAsset,
+    values: MetadataValues,
+    metadata: Option<AssetMetadata>,
+) -> MetadataWitness {
     let values = MetadataValues {
         captured_at: asset.captured_at,
-        time_zone,
         latitude: asset.latitude,
         longitude: asset.longitude,
-        description,
+        ..values
     };
-    MetadataWitness { asset, values }
+    MetadataWitness {
+        asset,
+        values,
+        metadata,
+    }
 }
 fn same_witnesses(expected: &[MetadataWitness], actual: &[MetadataWitness]) -> Result<(), String> {
     if expected.len() != actual.len()
@@ -437,6 +473,7 @@ fn same_witnesses(expected: &[MetadataWitness], actual: &[MetadataWitness]) -> R
                     // A derived People lookup token is not metadata/write evidence.
                     // Legacy witnesses omit it; the full revision remains exact.
                     let mut new = new.clone();
+                    new.values = new.values.observed_like(&old.values);
                     new.asset
                         .immich_parent_revision
                         .clone_from(&old.asset.immich_parent_revision);
@@ -466,7 +503,10 @@ fn same_originals(
             expected.latitude = after.latitude;
             expected.longitude = after.longitude;
         }
-        MetadataEdit::Description { .. } => {}
+        MetadataEdit::Description { .. }
+        | MetadataEdit::Caption { .. }
+        | MetadataEdit::Rating { .. }
+        | MetadataEdit::Keywords { .. } => {}
     }
     if expected != *after {
         return Err("指定したメタデータ以外の原本・関連資源・写真の状態が変わりました。".into());
@@ -491,7 +531,10 @@ mod parent_token_tests {
         .map_err(|error| error.to_string())?;
         Ok(witness(
             native.record("fixture", None, None),
-            "caption".into(),
+            MetadataValues {
+                description: "caption".into(),
+                ..Default::default()
+            },
             None,
         ))
     }

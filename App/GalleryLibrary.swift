@@ -58,7 +58,7 @@ struct GalleryLibrary: View {
                 VStack(spacing: 8) {
                     LibraryActivity(model: model)
                     if selecting {
-                        GallerySelectionBar(model: model)
+                        GallerySelectionBar(model: model, spec: { model.view?.browser }, open: open)
                     } else if !inputs.isEmpty {
                         LibraryConditionBar(destinations: inputs.destinations, browse: $browse)
                         if !hasTimelineAbove {
@@ -106,8 +106,17 @@ struct GalleryLibrary: View {
                 isAlone: inputs.isEmpty && !selecting,
                 sort: $browse.sort,
                 sheet: $sheet,
-                confirmsIndexing: $confirmsIndexing
+                confirmsIndexing: $confirmsIndexing,
+                startSlideshow: startSlideshow
             )
+        }
+    }
+
+    private func startSlideshow() {
+        Task {
+            if let spec = model.view?.browser, let request = await model.slideshow(ofSelected: spec) {
+                open(request)
+            }
         }
     }
 
@@ -204,12 +213,14 @@ private struct LibrarySubtitle: ViewModifier {
 struct LibraryBar: View {
     let model: LibraryModel
     let selecting: Bool
+    let spec: () -> BrowserOptions?
+    let open: (ViewerRequest) -> Void
 
     var body: some View {
         VStack(spacing: 8) {
             LibraryActivity(model: model)
             if selecting {
-                GallerySelectionBar(model: model)
+                GallerySelectionBar(model: model, spec: spec, open: open)
             }
         }
     }

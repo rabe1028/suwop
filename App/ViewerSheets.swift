@@ -4,6 +4,7 @@ import SwiftUI
 enum ViewerSheet: Identifiable {
     case information(UnifiedPhoto)
     case hiddenPhotos
+    case burst(Int64)
     case protect(AssetKey)
     case lock(AssetKey, paired: Bool)
     case copyEdits(UnifiedPhoto)
@@ -13,6 +14,7 @@ enum ViewerSheet: Identifiable {
         switch self {
         case .information: "information"
         case .hiddenPhotos: "hiddenPhotos"
+        case let .burst(photo): "burst|\(photo)"
         case let .protect(key): "protect|\(key.id)"
         case let .lock(key, paired): "lock|\(paired)|\(key.id)"
         case .copyEdits: "copyEdits"
@@ -44,6 +46,12 @@ struct ViewerSheetContent: View {
             }
         case .hiddenPhotos:
             AppleVisibilityView(model: model)
+        case let .burst(photo):
+            BurstView(model: model, photo: photo) { chosen in
+                afterwards { photos.visit(chosen) }
+                dismiss()
+            }
+            .libraryErrorAlert(model)
         case let .protect(key):
             ProtectedPhotosView(session: model.protection, sceneID: sceneID, protectingKeys: [key])
                 .libraryErrorAlert(model)

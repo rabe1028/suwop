@@ -290,6 +290,16 @@ impl Catalog {
         expected: Option<RowRev>,
         assets: &[crate::model::StoredAsset],
     ) -> std::result::Result<RowRev, CommitError> {
+        self.persist_result_with(record, expected, assets, |_| Ok(()))
+    }
+    /// `apply` commits with the record, or neither does.
+    pub fn persist_result_with<R: JournalRecord>(
+        &self,
+        record: &R,
+        expected: Option<RowRev>,
+        assets: &[crate::model::StoredAsset],
+        apply: impl FnOnce(&mut WriteTx<'_>) -> Result<()>,
+    ) -> std::result::Result<RowRev, CommitError> {
         self.persist(
             Table::Journal(R::FAMILY as i64),
             record.id().into_owned(),
@@ -301,6 +311,7 @@ impl Catalog {
                     let scope = tx.scope(first.key.provider, &first.key.scope)?;
                     tx.upsert_assets(scope, assets, crate::Upsert::Verified)?;
                 }
+                apply(tx)?;
                 Ok(rev)
             },
         )

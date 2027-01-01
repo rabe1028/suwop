@@ -1,5 +1,5 @@
 use super::common::TestCore;
-use super::common::{ID, SHA, asset as fixture_asset, snapshot};
+use super::common::{ID, SHA, asset as fixture_asset, described, snapshot};
 use serde_json::{Value, json};
 use suwop_core::{
     app::{CatalogFixture, Effect, Event, ShellOperation, ShellResponse, TestApp, TestLibrary},
@@ -252,7 +252,7 @@ impl Native {
             ShellOperation::AppleMetadataObserve { keys } => {
                 let before = self.apple_before();
                 assert_eq!(keys, std::slice::from_ref(&before.key));
-                serde_json::to_value([before]).map_err(|e| e.to_string())
+                Ok(described(&[before]))
             }
             ShellOperation::AppleMetadataBatchVerified { members } => self.apply_apple(members),
             ShellOperation::AppleScanOpen { scope, .. } => {
@@ -339,7 +339,7 @@ impl Native {
             Fault::Duplicate => vec![record.clone(), record],
             _ => vec![record],
         };
-        serde_json::to_value(records).map_err(|e| e.to_string())
+        Ok(described(&records))
     }
 
     fn apple_before(&self) -> StoredAsset {
@@ -363,6 +363,7 @@ impl Native {
                     record.latitude = change.location.as_ref().map(|p| p.latitude);
                     record.longitude = change.location.as_ref().map(|p| p.longitude);
                 }
+                _ => {}
             }
         }
         record.revision = "after".into();
@@ -406,7 +407,7 @@ fn run(
             latitude: input.latitude.clone().ok_or("missing latitude")?,
             longitude: input.longitude.clone().ok_or("missing longitude")?,
         },
-        MetadataAction::RemoveLocation => MetadataEdit::RemoveLocation,
+        _ => MetadataEdit::RemoveLocation,
     };
     native.input = Some(input);
     let mut requests = core.process_event(Event::EditMetadata {
@@ -833,7 +834,7 @@ impl DurableMetadataNative {
                         None => {}
                     }
                 }
-                serde_json::to_value(vec![self.current.clone()]).map_err(|error| error.to_string())
+                Ok(described(std::slice::from_ref(&self.current)))
             }
             ShellOperation::AppleMetadataBatchVerified { members } => {
                 assert_eq!(members.len(), 1);
@@ -857,13 +858,14 @@ impl DurableMetadataNative {
                         self.current.longitude =
                             change.location.as_ref().map(|point| point.longitude);
                     }
+                    _ => return Err("unexpected native change".into()),
                 }
                 self.current.revision = format!("revision-{}", self.writes);
                 if let Some(drift) = self.after_write_drift {
                     drift(&mut self.current);
                 }
 
-                serde_json::to_value(vec![self.current.clone()]).map_err(|error| error.to_string())
+                Ok(described(std::slice::from_ref(&self.current)))
             }
             _ => Err("unexpected metadata I/O".into()),
         }
@@ -1096,14 +1098,13 @@ fn metadata_undo_restores_distinct_member_values_without_flattening() -> Result<
             }
             let Effect::Io(mut effect) = effects.remove(0);
             let value = match &effect.operation {
-                ShellOperation::AppleMetadataObserve { keys } => serde_json::to_value(
-                    records
+                ShellOperation::AppleMetadataObserve { keys } => described(
+                    &records
                         .iter()
                         .filter(|record| keys.contains(&record.key))
                         .cloned()
                         .collect::<Vec<_>>(),
-                )
-                .map_err(|error| error.to_string())?,
+                ),
                 ShellOperation::AppleMetadataBatchVerified { members } => {
                     core.require_stage::<suwop_core::metadata::MetadataRecord>(|r| {
                         r.keys == keys
@@ -1121,8 +1122,8 @@ fn metadata_undo_restores_distinct_member_values_without_flattening() -> Result<
                         writes += 1;
                         record.revision = format!("new-{writes}");
                     }
-                    serde_json::to_value(
-                        records
+                    described(
+                        &records
                             .iter()
                             .filter(|record| {
                                 members.iter().any(|item| item.before.key == record.key)
@@ -1130,7 +1131,6 @@ fn metadata_undo_restores_distinct_member_values_without_flattening() -> Result<
                             .cloned()
                             .collect::<Vec<_>>(),
                     )
-                    .map_err(|error| error.to_string())?
                 }
                 _ => return Err("unexpected multi-member metadata operation".into()),
             };
@@ -1281,8 +1281,9 @@ fn known_date_baseline(
                 time_zone: Some("UTC".into()),
                 latitude: asset.latitude,
                 longitude: asset.longitude,
-                description: String::new(),
+                ..Default::default()
             },
+            metadata: None,
         });
     }
     let record = MetadataRecord {
@@ -1505,7 +1506,7 @@ fn apple_observer_after_atomic_submission_keeps_owned_readback_but_retires_catal
             }
             let Effect::Io(mut request) = requests.remove(0);
             let value = match &request.operation {
-                ShellOperation::AppleMetadataObserve { .. } if batches == 0 => serde_json::to_value(&records).map_err(|e| e.to_string())?,
+                ShellOperation::AppleMetadataObserve { .. } if batches == 0 => described(&records),
                 ShellOperation::AppleMetadataBatchVerified { members } => {
                     assert_eq!(members.len(), (count - batches * 500).min(500));
                     assert_eq!(disk.as_ref().and_then(|s| s.metadata_operations.last()).map(|r| r.outcome), Some(MetadataOutcome::SubmittedUnknown));
@@ -1523,7 +1524,7 @@ fn apple_observer_after_atomic_submission_keeps_owned_readback_but_retires_catal
                     if batches == count.div_ceil(500) {
                         assert!(core.process_event(Event::AppleChanged).is_empty());
                     }
-                    serde_json::to_value(&changed).map_err(|e| e.to_string())?
+                    described(&changed)
                 }
                 _ => return Err("observer must not trigger a stale-context post-write observation or extra write".into()),
             };
@@ -1553,6 +1554,8 @@ fn apple_observer_after_atomic_submission_keeps_owned_readback_but_retires_catal
     Ok(())
 }
 
+#[path = "metadata/annotations.rs"]
+mod annotations;
 #[path = "metadata/intent.rs"]
 mod intent_persistence;
 

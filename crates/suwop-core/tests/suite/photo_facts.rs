@@ -47,6 +47,42 @@ fn a_caption_can_be_searched_unless_only_apple_may_show_it() -> Test {
 }
 
 #[test]
+fn a_burst_is_known_from_two_photos_on_and_only_while_apple_may_show_it() -> Test {
+    let catalog = catalog(4)?;
+    let burst = |id, s: &suwop_core::session::SessionSnapshot| {
+        catalog.read(|tx| BurstLookup { id }.read(tx, s, 7))
+    };
+    let of = |index: usize, burst: &str, represents| AssetMetadataEntry {
+        key: synthetic::gallery_batch(index, 1).remove(0).key,
+        metadata: AssetMetadata {
+            burst_id: Some(burst.into()),
+            represents_burst: Some(represents),
+            ..Default::default()
+        },
+    };
+    let entries = [of(0, "a", false), of(1, "a", true), of(2, "b", true)];
+    catalog.write(|tx| tx.put_metadata(&entries))?;
+    let known = burst(1, &session())?;
+    assert_eq!((known.seq, known.photos.len()), (7, 2));
+    assert!(known.photos.contains(&1));
+    assert!(known.representative.is_some_and(|id| id != 1));
+    let none = BurstReply {
+        seq: 7,
+        photos: vec![],
+        representative: None,
+    };
+    for id in [3, 4, 99] {
+        assert_eq!(burst(id, &session())?, none, "{id}");
+    }
+    let closed = suwop_core::session::SessionSnapshot {
+        apple_ok: false,
+        ..session()
+    };
+    assert_eq!(burst(1, &closed)?, none);
+    Ok(())
+}
+
+#[test]
 fn a_page_keeps_what_apple_says_within_its_limits() {
     let facts = |metadata| AppleFacts {
         asset: synthetic::gallery_batch(0, 1).remove(0),

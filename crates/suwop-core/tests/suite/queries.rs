@@ -637,9 +637,11 @@ fn organization_pages_use_local_anniversaries_and_exact_physical_members() -> Te
             },
         }
         .read(tx, &s, 0)?;
-        for groups in [places, duplicates, recollections] {
+        // Both copies are one photo, which a place or a day shows once.
+        for (groups, count) in [(places, 1), (duplicates, 2), (recollections, 1)] {
             assert_eq!(groups.len(), 1);
-            assert_eq!(groups[0].count, 2);
+            assert_eq!(groups[0].count, count);
+            assert!(groups[0].cover.is_some());
             let mut request = OrganizationRecords {
                 group: groups[0].group.clone(),
                 after: None,
@@ -649,6 +651,7 @@ fn organization_pages_use_local_anniversaries_and_exact_physical_members() -> Te
             request.after = Some(first.ordinal);
             let second = request.read(tx, &s, 0)?.remove(0);
             assert_ne!(first.member.key, second.member.key);
+            assert_eq!(second.preview.key, second.member.key);
         }
         assert!(
             OrganizationPlaces {

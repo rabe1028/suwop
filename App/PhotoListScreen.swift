@@ -39,6 +39,8 @@ struct PhotoListScreen: View {
     let title: String
     let spec: BrowserOptions
     let sceneID: String
+    /// Photos of a group can be withdrawn while it is on screen, and its title says something about them.
+    var canBeWithdrawn = false
     @State private var photos = ListedPhotos()
     @State private var screen = UUID()
     @State private var navigation = GalleryNavigation()
@@ -48,6 +50,10 @@ struct PhotoListScreen: View {
         photos.window
     }
 
+    private var isWithdrawn: Bool {
+        canBeWithdrawn && window?.layout?.total == 0
+    }
+
     private var selection: Binding<Bool> {
         model.selecting(on: screen)
     }
@@ -55,7 +61,9 @@ struct PhotoListScreen: View {
     var body: some View {
         let selecting = selection.wrappedValue
         Group {
-            if let window {
+            if isWithdrawn {
+                ScrollView { OrganizationUnavailableContent(title: "このグループを表示できません") }
+            } else if let window {
                 WindowedPhotoGrid(
                     model: model,
                     window: window,
@@ -68,18 +76,29 @@ struct PhotoListScreen: View {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .navigationTitle(title)
+        .navigationTitle(isWithdrawn ? "写真" : title)
         .navigationSubtitle(window?.layout.map { "\($0.total.formatted()) 枚" } ?? "")
         .toolbar {
-            if let window {
-                GallerySelectionToolbar(model: model, window: { window }, selecting: selection)
+            if !selecting {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("スライドショー", systemImage: "play.rectangle", action: startSlideshow)
+                        .accessibilityIdentifier("startSlideshow")
+                        .disabled((window?.layout?.total ?? 0) == 0)
+                }
             }
+            GallerySelectionToolbar(model: model, window: { window }, selecting: selection)
         }
-        .safeAreaBar(edge: .bottom) { LibraryBar(model: model, selecting: selecting) }
+        .safeAreaBar(edge: .bottom) {
+            LibraryBar(model: model, selecting: selecting, spec: { spec }, open: { viewer = $0 })
+        }
         .tabBarHidden(selecting)
         .photoViewer($viewer, model: model, sceneID: sceneID)
         .task(id: ListedPhotos.Question(spec, reader: model.query)) { await photos.follow(model, spec: spec) }
         .onDisappear { selection.wrappedValue = false }
+    }
+
+    private func startSlideshow() {
+        Task { viewer = await model.slideshow(ofEvery: spec) }
     }
 
     private func tap(_ tile: PhotoTile) {

@@ -1,4 +1,4 @@
-use super::{MetadataEdit, MetadataOutcome, MetadataRecord};
+use super::{MetadataEdit, MetadataOutcome, MetadataRecord, annotations};
 use crate::domain::Provider;
 use serde::{Deserialize, Serialize};
 
@@ -53,7 +53,13 @@ pub fn restore_edits(
     };
     record.keys.iter().map(|key| {
         let value = baseline.before.iter().find(|item| item.asset.key == *key).ok_or("元の値がありません。")?;
-        let edit = record.edit.restoring(&value.values)?;
+        let edit = if matches!(record.edit, MetadataEdit::Keywords { .. }) {
+            let after = record.after.iter().find(|item| item.asset.key == *key).ok_or("保存結果がありません。")?;
+            let edits = annotations::keyword_edits(records, record, key, original);
+            annotations::restored_keywords(&edits, &value.values, &after.values)?
+        } else {
+            record.edit.restoring(&value.values)?
+        };
         if key.provider == Provider::Immich && matches!(edit, MetadataEdit::RemoveLocation) {
             return Err("元の位置情報はありません。Immichは位置情報の削除に対応していないため戻せません。".into());
         }

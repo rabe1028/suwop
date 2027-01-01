@@ -58,6 +58,7 @@ pub enum WindowSource {
     Gallery,
     Album(AlbumKey),
     AlbumCandidates(AlbumKey),
+    Records(super::RecordGroup),
 }
 use suwop_repository::browse::{AlbumAccess, AlbumRow, AlbumWindow};
 
@@ -145,7 +146,7 @@ impl Albums {
     }
 }
 
-fn summaries(
+pub(super) fn summaries(
     tx: &ReadTx<'_>,
     s: &SessionSnapshot,
     rows: Vec<AlbumRow>,

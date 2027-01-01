@@ -138,11 +138,18 @@ impl Reader {
                 33 => read!(suwop_core::query::SuggestionSearch),
                 34 => read!(suwop_core::query::MediaKindTally),
                 35 => read!(suwop_core::query::CollectionLookup),
+                50 => read!(suwop_core::query::BurstLookup),
                 23 => read!(AssetRecord),
                 24 => read!(CollectionPage),
                 25 => read!(AlbumMembers),
                 26 => read!(ViewerAnchor),
                 27 => read!(ImportReadback),
+                40 => read!(suwop_core::query::PhotoMap),
+                41 => read!(suwop_core::query::RecentDays),
+                42 => read!(suwop_core::query::Trips),
+                43 => read!(suwop_core::query::AssetTiles),
+                44 => read!(suwop_core::query::People),
+                45 => read!(suwop_core::query::PinnedAlbums),
                 28 => encode(
                     &serde_json::from_slice::<suwop_core::query::PositionOf>(input)?
                         .section(tx, &session, seq.0)?,
@@ -516,8 +523,10 @@ mod tests {
 
     #[test]
     fn every_query_rejects_oversize_input_before_decoding() {
-        assert_eq!(crate::input_limits::query_bytes(36), 0);
-        for kind in 1..=32 {
+        for unknown in [0, 36, 39, 46, 49, 51] {
+            assert_eq!(crate::input_limits::query_bytes(unknown), 0);
+        }
+        for kind in (1..=35).chain(40..=45).chain([50]) {
             let cap = crate::input_limits::query_bytes(kind);
             assert!(cap > 0 && cap <= 128 * 1024);
             assert!(super::valid_size(kind, cap));

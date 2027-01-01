@@ -505,7 +505,7 @@ impl Runtime<'_> {
         self.ctx.send_event(Event::OriginalsExported);
         let keys = std::slice::from_ref(&a.key);
         self.check_content_generation(keys)?;
-        let observed: Vec<crate::domain::StoredAsset> = io(
+        let observed: Vec<crate::domain::AppleDescription> = io(
             self.ctx,
             ShellOperation::AppleMetadataObserve {
                 keys: keys.to_vec(),
@@ -513,7 +513,7 @@ impl Runtime<'_> {
         )
         .await?;
         self.check_content_generation(keys)?;
-        let [fresh] = observed.as_slice() else {
+        let [crate::domain::AppleDescription { asset: fresh, .. }] = observed.as_slice() else {
             return Err(STALE.into());
         };
         if fresh.key != a.key

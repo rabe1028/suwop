@@ -1,6 +1,7 @@
 mod anchors;
 pub mod shared_index;
 pub use anchors::*;
+mod bursts;
 mod changes;
 mod conditions;
 mod copies;
@@ -12,6 +13,7 @@ use crate::{
     domain::{AssetKey, Presence},
     media::PlaybackKind,
 };
+pub use bursts::*;
 pub use conditions::*;
 pub use copies::*;
 pub use sections::SectionHint;

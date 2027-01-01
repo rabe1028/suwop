@@ -79,7 +79,6 @@ pub struct DuplicateGroup {
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct OrganizationView {
-    pub people: crate::organization_people::OrganizationPeopleView,
     pub places: Vec<PlaceGroup>,
     pub recollections: Vec<RecollectionGroup>,
     pub duplicates: Vec<DuplicateGroup>,

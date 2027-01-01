@@ -8,17 +8,19 @@ struct GalleryCollections: View {
     let presented: Bool
     @Binding var showsOrganization: Bool
     @State private var creatingAlbum = false
-    @State private var pages = RowPages<AlbumSummary>(size: 20)
+    @State private var moments = Moments()
+    @State private var arranging = false
+    @AppStorage(CollectionArrangement.storageKey) private var arrangement = CollectionArrangement()
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
-                    albums
-                    if !kinds.isEmpty {
-                        mediaKinds
-                    }
-                    tools
+                    ForEach(arrangement.shown, id: \.self, content: section)
+                    Button("コレクションの表示を変更", systemImage: "slider.horizontal.3") { arranging = true }
+                        .buttonStyle(.bordered)
+                        .frame(maxWidth: .infinity)
+                        .accessibilityIdentifier("arrangeCollections")
                 }.padding(16)
             }
             .navigationTitle("コレクション")
@@ -50,85 +52,30 @@ struct GalleryCollections: View {
                     showsOrganization = false
                 }
             }
+            .readsMoments($moments, of: model, shown: arrangement.shown)
             .task { model.refreshAlbums() }
-            .task(id: model.catalogSeq) { await model.reload(pages, albumPage) }
             .sheet(isPresented: $creatingAlbum) { AlbumCreationView(model: model) }
+            .sheet(isPresented: $arranging) { CollectionArrangementEditor(arrangement: $arrangement) }
         }
     }
 
-    private var albums: some View {
-        ScreenSection(title: "アルバム") {
-            if !pages.rows.isEmpty {
-                NavigationLink("すべて表示") { AlbumsScreen(model: model) }
-                    .accessibilityIdentifier("allAlbums")
-            }
-        } content: {
-            if pages.rows.isEmpty {
-                Text("Apple Photos と Immich のアルバムをここに表示します。")
-                    .font(.subheadline).foregroundStyle(.secondary)
-            } else {
-                ScrollView(.horizontal) {
-                    HStack(alignment: .top, spacing: 12) {
-                        ForEach(pages.rows, id: \.key) { AlbumCard(model: model, album: $0).frame(width: 150) }
-                    }.scrollTargetLayout()
-                }
-                .scrollIndicators(.hidden)
-                .scrollTargetBehavior(.viewAligned)
-                .scrollClipDisabled()
-            }
+    @ViewBuilder private func section(_ section: CollectionSection) -> some View {
+        switch section {
+        case .pins: PinnedSection(model: model, sceneID: sceneID)
+        case .albums: AlbumsSection(model: model)
+        case .people: PeopleSection(model: model, sceneID: sceneID)
+        case .savedSearches: SavedSearchSection(model: model, sceneID: sceneID)
+        case .days, .memories, .trips: moments(of: section)
+        case .map: MapSection(model: model, sceneID: sceneID)
+        case .kinds: KindsSection(model: model, sceneID: sceneID)
+        case .recents: RecentPhotosSection(model: model, sceneID: sceneID)
+        case .tools: ToolsSection(model: model, sceneID: sceneID, showsOrganization: $showsOrganization)
         }
     }
 
-    private var mediaKinds: some View {
-        ScreenSection("種類") {
-            ReadableGrid(narrowest: 150, limit: 280, spacing: 8, rowSpacing: 8) {
-                ForEach(kinds, id: \.filter) { kind in
-                    NavigationLink {
-                        PhotoListScreen(
-                            model: model,
-                            title: kind.filter.title,
-                            spec: BrowserOptions(filter: kind.filter, query: "", sort: .newest),
-                            sceneID: sceneID
-                        )
-                    } label: {
-                        MediaKindLabel(filter: kind.filter, count: kind.count)
-                    }.buttonStyle(.plain)
-                }
-            }
-        }
-    }
-
-    private var kinds: [SearchKind] {
-        guard let counts = model.browser else { return [] }
-        let kinds: [(photos: Int64, filter: PhotoFilter)] = [
-            (counts.favorites, .favorites), (counts.videos, .videos), (counts.live, .live), (counts.raw, .raw),
-        ]
-        return kinds.filter { $0.photos > 0 }.map { SearchKind(count: $0.photos, filter: $0.filter) }
-    }
-
-    private var tools: some View {
-        ScreenSection("整理") {
-            VStack(spacing: 0) {
-                Button { showsOrganization = true } label: {
-                    PanelRow(title: "場所・思い出・重複コピー", symbol: "sparkle.magnifyingglass")
-                }.accessibilityIdentifier("organizationCollection")
-                Divider().padding(.leading, 54)
-                NavigationLink {
-                    CollectionBrowserView(model: model, provider: .apple, parent: nil)
-                } label: {
-                    PanelRow(title: "Apple Photos のフォルダーと順序", symbol: "folder")
-                }.accessibilityIdentifier("collectionBrowser")
-                Divider().padding(.leading, 54)
-                Button { model.showAppleVisibility = true } label: {
-                    PanelRow(title: "Apple Photos の非表示変更と再表示案内", symbol: "eye.slash")
-                }.accessibilityIdentifier("appleVisibilityCollectionHistory")
-                Divider().padding(.leading, 54)
-                Button { model.showTrash = true } label: {
-                    PanelRow(title: "Immich の最近削除した項目", symbol: "trash")
-                }.modifier(DisabledWhileBusy(model: model))
-            }
-            .buttonStyle(.plain)
-            .panel()
+    @ViewBuilder private func moments(of section: CollectionSection) -> some View {
+        if let kind = section.moments {
+            MomentSection(model: model, kind: kind, moments: moments, sceneID: sceneID)
         }
     }
 }

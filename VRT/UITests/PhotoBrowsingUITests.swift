@@ -163,6 +163,19 @@ final class PhotoBrowsingUITests: XCTestCase, LibraryDriving {
         app.buttons[choice].firstMatch.tap()
     }
 
+    @MainActor func testTheLibraryPlaysAsASlideshow() {
+        openLibrary()
+        app.buttons["galleryOptions"].tap()
+        app.buttons["スライドショー"].firstMatch.tap()
+        let end = app.buttons["スライドショーを終了"]
+        if !end.waitUntilPresent(timeout: 10) {
+            app.tap()
+        }
+        XCTAssertTrue(end.waitUntilReady(timeout: 10))
+        end.tap()
+        XCTAssertTrue(photo(at: 0).waitUntilReady(timeout: 10))
+    }
+
     @MainActor func testHeldDragSelectsPhotosPastTheScreen() {
         openLibrary()
         app.buttons["選択"].firstMatch.tap()
@@ -203,6 +216,27 @@ final class PhotoBrowsingUITests: XCTestCase, LibraryDriving {
         picture.tap()
         XCTAssertTrue(app.buttons["写真を閉じる"].waitUntilReady(timeout: 5))
         XCTAssertEqual(position, "6 / 600")
+    }
+
+    @MainActor func testTheInformationLeadsToPhotosTakenNearby() {
+        openLibrary(["--places"])
+        openPhoto(photo(at: 0))
+        app.buttons["写真の保存先と情報"].tap()
+        let nearby = app.buttons["photoInfoNearby"]
+        XCTAssertTrue(app.descendants(matching: .any)["photoInfoMap"].waitUntilPresent(timeout: 10))
+        for _ in 0 ..< 4 where !nearby.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(nearby.waitUntilReady(timeout: 10))
+        nearby.tap()
+        XCTAssertTrue(app.navigationBars["近くの写真"].waitUntilPresent(timeout: 10))
+        XCTAssertTrue(app.staticTexts["3 枚"].waitUntilPresent(timeout: 10), "The photo of another city is not near")
+        let picture = XCTAttachment(screenshot: app.screenshot())
+        picture.name = "nearby"
+        picture.lifetime = .keepAlways
+        add(picture)
+        app.buttons["nearbyPhotoMap"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["近くの写真"].waitUntilAbsent(timeout: 10))
     }
 
     @MainActor func testAHeldPhotoOffersItsActions() {

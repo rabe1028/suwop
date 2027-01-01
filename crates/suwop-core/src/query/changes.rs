@@ -86,7 +86,11 @@ impl WindowDelta {
         sets.iter().any(|s| {
             (matches!(
                 self.spec.source,
-                Some(super::WindowSource::Album(_) | super::WindowSource::AlbumCandidates(_))
+                Some(
+                    super::WindowSource::Album(_)
+                        | super::WindowSource::AlbumCandidates(_)
+                        | super::WindowSource::Records(_)
+                )
             ) && (s.album_writes != 0 || !s.photos.is_empty()))
                 || s.scopes_changed
                 || s.layout

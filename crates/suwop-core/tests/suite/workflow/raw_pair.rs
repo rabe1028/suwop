@@ -851,7 +851,7 @@ fn planned_originals_reobserve_after_download_and_restore_the_fence() -> Result<
                         }
                         _ => {}
                     }
-                    json!([a])
+                    described(&[a])
                 }
                 _ => shell.handle(request.operation.clone())?,
             };

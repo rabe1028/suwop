@@ -6,6 +6,7 @@ pub mod fixed_zone;
 mod migration;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use migration::migrate_journal;
+mod annotations;
 mod extended;
 pub mod time_zone;
 pub use extended::{
@@ -28,6 +29,9 @@ pub enum MetadataAction {
     SetCapturedAt,
     SetLocation,
     RemoveLocation,
+    SetRating,
+    EditKeywords,
+    SetCaption,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -58,6 +62,31 @@ pub struct MetadataChange {
     pub captured_at: Option<f64>,
     pub time_zone: Option<String>,
     pub location: Option<Coordinates>,
+    /// 0 clears the rating.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating: Option<u8>,
+    #[serde(default)]
+    pub added_keywords: Vec<String>,
+    #[serde(default)]
+    pub removed_keywords: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
+}
+
+impl MetadataChange {
+    #[must_use]
+    pub fn new(action: MetadataAction) -> Self {
+        Self {
+            action,
+            captured_at: None,
+            time_zone: None,
+            location: None,
+            rating: None,
+            added_keywords: Vec::new(),
+            removed_keywords: Vec::new(),
+            caption: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -150,12 +179,7 @@ impl<'a> MetadataAccess<'a> {
 }
 
 pub fn normalize(input: &MetadataInput) -> Result<MetadataChange, String> {
-    let mut change = MetadataChange {
-        action: input.action,
-        captured_at: None,
-        time_zone: None,
-        location: None,
-    };
+    let mut change = MetadataChange::new(input.action);
     match input.action {
         MetadataAction::SetCapturedAt => {
             if input.latitude.is_some() || input.longitude.is_some() {
@@ -194,6 +218,9 @@ pub fn normalize(input: &MetadataInput) -> Result<MetadataChange, String> {
             {
                 return Err("位置情報の削除に新しい日時・座標を含めないでください。".into());
             }
+        }
+        MetadataAction::SetRating | MetadataAction::EditKeywords | MetadataAction::SetCaption => {
+            return Err("日時・位置情報の変更ではありません。".into());
         }
     }
     Ok(change)
@@ -270,6 +297,9 @@ fn matches_change(asset: &StoredAsset, change: &MetadataChange) -> bool {
             expected.longitude = change.location.as_ref().map(|p| p.longitude);
             same_location(asset, &expected)
         }
+        MetadataAction::SetRating | MetadataAction::EditKeywords | MetadataAction::SetCaption => {
+            false
+        }
     }
 }
 
@@ -341,6 +371,13 @@ impl MetadataChange {
             }
             MetadataAction::RemoveLocation => {
                 Err("Immich の位置情報削除は対応していません。".into())
+            }
+            MetadataAction::SetRating => {
+                let stars = self.rating.ok_or("評価がありません。")?;
+                Ok(serde_json::json!({"rating": (stars > 0).then_some(stars)}))
+            }
+            MetadataAction::EditKeywords | MetadataAction::SetCaption => {
+                Err("Immich では写真の項目として送信できません。".into())
             }
         }
     }

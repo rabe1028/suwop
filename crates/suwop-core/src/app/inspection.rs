@@ -303,7 +303,7 @@ fn organization_view(
     public: &crate::privacy::PublishedLibrary,
     keys: &[crate::domain::AssetKey],
 ) -> crate::organization::OrganizationView {
-    let mut view = if model.organization_reference.is_some() {
+    if model.organization_reference.is_some() {
         crate::organization::project(
             &public.snapshots,
             keys,
@@ -315,9 +315,7 @@ fn organization_view(
             error: model.organization_error.clone(),
             ..crate::organization::OrganizationView::default()
         }
-    };
-    view.people = crate::organization_people::view(model);
-    view
+    }
 }
 
 fn pending_apple_count(public: &crate::privacy::PublishedLibrary) -> usize {
