@@ -110,6 +110,7 @@ impl Runtime<'_> {
         }
         let kind = current_media_kind(expected).ok_or("動画/Liveではありません。")?;
         let companion = if let Some(id) = &before.live_photo_video_id {
+            crate::immich::valid_id(id)?;
             let asset: crate::immich::Asset = session
                 .json(self.ctx, &format!("assets/{id}"), "GET", None)
                 .await?;

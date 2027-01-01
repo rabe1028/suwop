@@ -19,11 +19,10 @@ import XCTest
     func contain(
         _ photos: [Int], favorites: Set<Int> = [], facts: [Int: AssetMetadata] = [:]
     ) async throws {
+        let entries = facts.map { AssetMetadataEntry(key: Self.key($0), metadata: $1) }
         var unread = photos.map { Self.asset($0, isFavorite: favorites.contains($0)) }
         try await run(LibraryModel.refreshEvent(requestPermission: false)) { effect in
-            guard case var .object(page) = try Self.reply(to: effect, unread: &unread) else { return .null }
-            page["metadata"] = try .from(facts.map { AssetMetadataEntry(key: Self.key($0), metadata: $1) })
-            return .object(page)
+            try Self.reply(to: effect, unread: &unread, facts: entries)
         }
     }
 
@@ -60,7 +59,9 @@ import XCTest
         try await model.publish(runtime.snapshot())
     }
 
-    private static func reply(to effect: String?, unread: inout [StoredAsset]) throws -> JSONValue {
+    private static func reply(
+        to effect: String?, unread: inout [StoredAsset], facts: [AssetMetadataEntry]
+    ) throws -> JSONValue {
         let batch = Array(unread.prefix(256))
         switch effect {
         case "appleScanOpen":
@@ -68,13 +69,15 @@ import XCTest
             guard case var .object(opened) = try JSONValue.from(LibrarySnapshot(
                 provider: .apple, scope: "test", assets: batch, access: .full
             )) else { throw CancellationError() }
-            if !unread.isEmpty {
+            if !unread.isEmpty || !facts.isEmpty {
                 opened["scan"] = .string("test")
             }
             return .object(opened)
         case "appleScanNext":
             unread.removeFirst(batch.count)
-            return try .object(["assets": .from(batch), "done": .bool(unread.isEmpty)])
+            return try .object([
+                "assets": .from(batch), "metadata": .from(unread.isEmpty ? facts : []), "done": .bool(unread.isEmpty),
+            ])
         case "appleScanClose": return .null
         default: throw CancellationError()
         }
@@ -91,6 +94,15 @@ import XCTest
 
     var query: LibraryQuery {
         get throws { try XCTUnwrap(model.query) }
+    }
+
+    /// Shows a photo the way one is that can only be looked at.
+    func makeReadOnly(_ photo: Int) throws {
+        var view = try XCTUnwrap(model.view)
+        view.ordinarySelectedPresentation = [
+            .init(currentVisibility: .timeline, generation: 1, key: Self.key(photo), proofID: "test"),
+        ]
+        model.ordinarySelected.receive(RuntimeSnapshot(revision: .max, view: view))
     }
 
     static let album = AlbumKey(provider: .apple, scope: "test", albumID: "album")

@@ -12,6 +12,12 @@ extension LibraryModel {
         } catch { errorMessage = error.userFacingMessage }
     }
 
+    func sendImmichTrash(_ event: [String: JSONValue]) {
+        send(event) { [weak self] _ in
+            self?.refreshAfterImmichTrash()
+        }
+    }
+
     func sendBothTrash(_ event: [String: JSONValue]) {
         send(event) { [weak self] _ in
             self?.refreshAfterAppleTrash()
@@ -49,6 +55,7 @@ extension LibraryModel {
                 if success {
                     self?.refreshTrash()
                 }
+                self?.refreshAfterImmichTrash()
             }
         } catch { errorMessage = error.userFacingMessage }
     }
@@ -57,6 +64,7 @@ extension LibraryModel {
         send(["type": .string("resolveTrash"), "id": .string(operation.id)]) { [weak self] success in
             if success {
                 self?.refreshTrash()
+                self?.refreshAfterAppleTrash()
             }
         }
     }

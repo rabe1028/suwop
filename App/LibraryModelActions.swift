@@ -24,8 +24,8 @@ struct LibraryDeferredRefreshes {
 }
 
 extension LibraryModel {
-    /// Navigation events have no native IO and must overtake a held people page.
-    /// Their own short queue preserves leave/reopen order without waiting for that page.
+    /// Navigation events have no native IO and must overtake a held workflow.
+    /// Their own short queue preserves leave/reopen order without waiting for it.
     func queueOrganizationNavigation(_ event: [String: JSONValue]) {
         guard runtimeRecovery == .idle, let runtime else { return }
         let previous = organizationNavigationWork
@@ -109,6 +109,8 @@ extension LibraryModel {
             sendHide(event, id: id)
         } else if type == "trashBoth" {
             sendBothTrash(event)
+        } else if type == "trashImmich" {
+            sendImmichTrash(event)
         } else {
             send(event)
         }
@@ -255,6 +257,18 @@ extension LibraryModel {
     func refreshAfterAppleTrash() {
         deferredRefreshes.afterTrash = true
         deferredRefreshes.library = true
+    }
+
+    /// Cancelling the confirmation keeps the access, so nothing is read again.
+    func refreshAfterImmichTrash() {
+        guard let query else { return }
+        Task {
+            if let info = try? await query.librarySummary(), info.immichAccess != .unavailable {
+                return
+            }
+            refreshAfterAppleTrash()
+            resumeDeferredWork()
+        }
     }
 
     func refreshAfterAppleVisibility() {

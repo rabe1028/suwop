@@ -39,7 +39,7 @@ struct TrashView: View {
                         Text(model.trashCounts?.verified != nil ? "最近削除した項目はありません。" : "一覧は未確認です。")
                             .foregroundStyle(.secondary)
                     }
-                    ForEach(items, id: \.identity.key) { item in row(item) }
+                    ForEach(model.trashRows, id: \.item.identity.key) { row($0) }
                     MoreRows(model: model, pages: model.history.trash, read: model.trashPage)
                 }
                 if model.isBusy {
@@ -84,8 +84,9 @@ struct TrashView: View {
         #endif
     }
 
-    private func row(_ item: TrashItem) -> some View {
-        HStack {
+    private func row(_ row: TrashRow) -> some View {
+        let item = row.item
+        return HStack {
             if selecting {
                 Button {
                     if selected.contains(item.identity.key) {
@@ -98,6 +99,7 @@ struct TrashView: View {
                 .accessibilityLabel("\(item.asset.name)を選択")
                 .disabled(!canRestore || isPending(item.identity.key))
             }
+            TrashThumbnail(model: model, row: row)
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.asset.name)
                 if let date = item.asset.capturedAt {

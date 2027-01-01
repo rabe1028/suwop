@@ -40,6 +40,7 @@ mod reversion;
 mod sharing;
 mod transfer_lifecycle;
 mod trash;
+mod trash_content;
 mod upload_dates;
 mod workflow;
 
@@ -50,6 +51,10 @@ mod collections;
 #[cfg(feature = "test-support")]
 #[path = "../common/library.rs"]
 mod library;
+#[cfg(feature = "test-support")]
+mod organization_groups;
+#[cfg(feature = "test-support")]
+mod people;
 #[cfg(feature = "test-support")]
 mod photo_conditions;
 #[cfg(feature = "test-support")]
