@@ -14,6 +14,21 @@ macro_rules! operable {
     };
 }
 
+/// `suwop_domain::operability::selectable` for the same queries.
+macro_rules! selectable {
+    ($asset:literal, $scope:literal, $apple_open:literal) => {
+        concat!(
+            "(",
+            $crate::operable::operable!($asset),
+            " AND (",
+            $apple_open,
+            " OR ",
+            $scope,
+            ".provider<>0))"
+        )
+    };
+}
+
 /// An operable asset whose original may be read without asking anyone. Any
 /// fence row disqualifies it, including one that is currently satisfied.
 macro_rules! readable_original {
@@ -38,4 +53,4 @@ macro_rules! readable_original {
     };
 }
 
-pub(crate) use {operable, readable_original};
+pub(crate) use {operable, readable_original, selectable};

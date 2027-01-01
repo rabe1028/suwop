@@ -8,6 +8,7 @@ use crate::{
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use sha2::{Digest, Sha256};
+use suwop_domain::analysis_target::{analysis_id, short_digest};
 pub(crate) use suwop_domain::fingerprint::signature;
 use suwop_domain::{
     fingerprint::preserve,
@@ -300,7 +301,7 @@ impl WriteTx<'_> {
         existing: Option<i64>,
     ) -> Result<i64> {
         let stack = a.immich_stack_membership.as_ref();
-        let analysis = crate::outbox::identity(&a.key)?;
+        let analysis = analysis_id(&a.key)?;
         self.db
             .prepare_cached(
                 "INSERT INTO asset(scope_id, native_id, revision, name, captured_at, modified_at,
@@ -353,7 +354,7 @@ impl WriteTx<'_> {
                 cell(a),
                 duplicate,
                 analysis,
-                analysis.map(|_| crate::outbox::digest(&a.revision))
+                analysis.map(|_| short_digest(&a.revision))
             ])?;
         let pk = if let Some(pk) = existing {
             if !a.content_visible() || a.immich_visibility == Some(ImmichVisibility::Locked) {

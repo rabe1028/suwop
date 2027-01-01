@@ -4,21 +4,17 @@ use crate::{
 };
 use rusqlite::params;
 use std::sync::atomic::{AtomicI64, Ordering};
+pub use suwop_domain::scan::{ChangeToken, ScanEnd};
 
 #[derive(Debug, Clone, Copy)]
 pub struct ScanId(ScopeId, i64);
-#[derive(Debug, Clone)]
-pub struct ChangeToken(pub Vec<u8>);
-#[derive(Debug, Clone)]
-pub enum ScanEnd {
-    Full {
-        access: ScanAccess,
-        scanned_at: f64,
-        token: Option<ChangeToken>,
-    },
-    Delta {
-        token: ChangeToken,
-    },
+pub(crate) fn access(code: i64) -> rusqlite::Result<ScanAccess> {
+    Ok(match code {
+        0 => ScanAccess::Full,
+        1 => ScanAccess::Limited,
+        2 => ScanAccess::Unavailable,
+        _ => return Err(rusqlite::Error::IntegralValueOutOfRange(0, code)),
+    })
 }
 #[derive(Debug)]
 pub struct ScanReport {
@@ -26,14 +22,18 @@ pub struct ScanReport {
     pub finished: bool,
 }
 impl crate::ReadTx<'_> {
-    /// Limited inventories must never authorize a token fast path.
     pub fn apple_change_token(&self, name: &str) -> Result<Option<ChangeToken>> {
         use rusqlite::OptionalExtension;
-        Ok(self.db.query_row(
-            "SELECT change_token FROM scope WHERE provider=? AND name=? AND access=? AND change_token IS NOT NULL",
-            params![Provider::Apple as i64, name, ScanAccess::Full as i64],
-            |row| row.get(0).map(ChangeToken),
-        ).optional()?)
+        let saved = self
+            .db
+            .query_row(
+                "SELECT change_token,access FROM scope
+             WHERE provider=? AND name=? AND change_token IS NOT NULL",
+                params![Provider::Apple as i64, name],
+                |row| Ok((ChangeToken(row.get(0)?), access(row.get(1)?)?)),
+            )
+            .optional()?;
+        Ok(saved.and_then(|(token, access)| token.replayable(access)))
     }
 }
 
@@ -223,6 +223,9 @@ impl WriteTx<'_> {
     /// Repeat in a fresh write until finished. The token advances only on the final batch.
     pub fn finish_scan(&mut self, scan: ScanId, end: &ScanEnd) -> Result<ScanReport> {
         let cursor = self.cursor(scan)?;
+        if !end.may_finish() {
+            return Err(StoreError::Invalid);
+        }
         let ScopeId(scope) = scan.0;
         let mut removed = 0;
         match end {
@@ -231,9 +234,6 @@ impl WriteTx<'_> {
                 scanned_at,
                 token,
             } => {
-                if *access == ScanAccess::Unavailable || !scanned_at.is_finite() {
-                    return Err(StoreError::Invalid);
-                }
                 let keys = self
                     .db
                     .prepare_cached(
@@ -273,7 +273,6 @@ impl WriteTx<'_> {
                         scope
                     ],
                 )?;
-                self.set_full_access(ScopeId(scope), *access == ScanAccess::Full)?;
             }
             ScanEnd::Delta { token } => {
                 if cursor != 0 {
@@ -283,9 +282,9 @@ impl WriteTx<'_> {
                     "UPDATE scope SET change_token=? WHERE id=?",
                     params![token.0, scope],
                 )?;
-                self.set_full_access(ScopeId(scope), true)?;
             }
         }
+        self.set_full_access(ScopeId(scope), end.sees_whole_library())?;
         self.detach_confirmed_removed(scope)?;
         self.db
             .execute("DELETE FROM active_scan WHERE scope_id=?", [scope])?;

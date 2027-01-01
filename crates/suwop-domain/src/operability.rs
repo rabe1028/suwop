@@ -1,3 +1,5 @@
+use crate::model::Provider;
+
 /// How many holds of each strength an asset carries.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Blocks {
@@ -39,6 +41,13 @@ impl Admission {
 #[must_use]
 pub fn operable(eligible: bool, operate_blocks: i64, duplicate_in_scan: bool) -> bool {
     eligible && operate_blocks == 0 && !duplicate_in_scan
+}
+
+/// A photo is selected only when every copy of it passes this, so an action on
+/// the selection never reaches a copy the person cannot act on.
+#[must_use]
+pub fn selectable(operable: bool, provider: Provider, apple_open: bool) -> bool {
+    operable && (apple_open || provider != Provider::Apple)
 }
 
 #[cfg(test)]
