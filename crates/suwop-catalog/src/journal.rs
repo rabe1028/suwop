@@ -1,79 +1,30 @@
-use crate::{ReadTx, Result, StoreError, WriteTx, fences::Fence, stage::RowRev};
+use crate::{ReadTx, Result, StoreError, WriteTx, stage::RowRev};
 use rusqlite::{OptionalExtension, params};
-use serde::{Serialize, de::DeserializeOwned};
-use std::borrow::Cow;
+use serde::de::DeserializeOwned;
+pub(crate) use suwop_domain::journal::LiveWrites;
+use suwop_domain::journal::{InvalidRecord, JournalFacts};
+pub use suwop_domain::journal::{JournalFamily, JournalRecord, Promotion, RefKind};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum JournalFamily {
-    Import,
-    Metadata,
-    Live,
-    Closure,
-    Amazon = 5,
-    ImmichVisibility,
-    Protection,
-    AppleVisibility,
-    EditPaste,
-    PendingUpload,
-    UploadIntent,
-    Trash,
-    AppleTrash,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RefKind {
-    Discharge,
-    Retire,
-    Restore = 3,
-    Asset = 4,
-}
 #[derive(Debug)]
 pub struct Versioned<T> {
     pub value: T,
     pub rev: RowRev,
 }
-pub trait Promotion<I: JournalRecord>: JournalRecord {
-    fn matches_intent(&self, intent: &I) -> bool;
-}
-pub trait JournalRecord: Serialize + DeserializeOwned {
-    const FAMILY: JournalFamily;
-    fn id(&self) -> Cow<'_, str>;
-    fn phase(&self) -> i64;
-    fn fences(&self) -> Vec<Fence> {
-        vec![]
-    }
-    fn names(&self) -> Vec<String> {
-        vec![]
-    }
-    fn subjects(&self) -> Vec<&crate::model::AssetKey> {
-        vec![]
-    }
-    fn refs(&self) -> Vec<(RefKind, String)> {
-        vec![]
-    }
-    fn validate(&self, _prior: Option<&Self>, _tx: &ReadTx<'_>) -> Result<()> {
-        Ok(())
-    }
-    fn starts_attempt(&self, prior: Option<&Self>) -> bool {
-        prior.is_none()
-    }
-    fn recovery(&self) -> Result<Option<Self>> {
-        Ok(None)
-    }
-    fn changes_outcome(&self, _prior: &Self) -> bool {
-        false
+impl From<InvalidRecord> for StoreError {
+    fn from(_: InvalidRecord) -> Self {
+        Self::Invalid
     }
 }
-#[derive(Debug, Default)]
-pub(crate) struct LiveWrites {
-    added: bool,
-    outcomes: usize,
-}
-impl LiveWrites {
-    pub(crate) fn validate(&self) -> Result<()> {
-        if self.outcomes > 1 || self.added && self.outcomes != 0 {
-            return Err(StoreError::Invalid);
-        }
-        Ok(())
+impl JournalFacts for ReadTx<'_> {
+    type Error = StoreError;
+    fn record<R: JournalRecord>(&self, id: &str) -> Result<Option<R>> {
+        Ok(self.journal(id)?.map(|row| row.value))
+    }
+    fn retired(&self, batch: &str) -> Result<bool> {
+        self.referenced(RefKind::Retire, batch)
+    }
+    fn apple_library(&self) -> Result<Option<String>> {
+        Ok(self.kv("apple.scope")?.map(|row| row.value))
     }
 }
 pub(crate) fn revision(old: Option<RowRev>, expected: Option<RowRev>) -> Result<RowRev> {
@@ -267,8 +218,7 @@ impl WriteTx<'_> {
         attempt: [u8; 16],
         native: bool,
     ) -> Result<RowRev> {
-        let family = R::FAMILY;
-        let f = family as i64;
+        let f = R::FAMILY as i64;
         let id = r.id();
         if id.is_empty() || !(0..RECOVERED).contains(&r.phase()) {
             return Err(StoreError::Invalid);
@@ -293,17 +243,7 @@ impl WriteTx<'_> {
         if native && !starts {
             return Err(StoreError::Invalid);
         }
-        match (family, prior) {
-            (JournalFamily::Live, Some(p)) => {
-                self.live.outcomes += usize::from(r.changes_outcome(p));
-            }
-            (JournalFamily::Live | JournalFamily::Closure, None) => self.live.added = true,
-            (JournalFamily::Closure, Some(_)) => {
-                return Err(StoreError::Invalid);
-            }
-            _ => {}
-        }
-        self.live.validate()?;
+        self.live.admit(r, prior)?;
         let recovery = r.recovery()?;
         let next = recovery
             .as_ref()
@@ -376,13 +316,7 @@ impl WriteTx<'_> {
         expected: RowRev,
         attempt: [u8; 16],
     ) -> Result<RowRev> {
-        use JournalFamily::{
-            Amazon, AppleTrash, EditPaste, PendingUpload, Protection, Trash, UploadIntent,
-        };
-        if !matches!(
-            R::FAMILY,
-            Amazon | AppleTrash | EditPaste | PendingUpload | Protection | Trash | UploadIntent
-        ) {
+        if !R::FAMILY.removable() {
             return Err(StoreError::Invalid);
         }
         let f = R::FAMILY as i64;

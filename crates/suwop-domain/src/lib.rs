@@ -2,6 +2,7 @@ pub mod apple;
 pub mod fingerprint;
 pub mod folding;
 pub mod insight;
+pub mod journal;
 pub mod metadata;
 pub mod model;
 pub mod operability;

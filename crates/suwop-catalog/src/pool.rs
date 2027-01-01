@@ -215,7 +215,7 @@ impl Catalog {
             live: crate::journal::LiveWrites::default(),
         };
         let value = f(&mut tx)?;
-        tx.live.validate()?;
+        tx.live.validate().map_err(StoreError::from)?;
         let size = tx.repair()?;
         let WriteTx {
             changes,

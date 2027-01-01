@@ -7,6 +7,7 @@
 - `crates/suwop-domain`: 写真・転送記録の型、同じ写真の統合、保存状態の判定、操作の禁止の種類、ハッシュの引き継ぎ条件、RAW/JPEG の多重度、削除条件、PhotoKit 入出力計画。入出力と他の suwop クレートに依存しません。
 - `crates/suwop-domain/src/transfer_lifecycle.rs`: 転送記録の遷移表。ワークフローの状態変更とカタログへの保存が同じ `receipt_change` を通ります。
 - `crates/suwop-domain/src/operability.rs`: 写真を表示できるか、操作できるかの判定。一覧の問い合わせは `suwop-catalog/src/operable.rs` の SQL 条件を使い、両者の一致をテストで確認します。
+- `crates/suwop-domain/src/journal.rs`: 操作記録が満たす条件。保存済みの記録は `JournalFacts` を通して参照し、カタログが保存と同じトランザクションの中で答えます。
 - `workflow.rs`: 接続、走査、照合、コピー、移動、履歴保存。
 - `sharing.rs` / `workflow/sharing.rs`: 共有元の選択、原本の検証、共有ファイルの名前と作業領域の寿命。
 - `metadata.rs` / `workflow/metadata.rs`: 保存先ごとの日時・位置情報、入力・権限の検証、保存結果の再取得。

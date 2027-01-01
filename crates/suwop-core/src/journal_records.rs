@@ -16,17 +16,21 @@ use crate::{
 };
 use std::{borrow::Cow, collections::BTreeSet};
 use suwop_catalog::{
-    ReadTx, StoreError,
-    fences::{Fence, FenceKind},
-    journal::{JournalFamily, JournalRecord, RefKind},
+    StoreError,
     settings::{ConnectionRow, Roster},
 };
-type Result<T> = std::result::Result<T, StoreError>;
-fn valid<T>(r: std::result::Result<T, String>) -> Result<T> {
-    r.map_err(|_| StoreError::Invalid)
+use suwop_domain::{
+    journal::{InvalidRecord, JournalFacts, JournalFamily, JournalRecord, Promotion, RefKind},
+    protection::{Fence, FenceKind},
+};
+fn valid<T>(r: Result<T, String>) -> Result<T, InvalidRecord> {
+    r.map_err(|_| InvalidRecord)
 }
-fn require(ok: bool) -> Result<()> {
-    if ok { Ok(()) } else { Err(StoreError::Invalid) }
+fn require(ok: bool) -> Result<(), InvalidRecord> {
+    if ok { Ok(()) } else { Err(InvalidRecord) }
+}
+fn stored_form(record: &impl serde::Serialize) -> Result<serde_json::Value, InvalidRecord> {
+    serde_json::to_value(record).map_err(|_| InvalidRecord)
 }
 macro_rules! record {
     ($family:ident,format_version) => {
@@ -58,17 +62,17 @@ macro_rules! named {
 impl JournalRecord for ImportJournal {
     record!(Import, phase);
     named!();
-    fn validate(&self, prior: Option<&Self>, _: &ReadTx<'_>) -> Result<()> {
-        valid(crate::external_import::validate_transition(
+    fn validate<F: JournalFacts>(&self, prior: Option<&Self>, _: &F) -> Result<(), F::Error> {
+        Ok(valid(crate::external_import::validate_transition(
             prior.map_or(&[], std::slice::from_ref),
             std::slice::from_ref(self),
-        ))
+        ))?)
     }
     fn starts_attempt(&self, prior: Option<&Self>) -> bool {
         self.phase == ImportPhase::Submitting
             && prior.is_some_and(|p| p.phase == ImportPhase::Prepared)
     }
-    fn recovery(&self) -> Result<Option<Self>> {
+    fn recovery(&self) -> Result<Option<Self>, InvalidRecord> {
         match self.phase {
             ImportPhase::Prepared => valid(self.cancel_before_submission()).map(Some),
             ImportPhase::Submitting => Ok(Some(self.recover())),
@@ -82,14 +86,14 @@ impl JournalRecord for MetadataRecord {
         self.keys.iter().collect()
     }
     named!();
-    fn validate(&self, prior: Option<&Self>, tx: &ReadTx<'_>) -> Result<()> {
+    fn validate<F: JournalFacts>(&self, prior: Option<&Self>, facts: &F) -> Result<(), F::Error> {
         if let Some(id) = &self.restores {
-            require(tx.journal::<Self>(id)?.is_some())?;
+            require(facts.record::<Self>(id)?.is_some())?;
         }
-        valid(crate::metadata::validate_record_transition(
+        Ok(valid(crate::metadata::validate_record_transition(
             prior.map_or(&[], std::slice::from_ref),
             std::slice::from_ref(self),
-        ))
+        ))?)
     }
     fn refs(&self) -> Vec<(RefKind, String)> {
         self.restores
@@ -108,11 +112,8 @@ impl JournalRecord for MetadataRecord {
         }
     }
 }
-fn apple_scope(tx: &ReadTx<'_>) -> Result<String> {
-    Ok(tx
-        .kv::<String>("apple.scope")?
-        .ok_or(StoreError::Invalid)?
-        .value)
+fn apple_scope<F: JournalFacts>(facts: &F) -> Result<String, F::Error> {
+    facts.apple_library()?.ok_or_else(|| InvalidRecord.into())
 }
 impl JournalRecord for AppleVisibilityOperation {
     record!(AppleVisibility, outcome);
@@ -123,11 +124,11 @@ impl JournalRecord for AppleVisibilityOperation {
     fn starts_attempt(&self, p: Option<&Self>) -> bool {
         p.is_none() && self.outcome == VisibilityOutcome::Unknown
     }
-    fn validate(&self, _: Option<&Self>, tx: &ReadTx<'_>) -> Result<()> {
-        valid(crate::apple_visibility::validate_operation(
+    fn validate<F: JournalFacts>(&self, _: Option<&Self>, facts: &F) -> Result<(), F::Error> {
+        Ok(valid(crate::apple_visibility::validate_operation(
             self,
-            &apple_scope(tx)?,
-        ))
+            &apple_scope(facts)?,
+        ))?)
     }
     fn fences(&self) -> Vec<Fence> {
         self.targets
@@ -143,8 +144,8 @@ impl JournalRecord for ImmichVisibilityOperation {
     fn starts_attempt(&self, p: Option<&Self>) -> bool {
         p.is_none() && self.outcome == VisibilityOutcome::Unknown
     }
-    fn validate(&self, _: Option<&Self>, _: &ReadTx<'_>) -> Result<()> {
-        valid(crate::immich_visibility::validate_operation(self))
+    fn validate<F: JournalFacts>(&self, _: Option<&Self>, _: &F) -> Result<(), F::Error> {
+        Ok(valid(crate::immich_visibility::validate_operation(self))?)
     }
     fn fences(&self) -> Vec<Fence> {
         if self.selected_observation.is_none()
@@ -180,16 +181,16 @@ fn refs(steps: &[StepRef]) -> Vec<(RefKind, String)> {
     }
     rows
 }
-fn targets(tx: &ReadTx<'_>, steps: &[StepRef]) -> Result<live::LiveRows> {
+fn targets<F: JournalFacts>(facts: &F, steps: &[StepRef]) -> Result<live::LiveRows, F::Error> {
     let mut state = live::LiveRows::default();
     for id in steps.iter().map(|s| &s.batch_id).collect::<BTreeSet<_>>() {
         state
             .immich_live_operations
-            .push(tx.journal::<Batch>(id)?.ok_or(StoreError::Invalid)?.value);
+            .push(facts.record::<Batch>(id)?.ok_or(InvalidRecord)?);
     }
     Ok(state)
 }
-fn batch_names(batch: &Batch) -> Result<BTreeSet<String>> {
+fn batch_names(batch: &Batch) -> Result<BTreeSet<String>, InvalidRecord> {
     let mut ids = BTreeSet::new();
     valid(live::validate::batch_structure(batch, &mut ids))?;
     valid(live::validate::outcomes(batch, &mut ids))?;
@@ -233,11 +234,11 @@ impl JournalRecord for Batch {
             .map(|r| Fence::new(FenceKind::LiveHeld, &r.initial.key))
             .collect()
     }
-    fn validate(&self, prior: Option<&Self>, tx: &ReadTx<'_>) -> Result<()> {
+    fn validate<F: JournalFacts>(&self, prior: Option<&Self>, facts: &F) -> Result<(), F::Error> {
         let mut names = batch_names(self)?;
         if let Some(p) = prior {
             if valid(live::transitions::changed_outcome(p, self))? {
-                require(!tx.referenced(RefKind::Retire, &self.id)?)?;
+                require(!facts.retired(&self.id)?)?;
             }
         } else {
             valid(live::transitions::initial_intent(self))?;
@@ -246,11 +247,11 @@ impl JournalRecord for Batch {
             immich_live_operations: vec![self.clone()],
             ..live::LiveRows::default()
         };
-        valid(live::references::validate_records(
+        Ok(valid(live::references::validate_records(
             &state,
-            &targets(tx, &self.intent.supersedes)?,
+            &targets(facts, &self.intent.supersedes)?,
             &mut names,
-        ))
+        ))?)
     }
 }
 impl JournalRecord for UnstartedClosure {
@@ -262,16 +263,16 @@ impl JournalRecord for UnstartedClosure {
     fn refs(&self) -> Vec<(RefKind, String)> {
         refs(&self.references)
     }
-    fn validate(&self, _: Option<&Self>, tx: &ReadTx<'_>) -> Result<()> {
+    fn validate<F: JournalFacts>(&self, _: Option<&Self>, facts: &F) -> Result<(), F::Error> {
         let state = live::LiveRows {
             immich_live_unstarted_closures: vec![self.clone()],
             ..live::LiveRows::default()
         };
-        valid(live::references::validate_records(
+        Ok(valid(live::references::validate_records(
             &state,
-            &targets(tx, &self.references)?,
+            &targets(facts, &self.references)?,
             &mut BTreeSet::new(),
-        ))
+        ))?)
     }
 }
 fn identity(data: &impl serde::Serialize) -> Cow<'static, str> {
@@ -291,13 +292,13 @@ impl JournalRecord for UploadRecord {
     fn phase(&self) -> i64 {
         self.phase() as i64
     }
-    fn validate(&self, p: Option<&Self>, _: &ReadTx<'_>) -> Result<()> {
+    fn validate<F: JournalFacts>(&self, p: Option<&Self>, _: &F) -> Result<(), F::Error> {
         use UploadRecordPhase::{Created, Submitting, Verified};
-        require(match (p.map(Self::phase), self.phase()) {
+        Ok(require(match (p.map(Self::phase), self.phase()) {
             (None, Submitting) | (Some(Submitting), Created) => true,
             (Some(Created), Verified) => p.is_some_and(|v| v.node_id == self.node_id),
             _ => false,
-        })
+        })?)
     }
 }
 impl JournalRecord for UploadIntent {
@@ -308,11 +309,11 @@ impl JournalRecord for UploadIntent {
     fn phase(&self) -> i64 {
         0
     }
-    fn validate(&self, p: Option<&Self>, _: &ReadTx<'_>) -> Result<()> {
-        require(p.is_none())
+    fn validate<F: JournalFacts>(&self, p: Option<&Self>, _: &F) -> Result<(), F::Error> {
+        Ok(require(p.is_none())?)
     }
 }
-impl suwop_catalog::journal::Promotion<UploadIntent> for PendingUpload {
+impl Promotion<UploadIntent> for PendingUpload {
     fn matches_intent(&self, intent: &UploadIntent) -> bool {
         self.key.provider == crate::domain::Provider::Immich
             && self.key.scope == intent.scope
@@ -334,16 +335,15 @@ impl JournalRecord for PendingUpload {
         p.is_some_and(|old| old.phase == UploadPhase::MetadataPending)
             && self.phase == UploadPhase::MetadataStarted
     }
-    fn validate(&self, p: Option<&Self>, _: &ReadTx<'_>) -> Result<()> {
+    fn validate<F: JournalFacts>(&self, p: Option<&Self>, _: &F) -> Result<(), F::Error> {
         if let Some(old) = p {
             let mut expected = old.clone();
             expected.phase = UploadPhase::MetadataStarted;
-            require(
-                self.starts_attempt(p)
-                    && serde_json::to_value(expected)? == serde_json::to_value(self)?,
-            )
+            Ok(require(
+                self.starts_attempt(p) && stored_form(&expected)? == stored_form(self)?,
+            )?)
         } else {
-            require(self.phase == UploadPhase::MetadataPending)
+            Ok(require(self.phase == UploadPhase::MetadataPending)?)
         }
     }
 }
@@ -386,11 +386,11 @@ impl JournalRecord for AppleTrashOperation {
     fn starts_attempt(&self, p: Option<&Self>) -> bool {
         p.is_none() && self.outcome == AppleTrashOutcome::Unknown
     }
-    fn validate(&self, _: Option<&Self>, tx: &ReadTx<'_>) -> Result<()> {
-        valid(crate::trash::validate_apple_trash_operation(
+    fn validate<F: JournalFacts>(&self, _: Option<&Self>, facts: &F) -> Result<(), F::Error> {
+        Ok(valid(crate::trash::validate_apple_trash_operation(
             self,
-            &apple_scope(tx)?,
-        ))
+            &apple_scope(facts)?,
+        ))?)
     }
     fn fences(&self) -> Vec<Fence> {
         self.assets
@@ -405,10 +405,10 @@ impl JournalRecord for AppleTrashOperation {
 }
 use crate::workflow::roster::Roster as Accounts;
 impl Roster for Accounts {
-    fn validate(&self) -> Result<()> {
-        valid(crate::connections::validate_roster(self))
+    fn validate(&self) -> Result<(), StoreError> {
+        Ok(valid(crate::connections::validate_roster(self))?)
     }
-    fn rows(&self) -> Result<Vec<ConnectionRow>> {
+    fn rows(&self) -> Result<Vec<ConnectionRow>, StoreError> {
         let mut rows = Vec::new();
         for c in &self.immich_connections {
             rows.push(ConnectionRow {
@@ -447,7 +447,7 @@ impl Roster for Accounts {
         }
         Ok(rows)
     }
-    fn from_rows(rows: Vec<ConnectionRow>) -> Result<Self> {
+    fn from_rows(rows: Vec<ConnectionRow>) -> Result<Self, StoreError> {
         let mut state = Self::default();
         for r in rows {
             match r.kind {
