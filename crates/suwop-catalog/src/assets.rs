@@ -4,11 +4,15 @@ use crate::{
         AppleVisibility, AssetKey, ImmichStackMembership, ImmichStackState, ImmichVisibility,
         PhotoResource, Provider, ResourceRole, StoredAsset, hex, normalize_sha1,
     },
+    operable::{operable, readable_original},
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use sha2::{Digest, Sha256};
-use suwop_domain::fingerprint::preserve;
 pub(crate) use suwop_domain::fingerprint::signature;
+use suwop_domain::{
+    fingerprint::preserve,
+    operability::{Admission, Blocks},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct AssetPk(pub i64);
@@ -388,22 +392,41 @@ impl WriteTx<'_> {
         }
         Ok(pk)
     }
-    pub(crate) fn refresh_eligibility(&mut self, pk: i64) -> Result<()> {
+    pub(crate) fn admission(&self, pk: i64) -> Result<Option<Admission>> {
         self.db
             .prepare_cached(
-                "UPDATE asset SET eligible=hard_blocks=0
-             AND (soft_blocks+duplicate_in_scan=0 OR EXISTS(SELECT 1
-             FROM presentation_grant
-             WHERE asset_pk=asset.pk))
-             AND EXISTS(SELECT 1
-             FROM scope s
-             WHERE s.id=asset.scope_id
-             AND (s.provider<>0 OR s.name=(SELECT json_extract(body,'$')
-             FROM kv
-             WHERE key='apple.scope')))
-             WHERE pk=?",
+                "SELECT hard_blocks, soft_blocks, operate_blocks, duplicate_in_scan,
+             EXISTS(SELECT 1 FROM presentation_grant WHERE asset_pk=asset.pk),
+             EXISTS(SELECT 1 FROM scope s WHERE s.id=asset.scope_id
+                 AND (s.provider<>0 OR s.name=(SELECT json_extract(body,'$')
+                     FROM kv WHERE key='apple.scope')))
+             FROM asset WHERE pk=?",
             )?
-            .execute([pk])?;
+            .query_row([pk], |r| {
+                Ok(Admission {
+                    blocks: Blocks {
+                        hard: r.get(0)?,
+                        soft: r.get(1)?,
+                        operate: r.get(2)?,
+                    },
+                    duplicate_in_scan: r.get(3)?,
+                    presentation_granted: r.get(4)?,
+                    in_current_library: r.get(5)?,
+                })
+            })
+            .optional()
+            .map_err(Into::into)
+    }
+    pub(crate) fn set_eligible(&self, pk: i64, eligible: bool) -> Result<()> {
+        self.db
+            .prepare_cached("UPDATE asset SET eligible=? WHERE pk=?")?
+            .execute(params![eligible, pk])?;
+        Ok(())
+    }
+    pub(crate) fn refresh_eligibility(&mut self, pk: i64) -> Result<()> {
+        if let Some(admission) = self.admission(pk)? {
+            self.set_eligible(pk, admission.eligible())?;
+        }
         self.dirty.touched.insert(pk);
         Ok(())
     }
@@ -449,7 +472,7 @@ impl WriteTx<'_> {
 
 impl ReadTx<'_> {
     pub fn index_page(&self, after: i64) -> Result<Vec<(i64, AssetKey)>> {
-        self.db.prepare_cached("SELECT a.pk,s.provider,s.name,a.native_id FROM asset a JOIN scope s ON a.scope_id=s.id WHERE a.pk>? AND s.provider IN (?,?) AND a.eligible AND a.operate_blocks=0 AND NOT a.duplicate_in_scan AND NOT a.fingerprints_complete ORDER BY a.pk LIMIT 128")?.query_map(params![after,Provider::Apple as i64,Provider::Amazon as i64],|r|Ok((r.get(0)?,AssetKey{provider:provider(r.get(1)?)?,scope:r.get(2)?,asset_id:r.get(3)?})))?.collect::<rusqlite::Result<_>>().map_err(Into::into)
+        self.db.prepare_cached(concat!("SELECT a.pk,s.provider,s.name,a.native_id FROM asset a JOIN scope s ON a.scope_id=s.id WHERE a.pk>? AND s.provider IN (?,?) AND ", operable!("a"), " AND NOT a.fingerprints_complete ORDER BY a.pk LIMIT 128"))?.query_map(params![after,Provider::Apple as i64,Provider::Amazon as i64],|r|Ok((r.get(0)?,AssetKey{provider:provider(r.get(1)?)?,scope:r.get(2)?,asset_id:r.get(3)?})))?.collect::<rusqlite::Result<_>>().map_err(Into::into)
     }
 }
 
@@ -519,18 +542,17 @@ impl ReadTx<'_> {
         through: i64,
         automatic: bool,
     ) -> Result<Vec<(i64, AssetKey)>> {
-        let mut query = self.db.prepare_cached(
+        let mut query = self.db.prepare_cached(concat!(
             "SELECT a.pk,a.native_id FROM scope s JOIN asset a ON a.scope_id=s.id
-             WHERE s.provider=? AND s.name=? AND a.pk>? AND a.pk<=? AND a.eligible AND a.photo_id IS NOT NULL
-             AND a.operate_blocks=0 AND NOT a.duplicate_in_scan AND NOT a.fingerprints_complete
-             AND a.apple_visibility=? AND a.inventory_complete AND NOT a.is_offline
-             AND NOT EXISTS (SELECT 1 FROM fence f WHERE f.provider=s.provider
-                 AND f.scope=s.name AND f.native_id=a.native_id)
+             WHERE s.provider=? AND s.name=? AND a.pk>? AND a.pk<=? AND ",
+            readable_original!("a", "s"),
+            "
+             AND NOT a.fingerprints_complete AND a.apple_visibility=?
              AND NOT EXISTS (SELECT 1 FROM kv WHERE key='apple.past.v1.'||a.pk)
              AND (NOT ?6 OR NOT EXISTS (SELECT 1 FROM kv k WHERE k.key='apple.shared.v1.'||a.pk
                  AND k.body=cast(a.scan_hash as text)))
-             ORDER BY a.pk LIMIT 16",
-        )?;
+             ORDER BY a.pk LIMIT 16"
+        ))?;
         query
             .query_map(
                 params![
@@ -604,11 +626,10 @@ impl ReadTx<'_> {
             part.name.to_lowercase()
         };
         let mut query = self.db.prepare_cached(&format!(
-            "SELECT a.pk,a.eligible AND a.photo_id IS NOT NULL AND a.operate_blocks=0 AND NOT a.duplicate_in_scan
-                AND a.inventory_complete AND NOT a.is_offline
-                AND NOT EXISTS(SELECT 1 FROM fence f WHERE f.provider=s.provider AND f.scope=s.name AND f.native_id=a.native_id)
+            "SELECT a.pk,{readable}
              FROM asset_resource r JOIN asset a ON a.pk=r.asset_pk JOIN scope s ON s.id=a.scope_id
-             WHERE {predicate} AND r.role=?2 AND s.provider=?3 AND s.name=?4 LIMIT 2"
+             WHERE {predicate} AND r.role=?2 AND s.provider=?3 AND s.name=?4 LIMIT 2",
+            readable = readable_original!("a", "s")
         ))?;
         let mut rows = query.query(params![name, part.role as i64, provider as i64, scope])?;
         let Some(row) = rows.next()? else {

@@ -1,3 +1,4 @@
+use crate::operable::operable;
 use crate::{AssetPk, PhotoId, Result, WriteTx};
 
 impl WriteTx<'_> {
@@ -27,7 +28,7 @@ impl WriteTx<'_> {
     }
     pub(crate) fn reconcile(&self, id: PhotoId) -> Result<()> {
         self.db
-            .prepare_cached(
+            .prepare_cached(concat!(
                 "DELETE FROM selection
              WHERE asset_pk IN (SELECT pk
              FROM asset
@@ -37,10 +38,11 @@ impl WriteTx<'_> {
              JOIN scope s ON s.id=a.scope_id LEFT
              JOIN selection x ON x.asset_pk=a.pk
              WHERE a.photo_id=?1
-             AND (x.asset_pk IS NULL OR NOT a.eligible OR a.operate_blocks<>0 OR
-                 a.duplicate_in_scan OR (s.provider=0
-             AND NOT ?2)))",
-            )?
+             AND (x.asset_pk IS NULL OR NOT ",
+                operable!("a"),
+                " OR (s.provider=0
+             AND NOT ?2)))"
+            ))?
             .execute(rusqlite::params![id.0, self.apple_ok])?;
         Ok(())
     }
@@ -54,12 +56,12 @@ impl ReadTx<'_> {
     // Drive these aggregates from the usually empty selection. SQLite
     // otherwise scans every asset even for a single favorite toggle.
     pub fn selected_providers(&self, open: bool) -> Result<Vec<crate::model::Provider>> {
-        self.db.prepare_cached("SELECT DISTINCT s.provider FROM selection x CROSS JOIN asset a ON a.pk=x.asset_pk JOIN scope s ON s.id=a.scope_id WHERE a.eligible AND a.operate_blocks=0 AND (? OR s.provider<>0)")?
+        self.db.prepare_cached(concat!("SELECT DISTINCT s.provider FROM selection x CROSS JOIN asset a ON a.pk=x.asset_pk JOIN scope s ON s.id=a.scope_id WHERE ", operable!("a"), " AND (? OR s.provider<>0)"))?
             .query_map([open], |row| crate::assets::provider(row.get(0)?))?.collect::<rusqlite::Result<_>>().map_err(Into::into)
     }
 
     pub fn selection_counts(&self, open: bool) -> Result<(u32, u32)> {
-        Ok(self.db.query_row("SELECT count(DISTINCT a.photo_id),count(*) FROM selection x CROSS JOIN asset a ON a.pk=x.asset_pk JOIN scope s ON s.id=a.scope_id WHERE a.eligible AND a.operate_blocks=0 AND (? OR s.provider<>0)",[open],|r|Ok((r.get(0)?,r.get(1)?)))?)
+        Ok(self.db.query_row(concat!("SELECT count(DISTINCT a.photo_id),count(*) FROM selection x CROSS JOIN asset a ON a.pk=x.asset_pk JOIN scope s ON s.id=a.scope_id WHERE ", operable!("a"), " AND (? OR s.provider<>0)"),[open],|r|Ok((r.get(0)?,r.get(1)?)))?)
     }
 }
 impl WriteTx<'_> {
@@ -92,7 +94,7 @@ impl WriteTx<'_> {
         Ok(())
     }
     fn add_selection(&self, id: i64) -> Result<()> {
-        self.db.prepare_cached("INSERT OR IGNORE INTO selection SELECT a.pk FROM asset a WHERE a.photo_id=?1 AND NOT EXISTS(SELECT 1 FROM asset b JOIN scope s ON s.id=b.scope_id WHERE b.photo_id=?1 AND (NOT b.eligible OR b.operate_blocks<>0 OR b.duplicate_in_scan OR (s.provider=0 AND NOT ?2)))")?.execute(rusqlite::params![id,self.apple_ok])?;
+        self.db.prepare_cached(concat!("INSERT OR IGNORE INTO selection SELECT a.pk FROM asset a WHERE a.photo_id=?1 AND NOT EXISTS(SELECT 1 FROM asset b JOIN scope s ON s.id=b.scope_id WHERE b.photo_id=?1 AND (NOT ", operable!("b"), " OR (s.provider=0 AND NOT ?2)))"))?.execute(rusqlite::params![id,self.apple_ok])?;
         Ok(())
     }
     /// Drops what is selected but not part of the window.

@@ -6,6 +6,7 @@ pub use map::{MapCluster, MapGrid};
 pub use moments::DatedPlace;
 pub use people::{PersonPlace, ShownPerson};
 
+use crate::operable::operable;
 use crate::{
     ReadTx, Result, assets,
     browse::AlbumAccess,
@@ -60,9 +61,10 @@ const LONGITUDE: &str = "(CASE WHEN a.longitude>=180 THEN a.longitude-360 ELSE a
 
 fn visible(current: u64, open: bool) -> String {
     format!(
-        "a.eligible AND NOT a.is_offline AND a.operate_blocks=0 AND NOT a.duplicate_in_scan
+        "{} AND NOT a.is_offline
          AND coalesce(a.immich_visibility,0)=0 AND ((1<<s.bit)&{})<>0
          AND ({} OR s.provider<>0 OR EXISTS(SELECT 1 FROM scan_seen WHERE scope_id=a.scope_id AND asset_pk=a.pk))",
+        operable!("a"),
         current.cast_signed(),
         u8::from(open),
     )

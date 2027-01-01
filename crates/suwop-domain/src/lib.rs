@@ -4,6 +4,7 @@ pub mod folding;
 pub mod insight;
 pub mod metadata;
 pub mod model;
+pub mod operability;
 pub mod presence;
 pub mod protection;
 pub mod timeline;
