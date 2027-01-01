@@ -127,7 +127,7 @@ impl DedicatedSession {
     }
 }
 #[derive(Debug, Clone, Default)]
-pub struct LockedEntries(std::sync::Arc<suwop_catalog::session::Rows>);
+pub struct LockedEntries(std::sync::Arc<suwop_repository::session::Rows>);
 impl LockedEntries {
     fn get(&self, id: &str) -> Option<ImmichLockedEntry> {
         self.0.get(id).ok().flatten()
@@ -181,7 +181,7 @@ pub struct ImmichLockedModel {
     state: LockedSessionState,
     lease_id: u64,
     error: Option<String>,
-    used_ids: suwop_catalog::session::Rows,
+    used_ids: suwop_repository::session::Rows,
 }
 
 enum LockedSessionState {
@@ -774,7 +774,7 @@ async fn locked_inventory(
     let entries = LockedEntries::default();
     let mut cursor: Option<String> = None;
 
-    let cursors = suwop_catalog::session::Rows::default();
+    let cursors = suwop_repository::session::Rows::default();
     for _ in 0..10_000 {
         let mut body = json!({"size":100,"withExif":true,"filter":{"visibility":{"in":["locked"]},"trashedAt":{"eq":null}},"orderBy":{"field":"fileCreatedAt","direction":"desc"}});
         if let Some(c) = &cursor {

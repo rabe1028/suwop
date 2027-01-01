@@ -624,8 +624,8 @@ pub(crate) fn capture_authority(
         || model.fenced(
             key,
             &[
-                suwop_catalog::fences::FenceKind::LiveHeld,
-                suwop_catalog::fences::FenceKind::ImmichVisibility,
+                suwop_repository::fences::FenceKind::LiveHeld,
+                suwop_repository::fences::FenceKind::ImmichVisibility,
             ],
         )
         || crate::apple_visibility::valid_operation_id(id).is_err()
@@ -757,7 +757,7 @@ pub(crate) struct RecoveryProof {
     )>,
 }
 impl RecoveryProof {
-    pub(crate) fn matches(&self, c: &suwop_catalog::Catalog) -> bool {
+    pub(crate) fn matches(&self, c: &suwop_repository::Catalog) -> bool {
         c.read(|tx| {
             let mut before = true;
             let mut after = true;
@@ -787,7 +787,7 @@ mod recovery_tests {
     #[test]
     fn archive_recovery_refuses_an_unrelated_successor_or_a_later_revision()
     -> Result<(), Box<dyn std::error::Error>> {
-        let catalog = suwop_catalog::Catalog::open_temp()?;
+        let catalog = suwop_repository::Catalog::open_temp()?;
         let row = crate::synthetic::generate(246, 200)
             .immich_visibility_operations
             .remove(0);

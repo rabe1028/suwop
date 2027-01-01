@@ -1,5 +1,5 @@
 use super::{Phrase, dates::small_number};
-use suwop_catalog::{metadata::rated, search::Term};
+use suwop_repository::{metadata::rated, search::Term};
 
 /// "星4以上", "4つ星", "★4" or "★★★★".
 pub(super) fn read(word: &str) -> Option<(Phrase, &str)> {

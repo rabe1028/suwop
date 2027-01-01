@@ -26,16 +26,7 @@ pub use write_gate::{PersistenceUncertainty, WriteGate};
 
 const LIBRARY_UNCERTAIN: &str = "保存状態を先に確認してください。変更は開始しません。";
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct ConnectionSettings {
-    pub address: String,
-    #[serde(rename = "allowHTTP")]
-    pub allow_http: bool,
-    #[serde(rename = "credentialID")]
-    pub credential_id: String,
-}
+pub use suwop_domain::connection::ConnectionSettings;
 #[cfg(any(test, feature = "test-support"))]
 mod fixture;
 #[cfg(any(test, feature = "test-support"))]
@@ -1425,13 +1416,13 @@ pub struct AppleObservation {
 pub enum AppleContentUpdate {
     Trash,
     PreparingOriginals,
-    Refresh(suwop_catalog::ChangeSeq),
-    Favorite(suwop_catalog::ChangeSeq),
+    Refresh(suwop_repository::ChangeSeq),
+    Favorite(suwop_repository::ChangeSeq),
 }
 
 #[derive(Debug)]
 pub struct Model {
-    pub catalog: std::sync::Arc<suwop_catalog::Catalog>,
+    pub catalog: std::sync::Arc<suwop_repository::Catalog>,
     pub access: crate::session::SessionAccess,
     pub ordinary_live_images: crate::immich_live_writes::ordinary_images::State,
     pub ordinary_live: crate::immich_live_writes::ordinary_runtime::State,
@@ -1480,20 +1471,20 @@ impl Model {
             )
     }
     fn preserves_apple_content(&self, event: &Event) -> bool {
-        use suwop_catalog::Changes;
+        use suwop_repository::Changes;
         if self.changed_during_work || !self.full_apple_only() {
             return false;
         }
         match self.apple_update {
             Some(AppleContentUpdate::Refresh(seq)) => matches!(
                 self.catalog.changes_since(seq), Changes::Since(_, rows)
-                    if rows.iter().all(|r| r.existing_assets == suwop_catalog::ExistingAssets::Untouched)
+                    if rows.iter().all(|r| r.existing_assets == suwop_repository::ExistingAssets::Untouched)
             ),
             Some(AppleContentUpdate::Favorite(seq)) => {
                 matches!(event, Event::Finished { error: None, .. })
                     && matches!(
                         self.catalog.changes_since(seq), Changes::Since(_, rows)
-                            if !rows.is_empty() && rows.iter().all(|r| r.existing_assets == suwop_catalog::ExistingAssets::FavoriteOnly)
+                            if !rows.is_empty() && rows.iter().all(|r| r.existing_assets == suwop_repository::ExistingAssets::FavoriteOnly)
                     )
             }
             Some(AppleContentUpdate::Trash | AppleContentUpdate::PreparingOriginals) | None => {
@@ -1502,9 +1493,9 @@ impl Model {
         }
     }
     #[must_use]
-    pub fn with_catalog(catalog: std::sync::Arc<suwop_catalog::Catalog>) -> Self {
+    pub fn with_catalog(catalog: std::sync::Arc<suwop_repository::Catalog>) -> Self {
         use crate::journal_store::SessionFences;
-        use suwop_catalog::fences::FenceKind;
+        use suwop_repository::fences::FenceKind;
         let mut model = Self {
             catalog,
             access: crate::session::SessionAccess::default(),
@@ -1845,8 +1836,8 @@ impl Suwop {
                             .any(|(_, kind)| {
                                 matches!(
                                     kind,
-                                    suwop_catalog::fences::FenceKind::LiveHeld
-                                        | suwop_catalog::fences::FenceKind::ImmichVisibility
+                                    suwop_repository::fences::FenceKind::LiveHeld
+                                        | suwop_repository::fences::FenceKind::ImmichVisibility
                                 )
                             })
                         && tx.asset(key)?.is_some_and(|asset| asset.content_visible())
@@ -2263,11 +2254,11 @@ fn choose_preview(
             let (id, pk) = tx
                 .read()
                 .visible_identity(key, ok)?
-                .ok_or(suwop_catalog::StoreError::Stale)?;
+                .ok_or(suwop_repository::StoreError::Stale)?;
             if tx.read().visible_id(anchor, ok)? != Some(id) {
-                return Err(suwop_catalog::StoreError::Stale);
+                return Err(suwop_repository::StoreError::Stale);
             }
-            tx.prefer_preview(suwop_catalog::AssetPk(pk))
+            tx.prefer_preview(suwop_repository::AssetPk(pk))
         })
         .map_err(|_| "この写真に属する表示元を選んでください。")?;
     Ok(())

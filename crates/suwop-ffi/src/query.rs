@@ -290,7 +290,7 @@ pub unsafe extern "C" fn suwop_query_free(ptr: *mut u8, len: usize) {
 }
 
 #[cfg(feature = "perf")]
-fn toggle_favorite(reader: &Reader, photo: i64) -> Result<(), suwop_catalog::CommitError> {
+fn toggle_favorite(reader: &Reader, photo: i64) -> Result<(), suwop_repository::CommitError> {
     let c = &reader.catalog;
     let mut asset = c.snapshot(|tx, seq| {
         let session = reader.session.read().map_err(|_| StoreError::Storage)?;
@@ -307,7 +307,7 @@ fn toggle_favorite(reader: &Reader, photo: i64) -> Result<(), suwop_catalog::Com
     asset.is_favorite = !asset.is_favorite;
     c.write(|tx| {
         let scope = tx.scope(asset.key.provider, &asset.key.scope)?;
-        tx.upsert_assets(scope, &[asset], suwop_catalog::Upsert::Verified)
+        tx.upsert_assets(scope, &[asset], suwop_repository::Upsert::Verified)
     })?;
     Ok(())
 }
@@ -318,7 +318,7 @@ pub fn performance(
     action: u32,
     input: &str,
 ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
-    use suwop_catalog::{
+    use suwop_repository::{
         ScanEnd,
         model::{Provider, ScanAccess},
     };
@@ -550,12 +550,6 @@ mod tests {
 mod gallery_tests {
     use super::{Reader, performance};
     use std::sync::Arc;
-    use suwop_catalog::{
-        Catalog, Upsert,
-        fixture::CatalogFixture,
-        model::{LibrarySnapshot, Provider, ResourceRole, ScanAccess},
-        unify,
-    };
     use suwop_core::{
         browser::{BrowserOptions, PhotoFilter, PhotoSort},
         query::{
@@ -564,6 +558,12 @@ mod gallery_tests {
         },
         session::SessionSnapshot,
         synthetic,
+    };
+    use suwop_repository::{
+        Catalog, Upsert,
+        fixture::CatalogFixture,
+        model::{LibrarySnapshot, Provider, ResourceRole, ScanAccess},
+        unify,
     };
     type Test = Result<(), Box<dyn std::error::Error>>;
     fn session() -> SessionSnapshot {
@@ -901,7 +901,7 @@ mod gallery_tests {
         catalog: &Catalog,
         spec: &BrowserOptions,
         grouping: Grouping,
-        expected: &[&(i64, i32, &suwop_catalog::model::StoredAsset)],
+        expected: &[&(i64, i32, &suwop_repository::model::StoredAsset)],
         key: impl Fn(i32) -> Option<i32>,
     ) -> Test {
         catalog.snapshot(|tx, s| {
@@ -990,9 +990,9 @@ mod gallery_tests {
 #[cfg(feature = "perf")]
 fn seed_queries(
     c: &Catalog,
-    assets: &[suwop_catalog::model::StoredAsset],
-) -> Result<(), suwop_catalog::CommitError> {
-    use suwop_catalog::model::{Provider, ScanAccess};
+    assets: &[suwop_repository::model::StoredAsset],
+) -> Result<(), suwop_repository::CommitError> {
+    use suwop_repository::model::{Provider, ScanAccess};
     c.write(|tx| {
         let scope = tx.scope(Provider::Apple, "apple")?;
         tx.put_album_scope(scope, ScanAccess::Full, &Vec::<String>::new())?;
@@ -1056,11 +1056,11 @@ fn p95_ms(
 #[cfg(feature = "perf")]
 pub(crate) fn metrics(
     c: &Arc<Catalog>,
-    assets: &[suwop_catalog::model::StoredAsset],
+    assets: &[suwop_repository::model::StoredAsset],
 ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
     use serde_json::json;
-    use suwop_catalog::model::{Provider, ScanAccess};
     use suwop_core::{browser::BrowserOptions, query::WindowSource};
+    use suwop_repository::model::{Provider, ScanAccess};
     seed_queries(c, assets)?;
     let session = SessionSnapshot {
         current: 7,

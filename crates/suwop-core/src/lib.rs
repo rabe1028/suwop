@@ -10,7 +10,7 @@ pub mod domain;
 pub mod editing;
 pub mod external_import;
 pub mod immich;
-pub mod inference;
+pub use suwop_domain::inference;
 #[cfg(any(test, feature = "test-support"))]
 #[path = "../tests/support/legacy_fixture.rs"]
 mod legacy_fixture;
@@ -25,7 +25,7 @@ mod search;
 pub mod session;
 pub mod sharing;
 pub mod staged_image;
-pub mod tokenizer;
+pub use suwop_domain::tokenizer;
 pub use suwop_domain::transfer_lifecycle;
 mod transfer_presentation;
 pub mod transport;
@@ -59,5 +59,6 @@ pub mod gallery_selection;
 
 pub mod journal_records;
 mod journal_store;
+pub mod local_store;
 #[cfg(feature = "test-support")]
 pub mod synthetic;

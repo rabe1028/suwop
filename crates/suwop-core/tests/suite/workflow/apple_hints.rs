@@ -25,7 +25,7 @@ fn fixture(pair: bool) -> TestLibrary {
         asset_id: ID.into(),
     };
     remote.immich_stack = ImmichStackState::Unstacked;
-    remote.immich_visibility = Some(suwop_catalog::model::ImmichVisibility::Timeline);
+    remote.immich_visibility = Some(suwop_repository::model::ImmichVisibility::Timeline);
     remote.resources[0].id = ID.into();
     remote.resources[0].sha1 = Some(SHA1.into());
     remote.resources[0].bytes = Some(12);

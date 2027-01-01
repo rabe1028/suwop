@@ -1,7 +1,6 @@
 use super::common::TestCore;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use suwop_catalog::journal::JournalFamily;
 use suwop_core::{
     app::{CatalogFixture, Effect, Event, ShellOperation, ShellResponse, TestApp, TestLibrary},
     domain::{
@@ -13,6 +12,7 @@ use suwop_core::{
     session::SessionSnapshot,
     trash::{TrashAction, TrashIdentity, TrashItem, TrashSnapshot},
 };
+use suwop_repository::journal::JournalFamily;
 const PHOTO: &str = "11111111-1111-4111-8111-111111111111";
 const OWNER: &str = "22222222-2222-4222-8222-222222222222";
 const OP: &str = "33333333-3333-4333-8333-333333333333";

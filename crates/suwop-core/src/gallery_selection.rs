@@ -110,9 +110,9 @@ pub enum SelectionCommand {
 }
 
 impl SelectionCommand {
-    pub(crate) fn resolve(self, model: &Model) -> Result<Event, suwop_catalog::StoreError> {
+    pub(crate) fn resolve(self, model: &Model) -> Result<Event, suwop_repository::StoreError> {
         use crate::domain::{Provider, ScanAccess};
-        use suwop_catalog::StoreError;
+        use suwop_repository::StoreError;
         if model.busy || !model.ready {
             return Err(StoreError::Stale);
         }
@@ -254,7 +254,7 @@ pub(crate) fn projected_keys(model: &Model) -> BTreeSet<AssetKey> {
         })
         .unwrap_or_default()
 }
-fn clear_rows(tx: &mut suwop_catalog::WriteTx<'_>) -> Result<(), suwop_catalog::StoreError> {
+fn clear_rows(tx: &mut suwop_repository::WriteTx<'_>) -> Result<(), suwop_repository::StoreError> {
     tx.clear_selection()
 }
 fn clear(model: &mut Model) {

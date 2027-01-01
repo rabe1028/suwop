@@ -2,7 +2,7 @@ use super::{
     super::{ReadTx, Result, SessionSnapshot, StoreError, masks},
     RecordGroup, RecordGroupSummary, covers,
 };
-use suwop_catalog::organization::{Area, MapGrid};
+use suwop_repository::organization::{Area, MapGrid};
 
 /// The finest cells are about ten metres wide.
 const FINEST: u8 = 22;

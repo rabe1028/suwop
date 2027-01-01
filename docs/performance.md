@@ -116,7 +116,7 @@ with the exact build, operating system, library size and access level recorded.
 The ordinary query response limit is 256 KiB. Apple scan pages carry at most
 256 records and the bridge limits each page reply to 512 KiB. The benchmark
 generates one page at a time. The perf build samples SQLite commits in
-`suwop-catalog` at the writer connection.
+`suwop-repository` at the writer connection.
 
 iOS and macOS builds enable `apple-history` by default in `suwop-ffi`.
 S2 samples main actor

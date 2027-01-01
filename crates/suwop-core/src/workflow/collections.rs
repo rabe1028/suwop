@@ -29,16 +29,16 @@ impl Runtime<'_> {
                     let row = tx
                         .albums_page(
                             true,
-                            suwop_catalog::browse::AlbumAccess::CANONICAL,
+                            suwop_repository::browse::AlbumAccess::CANONICAL,
                             (0, 0),
                             1,
                             Some((provider, scope, &key.album_id)),
                             None,
                         )?
                         .pop()
-                        .ok_or(suwop_catalog::StoreError::Stale)?;
+                        .ok_or(suwop_repository::StoreError::Stale)?;
                     let start = i64::try_from(edit.index)
-                        .map_err(|_| suwop_catalog::StoreError::Invalid)?;
+                        .map_err(|_| suwop_repository::StoreError::Invalid)?;
                     Ok(tx
                         .members(row.id, start)?
                         .into_iter()

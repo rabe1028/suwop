@@ -72,7 +72,7 @@ impl Runtime<'_> {
                 for key in selected {
                     let id = tx
                         .visible_id(key, true)?
-                        .ok_or(suwop_catalog::StoreError::Stale)?;
+                        .ok_or(suwop_repository::StoreError::Stale)?;
                     if let std::collections::btree_map::Entry::Vacant(entry) = groups.entry(id) {
                         entry.insert(tx.photo_members(id, true)?);
                     }

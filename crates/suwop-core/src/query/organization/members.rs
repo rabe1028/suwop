@@ -6,7 +6,7 @@ use crate::{
     albums::AlbumKey,
     domain::{AssetKey, Provider},
 };
-use suwop_catalog::organization::AlbumPresence;
+use suwop_repository::organization::AlbumPresence;
 
 pub(super) const KEY_LIMIT: u32 = 100;
 const PIN_LIMIT: u32 = 50;

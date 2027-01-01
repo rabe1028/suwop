@@ -35,7 +35,7 @@ fn records() -> Vec<ImportJournal> {
 #[derive(Default)]
 struct Driver {
     durable: Vec<ImportJournal>,
-    db: Option<Arc<suwop_catalog::Catalog>>,
+    db: Option<Arc<suwop_repository::Catalog>>,
     fail_save: Option<usize>,
     submitted: usize,
     released: usize,
@@ -97,12 +97,12 @@ fn batch(driver: &mut Driver) -> Result<(Result<(), String>, Vec<ImportJournal>)
     if driver.fail_save.is_some() {
         db.fail_commit(
             4,
-            suwop_catalog::CommitError::Rejected(suwop_catalog::StoreError::Storage),
+            suwop_repository::CommitError::Rejected(suwop_repository::StoreError::Storage),
         )
         .map_err(|e| e.to_string())?;
     }
     if let Some(cancel) = driver.cancel_after_prepared.clone() {
-        suwop_catalog::fixture::on_journal_commit(move |_, _, phase| {
+        suwop_repository::fixture::on_journal_commit(move |_, _, phase| {
             if phase == ImportPhase::Prepared as i64 {
                 cancel.store(1, Ordering::SeqCst);
             }
@@ -219,11 +219,11 @@ fn startup_after_interrupted_batch_cancels_prepared_without_resending_uncertain(
             }
         }
         if fail_save.is_some() {
-            suwop_catalog::fixture::fail_journal(
+            suwop_repository::fixture::fail_journal(
                 &db,
-                suwop_catalog::journal::JournalFamily::Import,
+                suwop_repository::journal::JournalFamily::Import,
                 1,
-                suwop_catalog::CommitError::Rejected(suwop_catalog::StoreError::Storage),
+                suwop_repository::CommitError::Rejected(suwop_repository::StoreError::Storage),
             );
         } else {
             db.recover_open().map_err(|e| e.to_string())?;

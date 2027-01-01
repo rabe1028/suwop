@@ -167,7 +167,7 @@ impl BatchShell {
     }
     fn run(&mut self, core: &TestCore, event: Event) -> Result<(), String> {
         if self.deny_persist {
-            core.reject(suwop_catalog::journal::JournalFamily::Live, 1);
+            core.reject(suwop_repository::journal::JournalFamily::Live, 1);
         }
         self.drain(core, core.process_event(event))
     }
@@ -384,7 +384,7 @@ fn inspect_then_keep_unstarted_never_upgrades_unknown_or_retries_provider() -> R
     assert_eq!(after.immich_live_operations[0].steps, outcomes);
     assert_eq!(
         core.catalog
-            .read(|tx| tx.history_count(suwop_catalog::journal::JournalFamily::Closure))
+            .read(|tx| tx.history_count(suwop_repository::journal::JournalFamily::Closure))
             .map_err(|e| e.to_string())?,
         1,
         "missing committed Closure stage"

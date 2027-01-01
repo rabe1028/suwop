@@ -3,7 +3,7 @@ use crate::domain::{
     AppleFacts, AppleVisibility, AssetKey, FileSignature, ImmichStackMembership, ImmichStackState,
     PhotoResource, Provider, ResourceRole, StoredAsset, TransferBundle, TransferFile,
 };
-use suwop_catalog::model::ImmichVisibility;
+use suwop_repository::model::ImmichVisibility;
 
 fn jpeg() -> PhotoResource {
     PhotoResource {

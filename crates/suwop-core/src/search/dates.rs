@@ -1,6 +1,6 @@
 use super::{Phrase, after};
 use chrono::{Datelike, Days, Months, NaiveDate};
-use suwop_catalog::search::Term;
+use suwop_repository::search::Term;
 
 const ERAS: [(&str, i32); 4] = [
     ("令和", 2018),

@@ -1,11 +1,11 @@
 use super::photo_conditions::{Library, before_the_grant, both, photo, when};
-use suwop_catalog::{ScopeId, Upsert, model::ImmichVisibility};
 use suwop_core::{
     domain::{AppleVisibility, Provider, StoredAsset},
     metadata::{AssetMetadata, AssetPerson},
     query::*,
     session::SessionSnapshot,
 };
+use suwop_repository::{ScopeId, Upsert, model::ImmichVisibility};
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 

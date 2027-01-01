@@ -7,7 +7,7 @@ use super::{
 };
 use crate::trips::{DayPlace, trips};
 use chrono::{Datelike, NaiveDate};
-use suwop_catalog::browse::PhotoDay;
+use suwop_repository::browse::PhotoDay;
 
 /// The latest days of the timeline that have photos.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

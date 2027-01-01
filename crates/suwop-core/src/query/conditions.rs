@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{albums::StoredCollection, browser::BrowserOptions};
 use std::collections::BTreeMap;
-use suwop_catalog::{
+use suwop_repository::{
     choice::Choice,
     facets::FacetKind,
     folding::same_kana,

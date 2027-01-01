@@ -1,5 +1,4 @@
 use super::photo_conditions::{Library, before_the_grant, both, photo};
-use suwop_catalog::{Upsert, insight::*};
 use suwop_core::{
     albums::{AlbumKey, AlbumPermissions},
     browser::BrowserOptions,
@@ -8,6 +7,7 @@ use suwop_core::{
     query::*,
     session::SessionSnapshot,
 };
+use suwop_repository::{Upsert, insight::*};
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 

@@ -4,7 +4,7 @@ use crate::{
     journal_store::Revisions,
 };
 use std::sync::{Arc, Mutex};
-use suwop_catalog::{Catalog, CommitError, StoreError, journal::JournalRecord};
+use suwop_repository::{Catalog, CommitError, StoreError, journal::JournalRecord};
 #[derive(Debug, Clone)]
 pub(super) struct SaveFailure {
     pub(super) uncertain: bool,
@@ -12,7 +12,7 @@ pub(super) struct SaveFailure {
 #[derive(Debug, Clone)]
 pub(super) struct Journal {
     catalog: Arc<Catalog>,
-    revision: Arc<Mutex<suwop_catalog::stage::RowRev>>,
+    revision: Arc<Mutex<suwop_repository::stage::RowRev>>,
 }
 impl Journal {
     pub(super) fn open(catalog: Arc<Catalog>) -> Result<Self, StoreError> {

@@ -32,7 +32,7 @@ pub struct TrashRow {
 }
 impl TrashSummary {
     pub fn read(&self, tx: &ReadTx<'_>, s: &SessionSnapshot, _seq: u64) -> Result<TrashCounts> {
-        use suwop_catalog::journal::JournalFamily;
+        use suwop_repository::journal::JournalFamily;
         Ok(TrashCounts {
             verified: s
                 .verified_trash

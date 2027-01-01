@@ -213,7 +213,7 @@ impl ImmichBackend {
     async fn delete_sources(
         &self,
         io: &ReadIo<'_>,
-        stage: suwop_catalog::stage::DurableStage,
+        stage: suwop_repository::stage::DurableStage,
         attempt: DeletionAttempt,
     ) -> DeletionOutcome {
         if let Err(error) = self.recheck_sources(io, attempt.sources()).await {
@@ -329,7 +329,7 @@ impl SourceDeletion for ImmichBackend {
     fn delete<'a>(
         &'a self,
         io: ReadIo<'a>,
-        stage: suwop_catalog::stage::DurableStage,
+        stage: suwop_repository::stage::DurableStage,
         attempt: DeletionAttempt,
     ) -> BoxFuture<'a, DeletionOutcome> {
         Box::pin(async move { self.delete_sources(&io, stage, attempt).await })

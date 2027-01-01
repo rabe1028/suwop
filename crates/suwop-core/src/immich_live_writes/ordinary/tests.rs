@@ -287,7 +287,7 @@ fn ordinary_324_unknown_history_returns_timeline_or_archive_with_hidden_motion()
             .read(|tx| {
                 let id = tx
                     .visible_id(proof.parent(), false)?
-                    .ok_or(suwop_catalog::StoreError::Invalid)?;
+                    .ok_or(suwop_repository::StoreError::Invalid)?;
                 let detail = crate::query::PhotoDetail { id }.read(tx, &session, 0)?;
                 assert!(
                     detail
@@ -501,7 +501,7 @@ fn independent_locked_pair_in_same_batch_is_never_read_or_published() -> Result<
     batch.intent.digest = super::super::intent_digest(&batch.intent)?;
     super::super::validate_library(&model.state)?;
     let mut fresh = crate::app::TestLibrary::with_catalog(
-        suwop_catalog::fixture::CatalogFixture::new()
+        suwop_repository::fixture::CatalogFixture::new()
             .build()
             .map_err(|_| "catalog")?,
     );

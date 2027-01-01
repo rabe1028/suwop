@@ -1,6 +1,6 @@
-use crate::{Result, Store, digest, error};
+use crate::analysis_store::{Result, Store, digest, error};
 use rusqlite::{OptionalExtension, Transaction, params};
-use suwop_core::analysis::{
+use suwop_domain::analysis::{
     AnalysisBudget, AnalysisModel, AnalysisStatus, EmbeddingInput, EmbeddingJob,
 };
 
@@ -167,7 +167,7 @@ impl Store {
         tx.commit().map_err(error)
     }
     pub fn status(&self) -> Result<Vec<AnalysisStatus>> {
-        let worker_error = crate::worker::failure(&self.root);
+        let worker_error = crate::analysis_store::worker::failure(&self.root);
         let statuses = self.analysis_statuses(worker_error).map_err(|_| {
             worker_error
                 .unwrap_or("Analysis status is unavailable")
@@ -228,7 +228,7 @@ impl Store {
                 skipped: count("skipped")?,
                 budget: serde_json::from_str(&budget).map_err(error)?,
                 error: has_generation_error
-                    .then_some(crate::worker::STEP_FAILURE)
+                    .then_some(crate::analysis_store::worker::STEP_FAILURE)
                     .or(worker_error)
                     .map(str::to_owned),
             })

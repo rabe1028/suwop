@@ -70,7 +70,7 @@ pub(crate) fn view(model: &Model) -> LivePlacementHistory {
             .map(|batch| {
                 let retired = model
                     .catalog
-                    .read(|tx| tx.referenced(suwop_catalog::journal::RefKind::Retire, &batch.id))
+                    .read(|tx| tx.referenced(suwop_repository::journal::RefKind::Retire, &batch.id))
                     .unwrap_or(true);
                 LivePlacementHistoryBatch {
                     batch_id: batch.id.clone(),
@@ -90,7 +90,7 @@ pub(crate) fn view(model: &Model) -> LivePlacementHistory {
                                     .catalog
                                     .read(|tx| {
                                         tx.referenced(
-                                            suwop_catalog::journal::RefKind::Discharge,
+                                            suwop_repository::journal::RefKind::Discharge,
                                             &step.id,
                                         )
                                     })
@@ -225,7 +225,10 @@ fn resources_for(
                             && !model
                                 .catalog
                                 .read(|tx| {
-                                    tx.referenced(suwop_catalog::journal::RefKind::Discharge, &s.id)
+                                    tx.referenced(
+                                        suwop_repository::journal::RefKind::Discharge,
+                                        &s.id,
+                                    )
                                 })
                                 .unwrap_or(true)
                     }),

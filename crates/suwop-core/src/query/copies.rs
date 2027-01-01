@@ -1,6 +1,6 @@
 use super::AssetKey;
 use crate::{domain::Provider, metadata::MetadataTarget};
-use suwop_catalog::{
+use suwop_repository::{
     facts::CopyFacts,
     insight::{PlaceName, SceneLabel},
     metadata::{AssetMetadata, AssetPerson},

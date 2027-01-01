@@ -1,5 +1,4 @@
 use super::queries::{page, session};
-use suwop_catalog::fixture::CatalogFixture;
 use suwop_core::{
     browser::BrowserOptions,
     domain::{AppleFacts, LibrarySnapshot, Provider, ScanAccess, describe_apple_page},
@@ -7,6 +6,7 @@ use suwop_core::{
     query::*,
     synthetic,
 };
+use suwop_repository::fixture::CatalogFixture;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 

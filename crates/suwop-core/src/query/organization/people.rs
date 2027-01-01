@@ -2,7 +2,7 @@ use super::{
     super::{PersonKey, PreviewRef, ReadTx, Result, SessionSnapshot, bounded, masks},
     covers,
 };
-use suwop_catalog::{facets::FacetKind, organization::PersonPlace};
+use suwop_repository::{facets::FacetKind, organization::PersonPlace};
 
 const KEY_LIMIT: u32 = 50;
 

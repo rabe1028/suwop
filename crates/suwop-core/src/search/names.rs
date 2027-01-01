@@ -1,4 +1,4 @@
-use suwop_catalog::metadata::MediaKind;
+use suwop_repository::metadata::MediaKind;
 
 /// The first name is the one to show.
 pub(crate) const KINDS: [(MediaKind, &[&str]); 18] = [

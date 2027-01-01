@@ -1,5 +1,4 @@
 use super::queries::page;
-use suwop_catalog::{Upsert, fixture::CatalogFixture};
 use suwop_core::{
     albums::{AlbumKey, AlbumPermissions},
     browser::BrowserOptions,
@@ -10,6 +9,7 @@ use suwop_core::{
     session::SessionSnapshot,
     synthetic,
 };
+use suwop_repository::{Upsert, fixture::CatalogFixture};
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 type Place = (f64, f64);

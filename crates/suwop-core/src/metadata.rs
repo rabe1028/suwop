@@ -15,7 +15,7 @@ pub use extended::{
     validate_records,
 };
 use std::collections::{BTreeMap, BTreeSet};
-pub use suwop_catalog::metadata::*;
+pub use suwop_repository::metadata::*;
 
 use crate::domain::{
     AssetKey, LibrarySnapshot, Provider, StoredAsset, TransferReceipt, UnifiedPhoto,

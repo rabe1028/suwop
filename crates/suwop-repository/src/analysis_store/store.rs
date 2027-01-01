@@ -1,21 +1,25 @@
-use crate::{Result, error};
+use crate::analysis_store::{Result, error};
 use rusqlite::Connection;
 use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-pub(crate) const UNSUPPORTED_CATALOG_VERSION: &str = "Unsupported local catalog version";
+pub const UNSUPPORTED_CATALOG_VERSION: &str = "Unsupported local catalog version";
 
 #[derive(Debug)]
 pub struct Store {
     pub(crate) root: PathBuf,
     pub(crate) db: Connection,
-    pub(crate) catalog: Option<std::sync::Arc<suwop_catalog::Catalog>>,
+    pub(crate) catalog: Option<std::sync::Arc<crate::Catalog>>,
 }
 impl Store {
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
     pub fn open(root: &Path) -> Result<Self> {
-        let catalog = suwop_catalog::Catalog::open(root).map_err(|e| match e {
-            suwop_catalog::StoreError::UnsupportedCatalogVersion => UNSUPPORTED_CATALOG_VERSION,
+        let catalog = crate::Catalog::open(root).map_err(|e| match e {
+            crate::StoreError::UnsupportedCatalogVersion => UNSUPPORTED_CATALOG_VERSION,
             _ => "Local catalog could not be opened",
         })?;
         let mut store = Self::open_existing(root)?;
@@ -45,7 +49,7 @@ impl Store {
         let version: i64 = db
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(error)?;
-        if version == suwop_catalog::CATALOG_EPOCH {
+        if version == crate::CATALOG_EPOCH {
             db.execute_batch("PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA cache_size=-2048; PRAGMA secure_delete=FAST;
             CREATE TEMP VIEW assets AS SELECT pk, scope_id, analysis_id AS id, analysis_revision AS revision FROM asset WHERE analysis_ready;").map_err(error)?;
             return Ok(Self {
@@ -173,7 +177,7 @@ mod tests {
     fn idle_worker_releases_the_log() -> Result<()> {
         let root = tempfile::tempdir().map_err(error)?;
         let _store = written_log(root.path())?;
-        crate::wake(root.path())?;
+        crate::analysis_store::wake(root.path())?;
         wait_for_release(root.path());
         assert_eq!(log_bytes(root.path()), 0);
         Ok(())
@@ -187,7 +191,7 @@ mod tests {
         let tx = reader.transaction().map_err(error)?;
         tx.query_row("SELECT count(*) FROM probe", [], |row| row.get::<_, i64>(0))
             .map_err(error)?;
-        crate::wake(root.path())?;
+        crate::analysis_store::wake(root.path())?;
         std::thread::sleep(Duration::from_secs(3));
         assert!(log_bytes(root.path()) > 400_000);
         tx.finish().map_err(error)?;

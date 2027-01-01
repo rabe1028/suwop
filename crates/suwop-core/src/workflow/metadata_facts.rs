@@ -5,7 +5,7 @@ use crate::{
     journal_store::failure,
     metadata::{AssetMetadata, MetadataEdit, MetadataRecord},
 };
-use suwop_catalog::{StoreError, WriteTx};
+use suwop_repository::{StoreError, WriteTx};
 
 impl Runtime<'_> {
     pub(super) fn save_verified_metadata(

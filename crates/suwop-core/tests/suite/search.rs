@@ -1,6 +1,5 @@
 use super::queries::page;
 use std::sync::Arc;
-use suwop_catalog::{Upsert, fixture::CatalogFixture};
 use suwop_core::{
     albums::AlbumPermissions,
     browser::{BrowserOptions, PhotoFilter},
@@ -9,6 +8,7 @@ use suwop_core::{
     session::SessionSnapshot,
     synthetic,
 };
+use suwop_repository::{Upsert, fixture::CatalogFixture};
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 type Day = (i32, u32, u32);

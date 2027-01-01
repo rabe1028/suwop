@@ -1,14 +1,14 @@
 use crux_core::Core;
-use suwop_catalog::fixture::{trace_asset_rows, with_temp_root};
 use suwop_core::{
     app::{Effect, Event, Model, ShellOperation, ShellResponse, Suwop},
     domain::{LibrarySnapshot, Provider, ScanAccess, StoredAsset},
 };
+use suwop_repository::fixture::{trace_asset_rows, with_temp_root};
 
 use serde_json::{Value, json};
 use std::time::Instant;
-use suwop_catalog::{Catalog, ScanEnd, Upsert};
 use suwop_core::synthetic;
+use suwop_repository::{Catalog, ScanEnd, Upsert};
 
 #[cfg(target_vendor = "apple")]
 fn footprint() -> Result<u64, String> {
@@ -185,7 +185,7 @@ fn scan_listing(
     c: &Catalog,
     library: &suwop_core::app::CatalogFixture,
     unchanged: bool,
-) -> Result<Vec<suwop_catalog::ScopeId>, Box<dyn std::error::Error>> {
+) -> Result<Vec<suwop_repository::ScopeId>, Box<dyn std::error::Error>> {
     let mut scopes = vec![];
     for s in &library.snapshots {
         let (scope, scan) = c

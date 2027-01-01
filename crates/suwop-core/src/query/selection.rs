@@ -100,7 +100,7 @@ impl SelectionWrite {
         &self,
         catalog: &Catalog,
         s: &SessionSnapshot,
-    ) -> std::result::Result<suwop_catalog::Committed<()>, suwop_catalog::CommitError> {
+    ) -> std::result::Result<suwop_repository::Committed<()>, suwop_repository::CommitError> {
         catalog.write(|tx| match self {
             Self::Select { ids, selected } => tx.select_photos(ids, *selected),
             Self::ClearSelection => tx.clear_selection(),
@@ -114,8 +114,8 @@ impl SelectionWrite {
                     since: *seq,
                     visible: vec![],
                 };
-                let suwop_catalog::Changes::Since(_, sets) =
-                    catalog.changes_since(suwop_catalog::ChangeSeq(*seq))
+                let suwop_repository::Changes::Since(_, sets) =
+                    catalog.changes_since(suwop_repository::ChangeSeq(*seq))
                 else {
                     return Err(StoreError::Stale);
                 };

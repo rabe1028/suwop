@@ -63,7 +63,9 @@ fn failed_prepared_or_submitting_save_never_calls_provider_and_restores_memory()
                     .catalog
                     .fail_commit(
                         fail_at,
-                        suwop_catalog::CommitError::Rejected(suwop_catalog::StoreError::Storage)
+                        suwop_repository::CommitError::Rejected(
+                            suwop_repository::StoreError::Storage
+                        )
                     )
                     .is_ok()
             );
@@ -276,8 +278,8 @@ fn verified_import_publishes_fresh_destination_with_its_journal_and_rolls_back_b
                         .catalog
                         .fail_commit(
                             1,
-                            suwop_catalog::CommitError::Rejected(
-                                suwop_catalog::StoreError::Storage
+                            suwop_repository::CommitError::Rejected(
+                                suwop_repository::StoreError::Storage
                             )
                         )
                         .is_ok()

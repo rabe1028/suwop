@@ -1,4 +1,4 @@
-use suwop_local_store::Request;
+use suwop_core::local_store::Request;
 
 fn assert_decodes(input: &str, accepted: bool) -> serde_json::Result<()> {
     let previous = serde_json::from_str::<Request>(input);
@@ -184,7 +184,7 @@ fn an_import_journal_still_rejects_unknown_fields() -> serde_json::Result<()> {
 fn large_analysis_request_decodes_to_the_previous_request_value() -> serde_json::Result<()> {
     let input = serde_json::to_string(&Request {
         root: "test".into(),
-        command: suwop_local_store::Command::QueryTokens {
+        command: suwop_core::local_store::Command::QueryTokens {
             text: "a".repeat(16 * 1024 * 1024),
         },
     })?;

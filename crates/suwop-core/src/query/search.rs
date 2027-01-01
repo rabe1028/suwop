@@ -6,7 +6,7 @@ use crate::{
     browser::PhotoFilter,
     search::{self, Phrase},
 };
-use suwop_catalog::browse::{Browse, Survey};
+use suwop_repository::browse::{Browse, Survey};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]

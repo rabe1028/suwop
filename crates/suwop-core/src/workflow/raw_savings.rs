@@ -9,7 +9,7 @@ use crate::{
     },
 };
 use serde::Deserialize;
-use suwop_catalog::{StoreError, model::ImmichVisibility};
+use suwop_repository::{StoreError, model::ImmichVisibility};
 
 const STALE: &str =
     "未編集の RAW＋JPEG と写真へのフルアクセスが必要です。原本や表示状態も確認してください。";

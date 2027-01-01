@@ -42,7 +42,7 @@ struct Library(Model);
 
 impl Library {
     fn new(session: &Session) -> Result<Self, String> {
-        let catalog = suwop_catalog::fixture::CatalogFixture::new()
+        let catalog = suwop_repository::fixture::CatalogFixture::new()
             .build()
             .map_err(|e| e.to_string())?;
         let mut model = Model::with_catalog(catalog);

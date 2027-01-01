@@ -1,13 +1,13 @@
 use super::trash::native;
 use serde_json::json;
 use std::sync::atomic::Ordering::SeqCst;
-use suwop_catalog::fences::FenceKind;
 use suwop_core::{
     app::{Model, Suwop},
     domain::{AssetKey, Provider},
     immich::Asset,
     trash::{TrashIdentity, TrashItem},
 };
+use suwop_repository::fences::FenceKind;
 
 type Test<T = ()> = Result<T, Box<dyn std::error::Error>>;
 

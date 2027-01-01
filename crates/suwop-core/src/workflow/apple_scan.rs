@@ -5,7 +5,7 @@ use super::{
     ShellOperation, StoredAsset, io,
 };
 use crate::provider::{APPLE_PAGE, ApplePage};
-use suwop_catalog::{ChangeToken, ScanEnd, ScanId, StoreError};
+use suwop_repository::{ChangeToken, ScanEnd, ScanId, StoreError};
 
 #[derive(serde::Deserialize)]
 struct Batch {
@@ -378,7 +378,7 @@ impl Runtime<'_> {
                     // out of the provisional full-scan visibility set.
                     tx.scan_batch(scan, &[], &batch.absent)?;
                     let scope = tx.scope(Provider::Apple, scope)?;
-                    tx.upsert_assets(scope, &batch.assets, suwop_catalog::Upsert::Scan)?;
+                    tx.upsert_assets(scope, &batch.assets, suwop_repository::Upsert::Scan)?;
                 } else {
                     tx.scan_batch(scan, &batch.assets, &[])?;
                 }

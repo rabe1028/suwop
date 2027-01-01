@@ -1,11 +1,11 @@
 //! Manual face associations on generated pixel fixtures; no recognition or personal data.
 use super::*;
-use suwop_catalog::facets::FacetKind;
 use suwop_core::{
     browser::BrowserOptions,
     query::{GalleryLayout, Grouping, People, PersonSummary},
     session::SessionSnapshot,
 };
+use suwop_repository::facets::FacetKind;
 
 const VISIBLE: &str = "Generated visible person";
 const HIDDEN: &str = "Generated hidden person";

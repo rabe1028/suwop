@@ -1,5 +1,5 @@
 use super::{Kind, Phrase, after, names::KINDS};
-use suwop_catalog::{
+use suwop_repository::{
     metadata::{EDITED, MediaKind},
     model::Provider,
     search::Term,

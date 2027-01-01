@@ -46,7 +46,7 @@ fn repair_fixture(fault: RepairFault) -> Result<(TestCore, Shell, Event), String
     raw_asset.resources = vec![source.resources[1].clone()];
     raw_asset.name.clone_from(&raw_asset.resources[0].name);
     raw_asset.immich_stack = ImmichStackState::Unstacked;
-    raw_asset.immich_visibility = Some(suwop_catalog::model::ImmichVisibility::Timeline);
+    raw_asset.immich_visibility = Some(suwop_repository::model::ImmichVisibility::Timeline);
     let mut additions = vec![raw_asset.clone()];
     if matches!(
         fault,
@@ -63,7 +63,7 @@ fn repair_fixture(fault: RepairFault) -> Result<(TestCore, Shell, Event), String
     core.catalog
         .write(|tx| {
             let scope = tx.scope(Provider::Immich, "immich")?;
-            tx.upsert_assets(scope, &additions, suwop_catalog::Upsert::Verified)
+            tx.upsert_assets(scope, &additions, suwop_repository::Upsert::Verified)
         })
         .map_err(|error| error.to_string())?;
     let event = Event::RepairRawStack {
@@ -289,7 +289,7 @@ fn apple_alternate_fixture(ids: [&str; 2]) -> Result<(TestCore, Shell, Event), S
             tx.upsert_assets(
                 scope,
                 std::slice::from_ref(source),
-                suwop_catalog::Upsert::Verified,
+                suwop_repository::Upsert::Verified,
             )
         })
         .map_err(|error| error.to_string())?;

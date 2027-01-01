@@ -6,7 +6,7 @@ use crate::{
     trash::TrashItem,
 };
 use std::sync::atomic::Ordering::SeqCst;
-use suwop_catalog::{ReadTx, StoreError, fences::FenceKind};
+use suwop_repository::{ReadTx, StoreError, fences::FenceKind};
 
 impl Suwop {
     /// Separate from the ordinary membership, so that no other read or write of the library

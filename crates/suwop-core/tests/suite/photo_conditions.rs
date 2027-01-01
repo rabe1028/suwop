@@ -1,6 +1,5 @@
 use super::queries::{page, session};
 use std::sync::Arc;
-use suwop_catalog::{ScopeId, Upsert, fixture::CatalogFixture, model::ImmichVisibility};
 use suwop_core::{
     albums::{AlbumKey, AlbumPermissions, CollectionKind, StoredCollection},
     browser::{BrowserOptions, PhotoSort},
@@ -13,6 +12,7 @@ use suwop_core::{
     session::SessionSnapshot,
     synthetic,
 };
+use suwop_repository::{ScopeId, Upsert, fixture::CatalogFixture, model::ImmichVisibility};
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 const DAY: f64 = 86_400.;

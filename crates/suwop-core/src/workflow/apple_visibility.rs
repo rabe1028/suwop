@@ -18,7 +18,7 @@ impl Runtime<'_> {
                 Ok(tx
                     .fences(keys)?
                     .iter()
-                    .any(|(_, kind)| *kind == suwop_catalog::fences::FenceKind::AppleVisibility))
+                    .any(|(_, kind)| *kind == suwop_repository::fences::FenceKind::AppleVisibility))
             })
             .map_err(|_| crate::journal_store::ERROR)?
         {
@@ -168,7 +168,9 @@ impl Runtime<'_> {
                     None => {
                         tx.put_kv("apple.scope", scope, None)?;
                     }
-                    Some(r) if r.value != *scope => return Err(suwop_catalog::StoreError::Invalid),
+                    Some(r) if r.value != *scope => {
+                        return Err(suwop_repository::StoreError::Invalid);
+                    }
                     _ => {}
                 }
                 Ok(())

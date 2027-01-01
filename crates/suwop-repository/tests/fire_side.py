@@ -11,10 +11,10 @@ with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
     manifest = (root / "Cargo.toml").read_text().splitlines()
     members = next(i for i, line in enumerate(manifest) if line.startswith("members ="))
-    manifest[members] = 'members = ["crates/suwop-catalog"]'
+    manifest[members] = 'members = ["crates/suwop-repository"]'
     (work / "Cargo.toml").write_text("\n".join(manifest) + "\n")
     shutil.copy(root / "Cargo.lock", work)
-    copy = work / "crates/suwop-catalog"
+    copy = work / "crates/suwop-repository"
     shutil.copytree(crate, copy)
     path = copy / "src/materialize.rs"
     original = path.read_text()
@@ -36,7 +36,7 @@ with tempfile.TemporaryDirectory() as directory:
                 "--manifest-path",
                 str(work / "Cargo.toml"),
                 "-p",
-                "suwop-catalog",
+                "suwop-repository",
                 "incremental_matches_whole_inventory",
             ],
             cwd=root,

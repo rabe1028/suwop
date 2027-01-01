@@ -7,10 +7,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 CRATE_LAYERS = {
     "suwop-domain": set(),
-    "suwop-catalog": {"suwop-domain"},
-    "suwop-core": {"suwop-catalog", "suwop-domain"},
-    "suwop-local-store": {"suwop-catalog", "suwop-core"},
-    "suwop-ffi": {"suwop-catalog", "suwop-core", "suwop-local-store"},
+    "suwop-repository": {"suwop-domain"},
+    "suwop-core": {"suwop-repository", "suwop-domain"},
+    "suwop-ffi": {"suwop-core", "suwop-repository"},
 }
 DOMAIN_LIBRARIES = {"base64", "chrono", "chrono-tz", "schemars", "serde", "serde_json", "sha2"}
 FORBIDDEN = {
@@ -104,7 +103,7 @@ def violations(root: Path) -> list[str]:
     manifest = root / "crates/suwop-core/Cargo.toml"
     if manifest.exists() and re.search(r"\brusqlite\b", manifest.read_text()):
         errors.append(f"{manifest.relative_to(root)}: core must not depend on rusqlite")
-    for path in sorted((root / "crates/suwop-catalog/src").rglob("*.rs")):
+    for path in sorted((root / "crates/suwop-repository/src").rglob("*.rs")):
         if exposes_rusqlite(path.read_text()):
             errors.append(f"{path.relative_to(root)}: catalog exposes rusqlite")
     for directory in ("App", "Sources/SuwopShell"):

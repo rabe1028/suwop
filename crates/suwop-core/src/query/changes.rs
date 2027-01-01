@@ -3,7 +3,7 @@ use crate::{
     browser::{PhotoFilter, PhotoSort},
     session::SessionSnapshot,
 };
-use suwop_catalog::{ChangeSeq, Changes, PhotoId};
+use suwop_repository::{ChangeSeq, Changes, PhotoId};
 
 /// The flags behind the totals of a window: favorites, videos, Live Photos and RAW.
 const COUNTED: u32 = 15;
@@ -63,7 +63,7 @@ impl WindowDelta {
             })
         })
     }
-    pub(super) fn touches_layout(&self, sets: &[suwop_catalog::ChangeSet]) -> bool {
+    pub(super) fn touches_layout(&self, sets: &[suwop_repository::ChangeSet]) -> bool {
         let flags = match self.spec.filter {
             PhotoFilter::All => 0,
             PhotoFilter::Favorites => 1,

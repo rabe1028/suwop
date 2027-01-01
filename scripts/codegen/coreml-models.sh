@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 out=Generated/CoreMLModels
 venv=Generated/coreml-venv
-expected=$(grep -A1 'pub const COREML_MODEL_SHA256' crates/suwop-core/src/inference.rs | grep -o '[0-9a-f]\{64\}')
+expected=$(grep -A1 'pub const COREML_MODEL_SHA256' crates/suwop-domain/src/inference.rs | grep -o '[0-9a-f]\{64\}')
 uv venv --allow-existing --quiet "$venv"
 uv pip install --quiet --python "$venv/bin/python" -r scripts/codegen/coreml/requirements.txt
 rm -rf "$out"

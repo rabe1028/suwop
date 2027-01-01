@@ -60,7 +60,7 @@ pub enum WindowSource {
     AlbumCandidates(AlbumKey),
     Records(super::RecordGroup),
 }
-use suwop_catalog::browse::{AlbumAccess, AlbumRow, AlbumWindow};
+use suwop_repository::browse::{AlbumAccess, AlbumRow, AlbumWindow};
 
 pub(super) fn access(tx: &ReadTx<'_>, s: &SessionSnapshot) -> Result<AlbumAccess> {
     let (current, full) = masks(tx, s)?;

@@ -21,7 +21,7 @@ pub(crate) struct VerifiedPresentation {
 impl VerifiedPresentation {
     pub(crate) fn from_fresh(
         raw: &Value,
-        catalog: &suwop_catalog::Catalog,
+        catalog: &suwop_repository::Catalog,
         session: &Session,
         generation: u64,
     ) -> Result<Self, String> {
@@ -151,16 +151,16 @@ impl VerifiedPresentation {
 }
 
 fn records(
-    tx: &suwop_catalog::ReadTx<'_>,
+    tx: &suwop_repository::ReadTx<'_>,
     key: &AssetKey,
-) -> Result<Vec<ImmichVisibilityOperation>, suwop_catalog::StoreError> {
-    use suwop_catalog::fences::FenceKind::{AppProtected, LiveHeld};
+) -> Result<Vec<ImmichVisibilityOperation>, suwop_repository::StoreError> {
+    use suwop_repository::fences::FenceKind::{AppProtected, LiveHeld};
     if tx
         .fences(std::slice::from_ref(key))?
         .iter()
         .any(|(_, k)| matches!(k, AppProtected | LiveHeld))
     {
-        return Err(suwop_catalog::StoreError::Invalid);
+        return Err(suwop_repository::StoreError::Invalid);
     }
     crate::journal_store::Revisions::default()
         .select(tx, |o: &ImmichVisibilityOperation| o.key == *key)

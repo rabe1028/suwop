@@ -215,7 +215,7 @@ fn auto_index_groups_by_original_with_immich_and_honors_the_page_bound() -> Resu
     remote.key.scope = "server".into();
     remote.captured_at = Some(100.);
     remote.resources[0].name = "other-name.jpg".into();
-    remote.immich_visibility = Some(suwop_catalog::model::ImmichVisibility::Timeline);
+    remote.immich_visibility = Some(suwop_repository::model::ImmichVisibility::Timeline);
     for i in 0..25 {
         let mut extra = model.state.snapshots[0].assets[0].clone();
         extra.key.asset_id = format!("extra-{i}");

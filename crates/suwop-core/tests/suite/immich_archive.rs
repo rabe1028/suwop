@@ -116,21 +116,21 @@ impl Shell {
     fn run(&mut self, c: &TestCore, event: Event) -> Result<(), String> {
         if let Some(n) = self.fail_persist.filter(|n| *n > self.persists) {
             if self.faults.read_fail && self.faults.after_write {
-                suwop_catalog::fixture::lose_settlement(
+                suwop_repository::fixture::lose_settlement(
                     &c.catalog,
-                    suwop_catalog::journal::JournalFamily::ImmichVisibility,
+                    suwop_repository::journal::JournalFamily::ImmichVisibility,
                     n - self.persists,
                 );
             } else if !self.faults.after_write {
-                let e = suwop_catalog::StoreError::Storage;
-                suwop_catalog::fixture::fail_journal(
+                let e = suwop_repository::StoreError::Storage;
+                suwop_repository::fixture::fail_journal(
                     &c.catalog,
-                    suwop_catalog::journal::JournalFamily::ImmichVisibility,
+                    suwop_repository::journal::JournalFamily::ImmichVisibility,
                     n - self.persists,
                     if self.faults.read_fail {
-                        suwop_catalog::CommitError::Unknown(e)
+                        suwop_repository::CommitError::Unknown(e)
                     } else {
-                        suwop_catalog::CommitError::Rejected(e)
+                        suwop_repository::CommitError::Rejected(e)
                     },
                 );
             }

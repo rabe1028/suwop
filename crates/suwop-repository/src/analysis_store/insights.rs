@@ -1,7 +1,7 @@
 //! Hands photos to on-device analysis and keeps its findings.
-use crate::{Result, Store, error};
-use suwop_catalog::Catalog;
-use suwop_core::analysis::{
+use super::{Result, Store, error};
+use crate::Catalog;
+use suwop_domain::insight::{
     InsightKind, InsightPage, InsightProgress, InsightReceipt, InsightResult,
 };
 

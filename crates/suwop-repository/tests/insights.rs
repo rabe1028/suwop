@@ -4,14 +4,15 @@ mod catalog_fixture;
 use catalog_fixture::{model, state};
 use serde_json::{Value, json};
 use std::path::Path;
-use suwop_catalog::{Catalog, ScanEnd};
+use suwop_core::local_store::{Request, dispatch};
 use suwop_core::{
     analysis::AnalysisBudget,
     app::CatalogFixture,
     domain::{AppleVisibility, Provider},
     protection::PersistentProtectedEntry,
 };
-use suwop_local_store::{Request, Store, dispatch};
+use suwop_repository::analysis_store::Store;
+use suwop_repository::{Catalog, ScanEnd};
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 

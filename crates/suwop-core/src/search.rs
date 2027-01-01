@@ -4,9 +4,9 @@ mod stars;
 mod words;
 
 use chrono::NaiveDate;
-use suwop_catalog::folding::hiragana;
-pub(crate) use suwop_catalog::folding::{fold, same_kana};
-use suwop_catalog::search::Term;
+use suwop_repository::folding::hiragana;
+pub(crate) use suwop_repository::folding::{fold, same_kana};
+use suwop_repository::search::Term;
 
 /// Longer words are text, so parsing stays bounded for any input.
 const LONGEST_WORD: usize = 64;

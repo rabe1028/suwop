@@ -152,7 +152,7 @@ fn inspect(
     };
     if bytes == 0
         || remote.immich_stack != ImmichStackState::Unstacked
-        || remote.immich_visibility != Some(suwop_catalog::model::ImmichVisibility::Timeline)
+        || remote.immich_visibility != Some(suwop_repository::model::ImmichVisibility::Timeline)
         || !remote.fingerprints_complete()
         || remote.originals().count() != 1
         || !remote.originals().any(|x| {

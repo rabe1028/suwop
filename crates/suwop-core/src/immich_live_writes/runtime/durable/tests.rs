@@ -158,7 +158,11 @@ fn live_attempt_is_durable_and_stale_writers_stop() -> Result<(), Box<dyn std::e
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 
-fn attempt(fault: suwop_catalog::fixture::UnknownCommit, authorized: bool, landed: bool) -> Test {
+fn attempt(
+    fault: suwop_repository::fixture::UnknownCommit,
+    authorized: bool,
+    landed: bool,
+) -> Test {
     let c = Catalog::open_temp()?;
     let writer = Journal::open(c.clone())?;
     let before = writer.read()?;
@@ -176,13 +180,17 @@ fn attempt(fault: suwop_catalog::fixture::UnknownCommit, authorized: bool, lande
 
 #[test]
 fn live_missing_commit_does_not_authorize_a_provider_call() -> Test {
-    attempt(suwop_catalog::fixture::UnknownCommit::Missing, false, false)
+    attempt(
+        suwop_repository::fixture::UnknownCommit::Missing,
+        false,
+        false,
+    )
 }
 
 #[test]
 fn live_same_phase_and_revision_from_another_attempt_cannot_authorize() -> Test {
     attempt(
-        suwop_catalog::fixture::UnknownCommit::OtherAttempt,
+        suwop_repository::fixture::UnknownCommit::OtherAttempt,
         false,
         true,
     )
@@ -190,12 +198,12 @@ fn live_same_phase_and_revision_from_another_attempt_cannot_authorize() -> Test 
 
 #[test]
 fn live_lost_ack_only_authorizes_the_exact_landed_attempt() -> Test {
-    attempt(suwop_catalog::fixture::UnknownCommit::Landed, true, true)
+    attempt(suwop_repository::fixture::UnknownCommit::Landed, true, true)
 }
 
 #[test]
 fn live_unreadable_commit_keeps_the_original_unknown_without_replay() -> Test {
-    use suwop_catalog::{fixture::lose_settlement, journal::JournalFamily};
+    use suwop_repository::{fixture::lose_settlement, journal::JournalFamily};
     let c = Catalog::open_temp()?;
     let writer = Journal::open(c.clone())?;
     let before = writer.read()?;

@@ -9,7 +9,7 @@ use crate::{
         copy::{self, CONFIG, Rule},
     },
 };
-use suwop_catalog::{StoreError, WriteTx};
+use suwop_repository::{StoreError, WriteTx};
 
 const STALE: &str = "自動コピーの対象が変わりました。一覧と接続設定を確認してください。";
 
@@ -449,7 +449,7 @@ impl Runtime<'_> {
         crate::transfer_lifecycle::verify_copy(&receipt, &keys, &pair)?;
         if pair.assets.iter().any(|a| {
             a.immich_stack != ImmichStackState::Unstacked
-                || a.immich_visibility != Some(suwop_catalog::model::ImmichVisibility::Timeline)
+                || a.immich_visibility != Some(suwop_repository::model::ImmichVisibility::Timeline)
                 || a.originals().count() != 1
         }) {
             return Err(STALE.into());
@@ -590,7 +590,7 @@ impl Runtime<'_> {
             return Err(STALE.into());
         };
         if remote.immich_stack != ImmichStackState::Unstacked
-            || remote.immich_visibility != Some(suwop_catalog::model::ImmichVisibility::Timeline)
+            || remote.immich_visibility != Some(suwop_repository::model::ImmichVisibility::Timeline)
             || file.resource.role != ResourceRole::Image
             || !bundle
                 .files

@@ -425,7 +425,7 @@ fn run_selection(action: SelectionCommand) -> Result<(), Box<dyn std::error::Err
 }
 
 fn assert_move_receipt(
-    catalog: &suwop_catalog::Catalog,
+    catalog: &suwop_repository::Catalog,
     keys: &[AssetKey],
 ) -> Result<(), Box<dyn std::error::Error>> {
     let receipts = catalog.read(|tx| tx.recent_receipts(None, 2))?;

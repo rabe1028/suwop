@@ -60,7 +60,7 @@ pub struct RecordEntry {
 }
 use crate::organization::OrganizationDate;
 use std::collections::BTreeMap;
-use suwop_catalog::organization::Group;
+use suwop_repository::organization::Group;
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(

@@ -15,7 +15,7 @@ pub use selected_observation::{
 pub(crate) use selected_observation::{
     SelectedObservationFacts, VerifiedSelectedProjection, selected_facts,
 };
-pub use suwop_catalog::model::ImmichVisibility;
+pub use suwop_repository::model::ImmichVisibility;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "swift-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -854,7 +854,7 @@ pub(crate) fn durable_state_available(model: &Model) -> bool {
 pub(crate) fn mutation_key_available(model: &Model, key: &AssetKey, scope: &str) -> bool {
     key.scope == scope
         && key.provider == crate::domain::Provider::Immich
-        && !model.fenced(key, &[suwop_catalog::fences::FenceKind::LiveHeld])
+        && !model.fenced(key, &[suwop_repository::fences::FenceKind::LiveHeld])
         && !model.protected(key)
         && !model.protection.denied.contains(key)
         && !model.visibility(key).iter().any(|o| {

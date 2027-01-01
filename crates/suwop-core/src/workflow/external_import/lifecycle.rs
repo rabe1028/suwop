@@ -3,7 +3,7 @@ use super::{ImportJournal, ImportPhase, Runtime, ShellOperation, io};
 
 impl Runtime<'_> {
     pub(in crate::workflow) async fn recover_imports(&mut self) -> Result<(), String> {
-        let operations = suwop_catalog::session::Rows::default();
+        let operations = suwop_repository::session::Rows::default();
         self.catalog
             .read(|tx| {
                 let mut after = None;

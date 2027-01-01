@@ -33,7 +33,7 @@ class CiScopeTest(TestCase):
             "VRT/environment.json",
             "scripts/vrt/vrt.py",
             "Tests/fixtures/private_video/README.md",
-            "crates/suwop-core/data/README.md",
+            "crates/suwop-domain/data/README.md",
             "App/Import/README.md",
             "VRT/Host/NOTES.md",
             "tools/other/run.sh",

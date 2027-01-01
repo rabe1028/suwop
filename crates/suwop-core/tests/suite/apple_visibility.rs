@@ -96,7 +96,7 @@ impl Shell {
     fn run(&mut self, core: &TestCore, event: Event) -> Result<(), String> {
         if self.fail_persist > self.persists {
             core.reject(
-                suwop_catalog::journal::JournalFamily::AppleVisibility,
+                suwop_repository::journal::JournalFamily::AppleVisibility,
                 self.fail_persist - self.persists,
             );
         }

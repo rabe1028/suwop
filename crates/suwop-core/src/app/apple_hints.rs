@@ -8,8 +8,8 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use suwop_catalog::model::ImmichVisibility;
-use suwop_catalog::{ChangeSeq, ReadTx, StoreError};
+use suwop_repository::model::ImmichVisibility;
+use suwop_repository::{ChangeSeq, ReadTx, StoreError};
 
 type Result<T> = std::result::Result<T, StoreError>;
 

@@ -1,5 +1,5 @@
 use super::{Phrase, content, day, fold, interpret, same_kana, titles};
-use suwop_catalog::{
+use suwop_repository::{
     metadata::{EDITED, MediaKind, rated},
     model::Provider,
     search::Term,

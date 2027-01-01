@@ -4,7 +4,7 @@ use super::{
 };
 use crate::search::{self, Phrase, can_be_narrowed, names::KINDS, same_kana};
 use std::cmp::Reverse;
-use suwop_catalog::{
+use suwop_repository::{
     browse::{Browse, CommonFacet},
     facets::FacetKind,
     insight::SceneLabel,

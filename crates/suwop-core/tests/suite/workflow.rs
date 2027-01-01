@@ -56,7 +56,7 @@ struct Shell {
     apple_scan: Option<Result<Value, ShellFailure>>,
     source: TransferBundle,
     deleted: usize,
-    catalog: Option<std::sync::Arc<suwop_catalog::Catalog>>,
+    catalog: Option<std::sync::Arc<suwop_repository::Catalog>>,
     uncertain_delete: bool,
     target_changed: bool,
     sidecar: bool,
@@ -348,13 +348,13 @@ impl Shell {
         self.catalog = Some(core.catalog.clone());
         match self.upload_fault {
             UploadFault::IntentJournal | UploadFault::IntentForgetJournal => {
-                core.reject(suwop_catalog::journal::JournalFamily::UploadIntent, 1);
+                core.reject(suwop_repository::journal::JournalFamily::UploadIntent, 1);
             }
             UploadFault::CreatedJournal | UploadFault::ForgetJournal => {
-                core.reject(suwop_catalog::journal::JournalFamily::PendingUpload, 1);
+                core.reject(suwop_repository::journal::JournalFamily::PendingUpload, 1);
             }
             UploadFault::StartedJournal => {
-                core.reject(suwop_catalog::journal::JournalFamily::PendingUpload, 2);
+                core.reject(suwop_repository::journal::JournalFamily::PendingUpload, 2);
             }
             _ => {}
         }
@@ -364,8 +364,8 @@ impl Shell {
             self.observe_write = None;
             let generation = core.apple_generation.clone();
             let sink = core.commits.clone();
-            suwop_catalog::fixture::on_journal_commit(move |c, family, phase| {
-                use suwop_catalog::journal::JournalFamily;
+            suwop_repository::fixture::on_journal_commit(move |c, family, phase| {
+                use suwop_repository::journal::JournalFamily;
                 let mut snapshot = CatalogFixture::default();
                 assert!(super::common::read_journals(c, &mut snapshot).is_ok());
                 if let Ok(mut rows) = sink.lock() {
@@ -387,7 +387,7 @@ impl Shell {
         if matches!(self.observe_write, Some(ObserveWrite::Deletion)) {
             self.observe_write = None;
             let generation = core.apple_generation.clone();
-            suwop_catalog::fixture::on_receipt_commit(move |phase| {
+            suwop_repository::fixture::on_receipt_commit(move |phase| {
                 if phase == TransferPhase::DeletingSource as i64 {
                     generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 }
@@ -658,7 +658,7 @@ fn index_model(items: usize) -> Result<(TestLibrary, TransferBundle), String> {
             tx.scan_batch(scan, &model.state.snapshots[0].assets, &[])?;
             tx.finish_scan(
                 scan,
-                &suwop_catalog::ScanEnd::Full {
+                &suwop_repository::ScanEnd::Full {
                     access: ScanAccess::Full,
                     scanned_at: 1.,
                     token: None,
@@ -1576,7 +1576,7 @@ fn apple_history_fast_path_only_commits_after_close() -> Result<(), String> {
             core.process_event(Event::AppleChanged);
         } else if mode == "fault" {
             core.catalog
-                .fail_commit(1, suwop_catalog::StoreError::Storage.into())
+                .fail_commit(1, suwop_repository::StoreError::Storage.into())
                 .map_err(|e| e.to_string())?;
         }
         shell.drain(&core, resolve_scan(&core, &mut close, Value::Null)?)?;
@@ -1841,7 +1841,7 @@ fn journal_failure_before_import_or_trash_stops_remote_mutation() -> Result<(), 
         let mut shell = Shell::new();
         if phase == TransferPhase::Copying {
             core.catalog
-                .fail_commit(1, suwop_catalog::StoreError::Storage.into())
+                .fail_commit(1, suwop_repository::StoreError::Storage.into())
                 .map_err(|e| e.to_string())?;
         }
         shell.run(&core, copy_event(&shell, TransferIntent::Move))?;
@@ -1849,7 +1849,7 @@ fn journal_failure_before_import_or_trash_stops_remote_mutation() -> Result<(), 
             assert_eq!(shell.writes, 0);
         } else {
             core.catalog
-                .fail_commit(1, suwop_catalog::StoreError::Storage.into())
+                .fail_commit(1, suwop_repository::StoreError::Storage.into())
                 .map_err(|e| e.to_string())?;
             shell.run(&core, move_event())?;
         }
@@ -2748,7 +2748,7 @@ fn an_unsaved_deletion_stage_issues_no_delete_and_leaves_the_move_retryable() ->
     let mut shell = Shell::new();
     shell.run(&core, copy_event(&shell, TransferIntent::Move))?;
     core.catalog
-        .fail_commit(1, suwop_catalog::StoreError::Storage.into())
+        .fail_commit(1, suwop_repository::StoreError::Storage.into())
         .map_err(|e| e.to_string())?;
     shell.run(&core, move_event())?;
     assert!(core.view().error.is_some());
@@ -2785,7 +2785,7 @@ fn recovery_revokes_the_live_deletion_attempt() -> Result<(), String> {
     let core = core();
     shell.run(&core, copy_event(&shell, TransferIntent::Move))?;
     let catalog = core.catalog.clone();
-    suwop_catalog::fixture::on_receipt_commit(move |phase| {
+    suwop_repository::fixture::on_receipt_commit(move |phase| {
         if phase == TransferPhase::DeletingSource as i64 {
             assert!(catalog.recover_open().is_ok());
         }
@@ -2806,7 +2806,7 @@ fn failed_move_result_commit_never_reissues_deletion() -> Result<(), String> {
     let core = core();
     shell.run(&core, copy_event(&shell, TransferIntent::Move))?;
     core.catalog
-        .fail_commit(2, suwop_catalog::StoreError::Storage.into())
+        .fail_commit(2, suwop_repository::StoreError::Storage.into())
         .map_err(|e| e.to_string())?;
     shell.run(&core, move_event())?;
     assert_eq!(
@@ -3003,7 +3003,7 @@ mod catalog_refresh {
                     refresh(&mut library, &mut shell)?;
                     library.model.session = Some(test_session("immich"));
                     let core = TestCore::resume(TestApp, library.model.into());
-                    suwop_catalog::fixture::on_receipt_commit(move |p| {
+                    suwop_repository::fixture::on_receipt_commit(move |p| {
                         if p == phase as i64 {
                             std::process::exit(86);
                         }
@@ -3167,7 +3167,7 @@ mod catalog_refresh {
         let mut shell = Shell::new();
         library.catalog.fail_commit(
             4,
-            suwop_catalog::CommitError::Rejected(suwop_catalog::StoreError::Storage),
+            suwop_repository::CommitError::Rejected(suwop_repository::StoreError::Storage),
         )?;
         assert!(refresh(&mut library, &mut shell).is_err());
         assert!(library.gallery()?.tiles.is_empty());
@@ -3183,7 +3183,7 @@ fn refresh_probe() -> Result<(), Box<dyn std::error::Error>> {
     use suwop_core::app::{Model, Suwop};
     let root = std::env::var("SUWOP_REFRESH_ROOT")?;
     let port = std::env::var("SUWOP_REFRESH_PORT")?.parse::<u16>()?;
-    let catalog = suwop_catalog::Catalog::open(std::path::Path::new(&root))?;
+    let catalog = suwop_repository::Catalog::open(std::path::Path::new(&root))?;
     catalog.write(|tx| tx.scope(Provider::Apple, "apple"))?;
     let mut model = Model::with_catalog(catalog.clone());
     model.ready = true;
@@ -3587,7 +3587,7 @@ fn repeated_immich_page_does_not_rewrite_photos() -> Result<(), String> {
     let before = core.catalog.seq();
     refresh_remote(&mut shell, &core)?;
     assert!(core.view().error.is_none());
-    let suwop_catalog::Changes::Since(_, changes) = core.catalog.changes_since(before) else {
+    let suwop_repository::Changes::Since(_, changes) = core.catalog.changes_since(before) else {
         return Err("missing changes".into());
     };
     assert_eq!(changes.iter().filter(|c| !c.photos.is_empty()).count(), 1);

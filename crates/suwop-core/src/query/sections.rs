@@ -3,7 +3,7 @@ use super::{
     PositionOf, Result, SectionPage, StoreError, WindowLayout, WindowSource, gallery::browse,
 };
 use crate::session::SessionSnapshot;
-use suwop_catalog::{ReadTx, browse::Seek};
+use suwop_repository::{ReadTx, browse::Seek};
 
 impl Grouping {
     pub(super) fn divisor(self) -> i32 {

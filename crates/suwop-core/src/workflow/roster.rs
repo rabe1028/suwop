@@ -4,7 +4,7 @@ use crate::{
     connections::{ConnectionName, ImmichConnection},
     editing::EditClipboard,
 };
-use suwop_catalog::{ReadTx, StoreError, stage::RowRev};
+use suwop_repository::{ReadTx, StoreError, stage::RowRev};
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Roster {

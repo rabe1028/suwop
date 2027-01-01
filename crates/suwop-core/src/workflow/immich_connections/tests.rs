@@ -149,7 +149,7 @@ impl Fake {
     fn watch_listing(
         &mut self,
         operation: &ShellOperation,
-        store: &suwop_catalog::Catalog,
+        store: &suwop_repository::Catalog,
     ) -> Result<(), String> {
         if self.first_listing.is_none()
             && matches!(operation, ShellOperation::Http(r) if r.url.ends_with("search/metadata"))
@@ -279,7 +279,9 @@ fn run(state: CatalogFixture, event: Event, fake: &mut Fake) -> Result<ResultRow
                 catalog
                     .fail_commit(
                         1,
-                        suwop_catalog::CommitError::Rejected(suwop_catalog::StoreError::Storage)
+                        suwop_repository::CommitError::Rejected(
+                            suwop_repository::StoreError::Storage
+                        )
                     )
                     .is_ok()
             );

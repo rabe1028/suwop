@@ -62,9 +62,9 @@ impl ImmichEditFixture for ImageTransform {
 }
 
 pub(super) fn read_journals(
-    c: &suwop_catalog::Catalog,
+    c: &suwop_repository::Catalog,
     s: &mut suwop_core::app::CatalogFixture,
-) -> Result<(), suwop_catalog::StoreError> {
+) -> Result<(), suwop_repository::StoreError> {
     c.read(|tx|{
         for snapshot in &mut s.snapshots{
             for a in &mut snapshot.assets{
@@ -80,10 +80,10 @@ pub(super) fn read_journals(
 /// Of every shown copy that a scan has read.
 #[allow(dead_code, reason = "shared by separate test binaries")]
 pub(super) fn listed_facts(
-    tx: &suwop_catalog::ReadTx<'_>,
+    tx: &suwop_repository::ReadTx<'_>,
 ) -> Result<
     std::collections::BTreeMap<String, suwop_core::metadata::AssetMetadata>,
-    suwop_catalog::StoreError,
+    suwop_repository::StoreError,
 > {
     let mut known = std::collections::BTreeMap::new();
     for id in 1..200 {
