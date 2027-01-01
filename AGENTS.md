@@ -2,6 +2,8 @@
 
 - Use Rust + Crux for core behavior: catalog identity, presence, transfer state,
   deletion eligibility, metadata policy, recovery and Immich API.
+- Keep pure rules and shared types in `suwop-domain`, without I/O. Extend
+  `CRATE_LAYERS` in `scripts/repo/check_architecture.py` when adding a crate.
 - Keep catalog SQL and transactions in `suwop-catalog`. Analysis workers in
   `suwop-local-store` write only analysis tables. Use scoped reads and bounded
   pages across the bridge. Keep PhotoKit fetch results inside an open scan.

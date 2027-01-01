@@ -1,5 +1,5 @@
 //! Offers photos for analysis and keeps the findings beside the revision they belong to.
-use super::{
+use crate::insight::{
     InsightKind, InsightOutcome, InsightPage, InsightProgress, InsightReceipt, InsightResult,
 };
 use crate::{ReadTx, Result, StoreError, WriteTx, assets};
@@ -135,5 +135,5 @@ impl WriteTx<'_> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/intake.rs"]
+#[path = "../tests/unit/intake.rs"]
 mod tests;

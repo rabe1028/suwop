@@ -66,6 +66,40 @@ class ArchitectureTest(TestCase):
             )
             self.assertEqual(violations(root), [f"{relative}: core must not depend on rusqlite"])
 
+    def test_crates_depend_only_on_allowed_layers(self):
+        cases = (
+            ("suwop-domain", '[dependencies]\nserde = "1"', []),
+            (
+                "suwop-domain",
+                '[dependencies]\nsuwop-catalog = "0.1"',
+                ["suwop-domain must not depend on suwop-catalog"],
+            ),
+            (
+                "suwop-domain",
+                '[dependencies.db]\npackage = "rusqlite"',
+                ["domain must stay free of I/O libraries, found rusqlite"],
+            ),
+            (
+                "suwop-catalog",
+                '[dependencies.hidden]\npackage = "suwop-core"',
+                ["suwop-catalog must not depend on suwop-core"],
+            ),
+            (
+                "suwop-catalog",
+                '[target."cfg(unix)".dependencies]\nsuwop-ffi = "0.1"',
+                ["suwop-catalog must not depend on suwop-ffi"],
+            ),
+            ("suwop-catalog", '[dev-dependencies]\nsuwop-core = "0.1"', []),
+            ("suwop-new", "", ["declare the layer of suwop-new in CRATE_LAYERS"]),
+        )
+        for crate, body, expected in cases:
+            with self.subTest(crate=crate, body=body), TemporaryDirectory() as temp:
+                root = Path(temp)
+                relative = Path("crates") / crate / "Cargo.toml"
+                (root / relative).parent.mkdir(parents=True)
+                (root / relative).write_text(f'[package]\nname = "{crate}"\n{body}\n')
+                self.assertEqual(violations(root), [f"{relative}: {e}" for e in expected])
+
     def test_catalog_keeps_sqlite_types_private(self):
         relative = Path("crates/suwop-catalog/src/lib.rs")
         with TemporaryDirectory() as temp:

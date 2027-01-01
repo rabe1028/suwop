@@ -4,7 +4,8 @@
 
 `crates/suwop-core` の `Suwop` は Crux の `App` を実装します。Swift から Event を受け、Rust の Model を更新し、ViewModel と ShellOperation の effect を返します。Swift は effect の入出力を実行して応答を Rust に戻します。状態の判断と操作の順序は Rust にあります。
 
-- `domain.rs`: 同一性、RAW/JPEG の多重度、保存状態、削除条件、PhotoKit 入出力計画。
+- `crates/suwop-domain`: 写真・転送記録の型、同じ写真の統合、保存状態の判定、操作の禁止の種類、ハッシュの引き継ぎ条件。入出力と他の suwop クレートに依存しません。
+- `domain.rs`: RAW/JPEG の多重度、削除条件、PhotoKit 入出力計画。
 - `workflow.rs`: 接続、走査、照合、コピー、移動、履歴保存。
 - `sharing.rs` / `workflow/sharing.rs`: 共有元の選択、原本の検証、共有ファイルの名前と作業領域の寿命。
 - `metadata.rs` / `workflow/metadata.rs`: 保存先ごとの日時・位置情報、入力・権限の検証、保存結果の再取得。
@@ -36,7 +37,8 @@ PoC では Crux の `JsonFfiFormat` を小さな C ABI で公開します。Rust
 
 ## SQLite カタログ
 
-`suwop-catalog` が SQLite の起動処理・同一性判定・表示用の索引・操作記録・変更通知を管理します。
+`suwop-catalog` が SQLite の起動処理・表示用の索引・操作記録・変更通知を管理します。同一性と保存状態は `suwop-domain` の関数で判定し、結果を同じトランザクションで保存します。
+クレート間で許可する依存は `scripts/repo/check_architecture.py` の `CRATE_LAYERS` に列挙し、`make check` で検査します。
 同じ保存先を開く画面は書き込み接続を共有します。画面ごとにカーソルと表示範囲を持ち、変更番号を用いて必要なページを取り直します。
 `suwop-local-store` は同じデータベースの解析専用テーブルを更新します。写真の変更と解析ジョブの登録は同一トランザクションで確定します。
 

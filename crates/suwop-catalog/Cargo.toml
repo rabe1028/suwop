@@ -6,18 +6,16 @@ rust-version.workspace = true
 
 [dependencies]
 rusqlite = { version = "=0.40.1", features = ["bundled"] }
+suwop-domain = { path = "../suwop-domain", version = "0.1.0" }
 sha2.workspace = true
-chrono.workspace = true
 chrono-tz.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip"] }
-base64.workspace = true
 serde.workspace = true
-schemars = { workspace = true, optional = true }
 
 [features]
 perf = []
 test-support = ["rusqlite/trace"]
-swift-schema = ["dep:schemars"]
+swift-schema = ["suwop-domain/swift-schema"]
 
 [lints]
 workspace = true

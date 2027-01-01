@@ -1,5 +1,4 @@
 //! Findings of the device or the app about one revision of a photo.
-mod intake;
 
 use crate::{
     metadata::{AssetPerson, cut, distinct_words, known_people, named},

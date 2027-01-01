@@ -1,40 +1,16 @@
 use crate::{
     PhotoId, ReadTx, Result, StoreError, WriteTx, assets, facets,
     facts::{Facts, TextField, searched_line},
-    model::{
-        AssetKey, LibrarySnapshot, Presence, Provider, ResourceRole, ScanAccess, StoredAsset,
-        TransferReceipt, normalize_sha1,
-    },
+    model::{AssetKey, LibrarySnapshot, Provider, ScanAccess, StoredAsset, TransferReceipt},
     unify,
 };
-use chrono::{DateTime, Datelike, Utc};
 use chrono_tz::Tz;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::{BTreeMap, BTreeSet};
+use suwop_domain::presence::ScopeFlags;
+pub(crate) use suwop_domain::presence::class;
+use suwop_domain::timeline::{day, earliest, media};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(i64)]
-pub enum PresenceClass {
-    Offline,
-    Merged,
-    MultiScope,
-    MultiScopeConsistent,
-    AmazonOnly,
-    AmazonMixed,
-    AmazonConsistent,
-    Pair,
-    PairConsistent,
-    AppleSolo,
-    AppleComplete,
-    ImmichSolo,
-    ImmichComplete,
-}
-#[derive(Debug, Default)]
-pub struct ScopeFlags {
-    pub current: u64,
-    pub indexed: u64,
-    pub providers: [u64; 3],
-}
 impl ReadTx<'_> {
     /// Session masks use the persisted bit of each scope.
     pub fn scope_flags(&self, current: u64, full: u64) -> Result<ScopeFlags> {
@@ -54,88 +30,6 @@ impl ReadTx<'_> {
             }
         }
         Ok(flags)
-    }
-}
-#[must_use]
-pub fn presence(class: PresenceClass, mask: u64, flags: &ScopeFlags) -> Presence {
-    use PresenceClass as C;
-    let [apple, immich, amazon] = flags.providers;
-    let current = |bits| bits != 0 && flags.current & bits == bits;
-    let indexed = |bits| flags.indexed & bits == bits;
-    match class {
-        C::MultiScopeConsistent if current(mask) => Presence::Multiple,
-        C::AmazonOnly if current(amazon) => Presence::Amazon,
-        C::AmazonConsistent if flags.providers.iter().all(|&p| p & mask == 0 || current(p)) => {
-            Presence::Multiple
-        }
-        C::PairConsistent if current(apple) && current(immich) => Presence::Both,
-        C::Pair if current(apple) && current(immich) => Presence::Partial,
-        C::AppleComplete if current(apple) && immich != 0 && indexed(immich | amazon) => {
-            Presence::AppleOnly
-        }
-        C::ImmichComplete if current(immich) && apple != 0 && indexed(apple | amazon) => {
-            Presence::ImmichOnly
-        }
-        _ => Presence::Unverified,
-    }
-}
-pub(crate) fn class(group: &[StoredAsset], merged: bool) -> PresenceClass {
-    use PresenceClass as C;
-    if merged {
-        return C::Merged;
-    }
-    if group.iter().any(|a| a.is_offline) {
-        return C::Offline;
-    }
-    let complete = group.iter().all(StoredAsset::fingerprints_complete);
-    let mut inventories = BTreeMap::new();
-    let mut providers = BTreeSet::new();
-    for a in group {
-        providers.insert(a.key.provider);
-        let counts = inventories
-            .entry((a.key.provider, &a.key.scope))
-            .or_insert_with(BTreeMap::new);
-        for hash in a
-            .originals()
-            .filter_map(|r| normalize_sha1(r.sha1.as_deref()))
-        {
-            *counts.entry(hash).or_insert(0usize) += 1;
-        }
-    }
-    let consistent = complete
-        && inventories
-            .values()
-            .all(|v| Some(v) == inventories.values().next());
-    if inventories.len() > providers.len() {
-        if consistent {
-            C::MultiScopeConsistent
-        } else {
-            C::MultiScope
-        }
-    } else if providers.contains(&Provider::Amazon) {
-        if providers.len() == 1 {
-            C::AmazonOnly
-        } else if consistent {
-            C::AmazonConsistent
-        } else {
-            C::AmazonMixed
-        }
-    } else if providers.len() == 2 {
-        if consistent {
-            C::PairConsistent
-        } else {
-            C::Pair
-        }
-    } else if providers.contains(&Provider::Apple) {
-        if complete {
-            C::AppleComplete
-        } else {
-            C::AppleSolo
-        }
-    } else if complete {
-        C::ImmichComplete
-    } else {
-        C::ImmichSolo
     }
 }
 
@@ -389,33 +283,6 @@ impl Inventory {
         photo.members.sort_unstable();
         photo
     }
-}
-#[allow(clippy::cast_possible_truncation)]
-pub(crate) fn day(s: f64, zone: Tz) -> Option<i64> {
-    let date = DateTime::<Utc>::from_timestamp(s.floor() as i64, 0)?.with_timezone(&zone);
-    Some(i64::from(date.year()) * 10000 + i64::from(date.month() * 100 + date.day()))
-}
-fn earliest(known: Option<f64>, other: Option<f64>) -> Option<f64> {
-    known.into_iter().chain(other).reduce(f64::min)
-}
-fn media(a: &StoredAsset) -> (i64, i64) {
-    let mut flags = i64::from(a.is_favorite) | (i64::from(!a.deletion_blockers.is_empty()) * 16);
-    let mut counts = [0usize; 5];
-    for r in &a.resources {
-        counts[r.role as usize] += 1;
-        flags |= match r.role {
-            ResourceRole::Video => 2,
-            ResourceRole::LiveVideo => 4,
-            ResourceRole::RawImage => 8,
-            _ => 0,
-        };
-    }
-    let playback = match counts {
-        [1, _, 0, 1, _] => 2,
-        [_, _, 1, 0, _] => 1,
-        _ => 0,
-    };
-    (flags, playback)
 }
 #[derive(Debug, PartialEq)]
 pub(crate) struct Photo {

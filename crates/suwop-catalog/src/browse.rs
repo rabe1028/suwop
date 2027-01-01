@@ -11,7 +11,7 @@ pub use days::PhotoDay;
 use crate::{
     PresenceClass, ReadTx, Result, ScopeFlags, StoreError, WriteTx, assets,
     choice::Choice,
-    materialize::{day, zone},
+    materialize::zone,
     model::{AssetKey, Presence, Provider},
     organization::Group,
     presence,
@@ -19,6 +19,7 @@ use crate::{
 };
 use rusqlite::{OptionalExtension, params_from_iter, types::Value};
 use std::fmt::Write;
+use suwop_domain::timeline::day;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Order {
